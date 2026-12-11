@@ -1,0 +1,149 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { now, type Source } from "@kg/core";
+import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker } from "@kg/inference";
+import { MemoryStore } from "@kg/store";
+import { StaticCodeGraph, codeSymbol, syncCodeRefs } from "@kg/linking";
+import type { CanonicalDocument } from "@kg/connectors";
+import { Ingestor, IngestRun, embedPending } from "@kg/pipeline";
+import { Ranker, freshness, reciprocalRankFusion } from "../src/index.js";
+
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+
+const embedder = new HashingEmbedder(128);
+let store: MemoryStore;
+let ranker: Ranker;
+
+const page = (id: string, title: string, text: string, updatedAt = ago(10), extra: Partial<CanonicalDocument> = {}): CanonicalDocument => ({
+  externalId: `page:${id}`, kind: "page", title, authors: ["ana"], updatedAt, createdAt: updatedAt,
+  blocks: [{ headingPath: [title], text }], ...extra,
+});
+
+const diff = `diff --git a/src/OrderService.java b/src/OrderService.java
+--- a/src/OrderService.java
++++ b/src/OrderService.java
+@@ -12,0 +13,2 @@ public class OrderService {
++    validate(cart);
++    audit(cart);
+`;
+
+beforeAll(async () => {
+  store = new MemoryStore();
+  await store.init();
+  await store.upsertOrganization({ id: "o1", name: "Org", createdAt: now() });
+  await store.upsertProject({ id: "p1", organizationId: "o1", name: "Shop", createdAt: now() });
+  const conf: Source = { id: "conf", projectId: "p1", kind: "confluence", name: "wiki", route: "rest-token", root: {}, schedule: "manual", createdAt: now() };
+  const jira: Source = { ...conf, id: "jira", kind: "jira", name: "jira" };
+  const git: Source = { ...conf, id: "git", kind: "git", name: "orders", route: "local" };
+  for (const s of [conf, jira, git]) await store.upsertSource(s);
+
+  await syncCodeRefs(store, "p1", new StaticCodeGraph([
+    codeSymbol({ repo: "orders", kind: "class", fqn: "com.shop.OrderService", name: "OrderService", path: "src/OrderService.java", lineStart: 1, lineEnd: 40, commit: "c2" }),
+    codeSymbol({ repo: "orders", kind: "method", fqn: "com.shop.OrderService", name: "placeOrder", member: "placeOrder", params: "Cart", path: "src/OrderService.java", lineStart: 10, lineEnd: 20, commit: "c2" }),
+    codeSymbol({ repo: "orders", kind: "method", fqn: "com.shop.OrderService", name: "cancelOrder", member: "cancelOrder", params: "String", path: "src/OrderService.java", lineStart: 25, lineEnd: 35, commit: "c2" }),
+    codeSymbol({ repo: "orders", kind: "class", fqn: "com.shop.InventoryClient", name: "InventoryClient", path: "src/InventoryClient.java", commit: "c2" }),
+  ]));
+
+  const ingestor = new Ingestor(store);
+  const run = await IngestRun.open(store, "p1");
+  await ingestor.upsertEntities(run, [{ kind: "ticket", key: "ORD-7", name: "Validate carts before reserving" }]);
+
+  await ingestor.ingest(run, conf, page("1", "Order placement design", "OrderService.placeOrder validates the cart, then reserves stock through InventoryClient before payment capture. Stock reservation holds items for fifteen minutes."));
+  await ingestor.ingest(run, conf, page("2", "Order placement design (old copy)", "OrderService.placeOrder validates the cart, then reserves stock through InventoryClient before payment capture. Stock reservation holds items for fifteen minutes.", ago(900)));
+  await ingestor.ingest(run, conf, page("3", "Holiday calendar", "The office is closed on public holidays. Submit leave requests two weeks ahead in the HR portal."));
+  await ingestor.ingest(run, conf, page("4", "Office wifi", "Connect to the guest network with the code printed at reception. Printers are on the third floor."));
+  await ingestor.ingest(run, conf, page("5", "Payment capture", "Payment capture runs asynchronously after stock reservation succeeds; failures release the reserved stock.", ago(30)));
+  await ingestor.ingest(run, jira, {
+    externalId: "issue:ORD-7", kind: "issue", title: "ORD-7: Validate carts before reserving", authors: ["raj"], updatedAt: ago(40),
+    blocks: [{ headingPath: ["ORD-7"], text: "ORD-7: Validate carts before reserving\nCarts with expired prices must be rejected before any stock is reserved." }],
+    metadata: { key: "ORD-7" },
+  });
+  await ingestor.ingest(run, git, {
+    externalId: "commit:abc123", kind: "commit", title: "ORD-7 validate the cart before reserving", authors: ["raj"], updatedAt: ago(35), repo: "orders", commit: "abc123",
+    blocks: [{ headingPath: ["ORD-7 validate the cart before reserving"], text: "ORD-7 validate the cart before reserving\n\nsrc/OrderService.java | 2 +" }],
+    diff,
+  });
+  await embedPending(store, embedder, "p1");
+  ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
+});
+
+describe("ranking primitives", () => {
+  it("fuses ranked lists without calibrating scores", () => {
+    const fused = reciprocalRankFusion({ a: [{ id: "x", score: 9 }, { id: "y", score: 1 }], b: [{ id: "y", score: 0.2 }, { id: "z", score: 0.1 }] });
+    expect(fused[0]!.id).toBe("y");
+    expect(fused.map((f) => f.id)).toEqual(["y", "x", "z"]);
+  });
+
+  it("decays pages by half-life but never commits or history questions", () => {
+    const t = Date.now();
+    expect(freshness("page", ago(365), t, false)).toBeCloseTo(0.5, 2);
+    expect(freshness("commit", ago(2000), t, false)).toBe(1);
+    expect(freshness("page", ago(2000), t, true)).toBe(1);
+  });
+});
+
+describe("ask_context", () => {
+  it("returns cited, linked evidence for a question about code", async () => {
+    const pack = await ranker.ask("p1", { question: "How does placeOrder reserve stock?", budgetTokens: 1500 });
+    expect(pack.status).toBe("ok");
+    const top = pack.items[0]!;
+    expect(top.title).toBe("Order placement design");
+    expect(top.citation).toContain("Order placement design");
+    expect(top.why.join(" ")).toMatch(/mentions OrderService\.placeOrder/);
+    expect(top.features.rerank).toBeGreaterThan(0);
+    // The stale copy collapses into the newer one.
+    expect(pack.items.some((i) => i.title.includes("old copy"))).toBe(false);
+    expect(pack.items.some((i) => i.title === "Office wifi")).toBe(false);
+    expect(pack.usedTokens).toBeLessThanOrEqual(pack.budgetTokens);
+    expect(pack.query.anchors).toContain("OrderService.placeOrder");
+    const logs = await store.listQueryLogs("p1");
+    expect(logs.some((l) => l.id === pack.queryId && l.resultIds.length === pack.items.length)).toBe(true);
+  });
+
+  it("says insufficient instead of padding with weak hits", async () => {
+    const pack = await ranker.ask("p1", { question: "quantum lasagna telemetry calibration" });
+    expect(pack.status).toBe("insufficient");
+    expect(pack.items).toHaveLength(0);
+    expect(pack.tried.length).toBeGreaterThan(2);
+    expect(pack.suggestions.length).toBeGreaterThan(0);
+  });
+
+  it("flags evidence that mentions code for verification", async () => {
+    const pack = await ranker.ask("p1", { question: "How does placeOrder reserve stock?" });
+    expect(pack.items.find((i) => i.title === "Order placement design")!.needsVerification).toBe(true);
+  });
+});
+
+describe("context_for_code", () => {
+  it("returns the commit, its ticket and the design page for a method", async () => {
+    const pack = await ranker.forCode("p1", { symbolKey: "orders::method::com.shop.OrderService::placeOrder(Cart)" });
+    expect(pack.status).toBe("ok");
+    const kinds = new Set(pack.items.map((i) => i.kind));
+    expect(kinds).toEqual(new Set(["commit", "issue", "page"]));
+    expect(pack.items.find((i) => i.kind === "commit")!.why.join(" ")).toMatch(/changes/);
+    expect(pack.items.some((i) => i.title === "Holiday calendar")).toBe(false);
+  });
+
+  it("resolves a code-graph node id that carries a scan job id", async () => {
+    const pack = await ranker.forCode("p1", { nodeId: "job-42::MethodNode::com.shop.OrderService::placeOrder(Cart)" });
+    expect(pack.symbols).toContain("orders::method::com.shop.OrderService::placeOrder(Cart)");
+    expect(pack.items.length).toBeGreaterThan(0);
+  });
+
+  it("is honest when nothing is known about a symbol", async () => {
+    const pack = await ranker.forCode("p1", { symbolKey: "orders::method::com.shop.OrderService::nope()" });
+    expect(pack.status).toBe("insufficient");
+  });
+});
+
+describe("search_knowledge", () => {
+  it("pages hybrid results", async () => {
+    const first = await ranker.search("p1", "stock reservation", { limit: 2 });
+    expect(first.items).toHaveLength(2);
+    expect(first.nextOffset).toBe(2);
+    const second = await ranker.search("p1", "stock reservation", { limit: 2, offset: 2 });
+    expect(second.items.map((i) => i.segmentId)).not.toContain(first.items[0]!.segmentId);
+    const onlyIssues = await ranker.search("p1", "stock reserved", { kinds: ["issue"] });
+    expect(onlyIssues.items.every((i) => i.kind === "issue")).toBe(true);
+  });
+});

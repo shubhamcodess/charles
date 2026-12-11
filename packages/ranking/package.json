@@ -1,0 +1,27 @@
+{
+  "name": "@kg/ranking",
+  "version": "0.1.0",
+  "description": "Hybrid recall with reciprocal rank fusion, reranking, priors, check-and-retry and evidence packing.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "kg-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@kg/core": "workspace:*",
+    "@kg/store": "workspace:*",
+    "@kg/inference": "workspace:*",
+    "@kg/linking": "workspace:*"
+  },
+  "devDependencies": {
+    "@kg/pipeline": "workspace:*",
+    "@kg/connectors": "workspace:*"
+  }
+}

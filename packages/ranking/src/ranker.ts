@@ -1,0 +1,613 @@
+import { newId, now, parseSymbolKey, type Artifact, type ArtifactKind, type CodeRef, type Instant, type Link, type LinkType, type Segment } from "@kg/core";
+import type { DecisionModel, Embedder, Reranker } from "@kg/inference";
+import { codeRefId, loadLexicon, type Lexicon } from "@kg/linking";
+import { segmentMatches, type KnowledgeStore, type ScoredId, type SegmentFilter } from "@kg/store";
+import { jaccard, reciprocalRankFusion, shingles } from "./fusion.js";
+import { combine, DEFAULT_WEIGHTS, freshness, statusPenalty, verifiedBoost, type Features, type RankWeights } from "./priors.js";
+import { understandQuery, type QueryAnchor, type UnderstoodQuery } from "./query.js";
+
+export interface RankerDeps {
+  store: KnowledgeStore;
+  embedder: Embedder;
+  reranker: Reranker;
+  /** Relevance gate and intent routing. Without it, the gate falls back to the reranker score. */
+  decisions?: DecisionModel;
+  weights?: RankWeights;
+  clock?: () => number;
+  /** How long a loaded lexicon is reused before reloading (ms). */
+  lexiconTtlMs?: number;
+}
+
+export interface RankFilters {
+  kinds?: ArtifactKind[];
+  repos?: string[];
+  sourceIds?: string[];
+  asOf?: Instant;
+  history?: boolean;
+}
+
+export interface AskInput extends RankFilters {
+  question: string;
+  /** Code-graph node ids, symbol keys, ticket keys or entity/code-ref ids to anchor on. */
+  anchors?: string[];
+  budgetTokens?: number;
+}
+
+export interface EvidenceItem {
+  segmentId: string;
+  artifactId: string;
+  title: string;
+  kind: ArtifactKind;
+  url?: string;
+  repo?: string;
+  locator: Segment["locator"];
+  citation: string;
+  text: string;
+  validFrom: Instant;
+  updatedAt?: Instant;
+  authority: number;
+  status: Segment["status"];
+  verification: Segment["verification"];
+  needsVerification: boolean;
+  /** Code symbols this segment names that no longer exist in the latest scan. */
+  missingSymbols?: string[];
+  why: string[];
+  score: number;
+  features: Features;
+  /** Neighbouring text pulled in for very short segments. */
+  context?: { after?: string };
+}
+
+export interface EvidencePack {
+  queryId: string;
+  status: "ok" | "insufficient";
+  items: EvidenceItem[];
+  /** What was searched, so an agent can see the ground covered when results are thin. */
+  tried: string[];
+  suggestions: string[];
+  usedTokens: number;
+  budgetTokens: number;
+  truncated: boolean;
+  query: { intent: string; anchors: string[]; history: boolean; asOf?: Instant };
+}
+
+interface Candidate {
+  segment: Segment;
+  artifact: Artifact;
+  fusion: number;
+  proximity: number;
+  why: string[];
+  rerank?: number;
+  features?: Features;
+  score?: number;
+}
+
+interface GraphHit {
+  proximity: number;
+  why: string[];
+}
+
+const HOP1_TYPES: LinkType[] = ["MENTIONS", "CHANGES", "REVIEWS", "REFERENCES_TICKET", "DESCRIBES", "AFFECTS"];
+const VERB: Partial<Record<LinkType, string>> = {
+  MENTIONS: "mentions",
+  CHANGES: "changes",
+  REVIEWS: "reviews",
+  REFERENCES_TICKET: "references",
+  DESCRIBES: "describes",
+  AFFECTS: "affects",
+  LINKS_TO: "linked from",
+};
+
+/**
+ * The retrieval and ranking pipeline: understand the query without an LLM, recall in parallel
+ * (full text, vectors, graph expansion from anchors), fuse with RRF, rerank the top 50, apply stored
+ * priors, gate with a cheap relevance check (retrying once, wider), and pack within a token budget.
+ */
+export class Ranker {
+  private readonly lexicons = new Map<string, { lexicon: Lexicon; at: number }>();
+  private readonly w: RankWeights;
+  constructor(private readonly deps: RankerDeps) {
+    this.w = deps.weights ?? DEFAULT_WEIGHTS;
+  }
+
+  private now(): number {
+    return this.deps.clock?.() ?? Date.now();
+  }
+
+  invalidate(projectId?: string): void {
+    if (projectId) {
+      this.lexicons.delete(projectId);
+      this.refCache.delete(projectId);
+    } else {
+      this.lexicons.clear();
+      this.refCache.clear();
+    }
+  }
+
+  async lexicon(projectId: string): Promise<Lexicon> {
+    const hit = this.lexicons.get(projectId);
+    if (hit && this.now() - hit.at < (this.deps.lexiconTtlMs ?? 60_000)) return hit.lexicon;
+    const lexicon = await loadLexicon(this.deps.store, projectId);
+    this.lexicons.set(projectId, { lexicon, at: this.now() });
+    return lexicon;
+  }
+
+  // ---------------------------------------------------------------------------
+  // ask_context
+  // ---------------------------------------------------------------------------
+
+  async ask(projectId: string, input: AskInput): Promise<EvidencePack> {
+    const budget = clampBudget(input.budgetTokens);
+    const q = await understandQuery(input.question, await this.lexicon(projectId), this.deps.decisions);
+    const explicit = await this.resolveAnchors(projectId, input.anchors ?? []);
+    const anchors = dedupeAnchors([...explicit, ...q.anchors, ...(await this.identifierAnchors(projectId, input.question))]);
+    const history = input.history ?? q.history;
+    const asOf = input.asOf ?? q.asOf;
+    const tried: string[] = [];
+
+    const first = await this.rank(projectId, input.question, anchors, { ...input, history, ...(asOf ? { asOf } : {}) }, tried);
+    let passing = await this.gate(input.question, first);
+    let ranked = first;
+    if (passing.length < 2) {
+      // Retry once: widen with names from the graph and drop the kind and repo filters.
+      const widened = widenQuery(input.question, anchors);
+      const second = await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}) }, tried);
+      const passing2 = await this.gate(input.question, second);
+      if (passing2.length > passing.length) {
+        passing = passing2;
+        ranked = second;
+      }
+    }
+    const status: EvidencePack["status"] = passing.length === 0 ? "insufficient" : "ok";
+    const packed = await this.pack(projectId, passing, budget);
+    const pack: EvidencePack = {
+      queryId: newId("q"),
+      status,
+      items: packed.items,
+      tried,
+      suggestions: status === "insufficient" ? suggestions(q, anchors) : [],
+      usedTokens: packed.used,
+      budgetTokens: budget,
+      truncated: packed.truncated,
+      query: { intent: q.intent, anchors: anchors.map((a) => a.term), history, ...(asOf ? { asOf } : {}) },
+    };
+    await this.log(projectId, "ask_context", input.question, pack, ranked);
+    return pack;
+  }
+
+  // ---------------------------------------------------------------------------
+  // search_knowledge: hybrid search without the gate
+  // ---------------------------------------------------------------------------
+
+  async search(projectId: string, query: string, filters: RankFilters & { limit?: number; offset?: number } = {}): Promise<{ queryId: string; items: EvidenceItem[]; nextOffset?: number }> {
+    const q = await understandQuery(query, await this.lexicon(projectId));
+    const ranked = await this.rank(projectId, query, q.anchors, { ...filters, history: filters.history ?? false }, []);
+    const offset = filters.offset ?? 0;
+    const limit = Math.min(filters.limit ?? 10, 50);
+    const page = ranked.slice(offset, offset + limit);
+    const items = await Promise.all(page.map((c) => this.item(projectId, c)));
+    const queryId = newId("q");
+    await this.deps.store.logQuery({ id: queryId, projectId, tool: "search_knowledge", query, at: now(), resultIds: items.map((i) => i.segmentId), features: featureLog(page) });
+    return { queryId, items, ...(offset + limit < ranked.length ? { nextOffset: offset + limit } : {}) };
+  }
+
+  // ---------------------------------------------------------------------------
+  // context_for_code
+  // ---------------------------------------------------------------------------
+
+  async forCode(projectId: string, target: { nodeId?: string; symbolKey?: string; repo?: string; path?: string }, opts: RankFilters & { budgetTokens?: number } = {}): Promise<EvidencePack & { symbols: string[] }> {
+    const refs = await this.resolveCode(projectId, target);
+    const budget = clampBudget(opts.budgetTokens);
+    const tried = [`resolved ${refs.length} code symbol(s)`];
+    if (!refs.length) {
+      return { queryId: newId("q"), status: "insufficient", items: [], tried, suggestions: ["The symbol is not in the latest code scan. Check the id, or sync the repository."], usedTokens: 0, budgetTokens: budget, truncated: false, query: { intent: "how-it-works", anchors: [], history: !!opts.history }, symbols: [] };
+    }
+    const anchors: QueryAnchor[] = refs.map((r) => ({ id: r.id, type: "coderef", kind: r.kind, term: displayName(r), repo: r.repo }));
+    const text = [...new Set(refs.slice(0, 5).map((r) => displayName(r)))].join(" ");
+    const ranked = (await this.rank(projectId, text, anchors, { ...opts, history: opts.history ?? false }, tried, { graphOnly: true })).filter((c) => c.proximity > 0);
+    const packed = await this.pack(projectId, ranked, budget);
+    const pack = {
+      queryId: newId("q"),
+      status: packed.items.length ? ("ok" as const) : ("insufficient" as const),
+      items: packed.items,
+      tried,
+      suggestions: packed.items.length ? [] : [`Nothing in the knowledge graph links to ${text} yet. Try ask_context with the names around it.`],
+      usedTokens: packed.used,
+      budgetTokens: budget,
+      truncated: packed.truncated,
+      query: { intent: "how-it-works", anchors: anchors.map((a) => a.term), history: !!opts.history },
+      symbols: refs.map((r) => r.symbolKey),
+    };
+    await this.log(projectId, "context_for_code", target.nodeId ?? target.symbolKey ?? `${target.repo}:${target.path}`, pack, ranked);
+    return pack;
+  }
+
+  /** Code refs for a node id, symbol key or repo + path. A class brings its members along. */
+  async resolveCode(projectId: string, t: { nodeId?: string; symbolKey?: string; repo?: string; path?: string }): Promise<CodeRef[]> {
+    const { store } = this.deps;
+    const all = (await store.listCodeRefs(projectId, t.repo)).filter((r) => r.exists);
+    let roots: CodeRef[] = [];
+    if (t.symbolKey) roots = all.filter((r) => r.symbolKey === t.symbolKey);
+    if (!roots.length && t.nodeId) {
+      const id = t.nodeId;
+      const rest = id.slice(id.indexOf("::") + 2);
+      roots = all.filter((r) => r.symbolKey === id || r.symbolKey === `${r.repo}::${rest}`);
+      if (!roots.length) {
+        // Kind labels may differ between graphs; match on fqn and member instead.
+        try {
+          const k = parseSymbolKey(`x::${rest}`);
+          roots = all.filter((r) => {
+            const rk = parseSymbolKey(r.symbolKey);
+            return rk.fqn === k.fqn && (rk.member ?? "") === (k.member ?? "") && (!k.params || rk.params === k.params);
+          });
+        } catch {
+          roots = [];
+        }
+      }
+    }
+    if (!roots.length && t.path) roots = all.filter((r) => r.path === t.path || (r.kind === "file" && r.fqn === t.path));
+    const out = new Map(roots.map((r) => [r.id, r]));
+    for (const r of roots) {
+      if (r.kind === "method") {
+        // A method also inherits what was said about its class.
+        const parent = all.find((c) => c.kind !== "method" && c.fqn === r.fqn && c.repo === r.repo);
+        if (parent) out.set(parent.id, parent);
+      } else if (r.kind !== "file") {
+        for (const m of all) if (m.repo === r.repo && m.symbolKey.startsWith(`${r.symbolKey.replace(/::(class|interface|enum)::/, "::method::")}::`)) out.set(m.id, m);
+      }
+    }
+    return [...out.values()];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared pipeline
+  // ---------------------------------------------------------------------------
+
+  private async rank(projectId: string, text: string, anchors: QueryAnchor[], f: RankFilters, tried: string[], opts: { graphOnly?: boolean } = {}): Promise<Candidate[]> {
+    const { store, embedder } = this.deps;
+    const filter: SegmentFilter = {
+      ...(f.kinds?.length ? { kinds: f.kinds } : {}),
+      ...(f.repos?.length ? { repos: f.repos } : {}),
+      ...(f.sourceIds?.length ? { sourceIds: f.sourceIds } : {}),
+      ...(f.asOf ? { asOf: f.asOf } : {}),
+      ...(f.history ? { includeHistory: true } : {}),
+    };
+    const describe = [f.kinds?.length ? `kinds ${f.kinds.join(",")}` : "", f.repos?.length ? `repos ${f.repos.join(",")}` : "", f.asOf ? `as of ${f.asOf}` : "", f.history ? "with history" : ""].filter(Boolean).join(", ");
+    const graphP = this.expand(projectId, anchors, filter);
+    const textP = opts.graphOnly ? Promise.resolve([] as ScoredId[]) : store.textSearch(projectId, text, 100, filter);
+    const vecP = opts.graphOnly
+      ? Promise.resolve([] as ScoredId[])
+      : embedder.embed([{ text }], "query").then(([v]) => store.vectorSearch(projectId, embedder.model, embedder.dimensions, v!, 100, filter));
+    const [graph, full, dense] = await Promise.all([graphP, textP, vecP]);
+    const graphList = [...graph].sort((a, b) => b[1].proximity - a[1].proximity).slice(0, 100).map(([id, h]) => ({ id, score: h.proximity }));
+    tried.push(`full-text "${text}" (${full.length} hits)${describe ? ` [${describe}]` : ""}`);
+    if (!opts.graphOnly) tried.push(`semantic search (${dense.length} hits)`);
+    if (anchors.length) tried.push(`graph links from ${anchors.slice(0, 6).map((a) => a.term).join(", ")} (${graphList.length} hits)`);
+
+    const fused = reciprocalRankFusion({ text: full, vector: dense, graph: graphList }, 60, { graph: anchors.length ? 1.2 : 1 }).slice(0, 80);
+    if (!fused.length) return [];
+    const maxFusion = fused[0]!.score;
+    const segs = new Map((await store.getSegments(fused.map((x) => x.id))).map((s) => [s.id, s]));
+    const artifacts = new Map<string, Artifact>();
+    const cands: Candidate[] = [];
+    for (const x of fused) {
+      const s = segs.get(x.id);
+      if (!s || !segmentMatches(s, filter)) continue;
+      let a = artifacts.get(s.artifactId);
+      if (!a) {
+        a = await store.getArtifact(s.artifactId);
+        if (!a) continue;
+        artifacts.set(a.id, a);
+      }
+      const why = [...(graph.get(s.id)?.why ?? [])];
+      if (x.ranks["text"]) why.push("full-text match");
+      if (x.ranks["vector"] && x.ranks["vector"] <= 10) why.push("close in meaning");
+      cands.push({ segment: s, artifact: a, fusion: x.score / maxFusion, proximity: graph.get(s.id)?.proximity ?? 0, why });
+    }
+    const unique = collapseDuplicates(cands).slice(0, 50);
+    if (!unique.length) return [];
+    const scores = await this.deps.reranker.rerank(text, unique.map((c) => c.segment.embedText));
+    const t = this.now();
+    for (let i = 0; i < unique.length; i++) {
+      const c = unique[i]!;
+      const s = c.segment;
+      c.rerank = scores[i] ?? 0;
+      c.features = {
+        rerank: c.rerank,
+        fusion: c.fusion,
+        freshness: freshness(s.kind, c.artifact.updatedAt ?? s.validFrom, t, !!f.history),
+        authority: s.authority,
+        proximity: c.proximity,
+        popularity: Math.min(1, Math.log1p(s.priors?.popularity ?? 0) / Math.log(50)),
+        verified: verifiedBoost(s),
+        status: statusPenalty(s, !!f.history),
+      };
+      c.score = combine(c.features, this.w);
+    }
+    return unique.sort((a, b) => b.score! - a.score!);
+  }
+
+  /**
+   * One or two hops from anchors. Hop 1: segments and artifacts that mention, change, review or
+   * reference an anchor. Hop 2: artifacts linked from those (the PR's ticket, the ticket's pages).
+   */
+  private async expand(projectId: string, anchors: QueryAnchor[], filter: SegmentFilter): Promise<Map<string, GraphHit>> {
+    const hits = new Map<string, GraphHit>();
+    if (!anchors.length) return hits;
+    const { store } = this.deps;
+    const termOf = new Map(anchors.map((a) => [a.id, a.term]));
+    const ambiguity = new Map<string, number>();
+    for (const a of anchors) ambiguity.set(a.term, (ambiguity.get(a.term) ?? 0) + 1);
+    const add = (id: string, proximity: number, why: string) => {
+      const h = hits.get(id) ?? { proximity: 0, why: [] };
+      h.proximity = Math.max(h.proximity, proximity);
+      if (!h.why.includes(why) && h.why.length < 4) h.why.push(why);
+      hits.set(id, h);
+    };
+    const hop1 = (await store.linksTo(anchors.map((a) => a.id), HOP1_TYPES)).filter((l) => !l.rejected);
+    const artifactHits = new Map<string, { proximity: number; why: string }>();
+    for (const l of hop1) {
+      const term = termOf.get(l.to) ?? l.to;
+      const p = l.confidence / Math.max(1, ambiguity.get(term) ?? 1);
+      const why = `${VERB[l.type] ?? l.type.toLowerCase()} ${term}${l.method === "semantic" ? " (suggested)" : ""}`;
+      if (l.from.startsWith("seg_")) add(l.from, p, why);
+      else if (l.from.startsWith("art_")) artifactHits.set(l.from, { proximity: Math.max(p * 0.9, artifactHits.get(l.from)?.proximity ?? 0), why });
+    }
+    // Hop 2: artifacts that the hop-1 artifacts link to (tickets, pages, commits of a PR).
+    const hop1Artifacts = new Set<string>(artifactHits.keys());
+    const hop1Segments = [...hits.keys()].slice(0, 200);
+    for (const s of await store.getSegments(hop1Segments)) hop1Artifacts.add(s.artifactId);
+    const out = (await store.linksFrom([...hop1Artifacts, ...hop1Segments], ["LINKS_TO", "REFERENCES_TICKET"])).filter((l) => !l.rejected);
+    const ticketTargets = out.filter((l) => !l.to.startsWith("art_")).map((l) => l.to);
+    const describes = ticketTargets.length ? await store.linksTo(ticketTargets, ["DESCRIBES"]) : [];
+    for (const l of out) if (l.to.startsWith("art_") && !artifactHits.has(l.to)) artifactHits.set(l.to, { proximity: 0.45, why: "linked from a related item" });
+    for (const l of describes) if (!artifactHits.has(l.from)) artifactHits.set(l.from, { proximity: 0.5, why: `ticket ${l.evidence ?? ""} of a related item`.replace("  ", " ") });
+    // Expand artifacts to their leading segments.
+    for (const [artifactId, h] of [...artifactHits].slice(0, 60)) {
+      const segs = (await store.listSegmentsByArtifact(artifactId, !!filter.includeHistory)).filter((s) => segmentMatches(s, filter)).sort((a, b) => a.ordinal - b.ordinal);
+      segs.slice(0, 4).forEach((s, i) => add(s.id, h.proximity * (1 - i * 0.1), h.why));
+    }
+    return hits;
+  }
+
+  /** Cheap relevance gate on the top results. Keeps only what passes; never pads with weak hits. */
+  private async gate(question: string, ranked: Candidate[], top = 10): Promise<Candidate[]> {
+    const head = ranked.slice(0, top);
+    if (!head.length) return [];
+    let pass: boolean[];
+    if (this.deps.decisions) {
+      const p = await this.deps.decisions.yesNo(`Does this passage help answer the question: ${question}`, head.map((c) => c.segment.embedText));
+      pass = p.map((x, i) => x >= 0.5 || (head[i]!.rerank ?? 0) >= 0.7);
+    } else pass = head.map((c) => (c.rerank ?? 0) >= 0.3);
+    const kept = head.filter((_, i) => pass[i]);
+    // Past the gated head, keep further results that score at least as well as the weakest passing one.
+    const floor = kept.length ? Math.min(...kept.map((c) => c.score!)) : Infinity;
+    return [...kept, ...ranked.slice(top).filter((c) => c.score! >= floor)];
+  }
+
+  /** Spread across artifacts (MMR), fit the budget, add a neighbour to very short segments. */
+  private async pack(projectId: string, ranked: Candidate[], budget: number): Promise<{ items: EvidenceItem[]; used: number; truncated: boolean }> {
+    const chosen: Candidate[] = [];
+    const pool = [...ranked];
+    const sh = new Map(pool.map((c) => [c.segment.id, shingles(c.segment.text)]));
+    let used = 0;
+    let truncated = false;
+    while (pool.length) {
+      let best = -1;
+      let bestScore = -Infinity;
+      for (let i = 0; i < pool.length; i++) {
+        const c = pool[i]!;
+        const sameArtifact = chosen.filter((x) => x.artifact.id === c.artifact.id).length;
+        const sim = chosen.reduce((m, x) => Math.max(m, jaccard(sh.get(x.segment.id)!, sh.get(c.segment.id)!)), 0);
+        const mmr = 0.75 * c.score! - 0.25 * Math.max(sim, Math.min(1, sameArtifact * 0.35));
+        if (mmr > bestScore) {
+          bestScore = mmr;
+          best = i;
+        }
+      }
+      const c = pool.splice(best, 1)[0]!;
+      const cost = c.segment.tokenCount + 30;
+      if (used + cost > budget) {
+        truncated = true;
+        if (chosen.length) continue;
+      }
+      chosen.push(c);
+      used += cost;
+      if (chosen.length >= 25) {
+        truncated = truncated || pool.length > 0;
+        break;
+      }
+    }
+    const items: EvidenceItem[] = [];
+    for (const c of chosen) {
+      const item = await this.item(projectId, c);
+      if (c.segment.tokenCount < 60 && used + 80 <= budget) {
+        const next = (await this.deps.store.linksFrom([c.segment.id], ["NEXT"]))[0];
+        const [n] = next ? await this.deps.store.getSegments([next.to]) : [];
+        if (n && !chosen.some((x) => x.segment.id === n.id)) {
+          item.context = { after: n.text };
+          used += n.tokenCount;
+        }
+      }
+      items.push(item);
+    }
+    return { items, used, truncated };
+  }
+
+  private async item(projectId: string, c: Candidate): Promise<EvidenceItem> {
+    const s = c.segment;
+    const a = c.artifact;
+    const code = (await this.deps.store.linksFrom([s.id], ["MENTIONS", "CHANGES", "REVIEWS"])).filter((l) => l.to.startsWith("cr_") && !l.rejected);
+    let needsVerification = false;
+    const missing: string[] = [];
+    if (code.length) {
+      const refs = await this.refsById(projectId, code);
+      for (const r of refs) {
+        if (!r.exists) missing.push(r.symbolKey);
+        else if (s.verification !== "verified" || (r.lastSeenCommit && s.verifiedAt && s.verifiedAt !== r.lastSeenCommit)) needsVerification = needsVerification || (a.kind !== "commit" && a.kind !== "review-thread");
+      }
+    }
+    if (s.verification === "drifted") needsVerification = true;
+    return {
+      segmentId: s.id,
+      artifactId: a.id,
+      title: a.title,
+      kind: a.kind,
+      ...(a.url ? { url: a.url } : {}),
+      ...(s.repo ?? a.repo ? { repo: s.repo ?? a.repo } : {}),
+      locator: s.locator,
+      citation: citation(a, s),
+      text: s.text,
+      validFrom: s.validFrom,
+      ...(a.updatedAt ? { updatedAt: a.updatedAt } : {}),
+      authority: s.authority,
+      status: s.status,
+      verification: s.verification,
+      needsVerification: needsVerification || missing.length > 0,
+      ...(missing.length ? { missingSymbols: missing } : {}),
+      why: c.why.length ? c.why : ["ranked by relevance"],
+      score: round(c.score ?? 0),
+      features: roundFeatures(c.features),
+    };
+  }
+
+  private refCache = new Map<string, { at: number; byId: Map<string, CodeRef> }>();
+  private async allRefs(projectId: string): Promise<Map<string, CodeRef>> {
+    let hit = this.refCache.get(projectId);
+    if (!hit || this.now() - hit.at > 30_000) {
+      const refs = await this.deps.store.listCodeRefs(projectId);
+      hit = { at: this.now(), byId: new Map(refs.map((r) => [codeRefId(projectId, r.symbolKey), r])) };
+      this.refCache.set(projectId, hit);
+    }
+    return hit.byId;
+  }
+
+  private async refsById(projectId: string, links: Link[]): Promise<CodeRef[]> {
+    const byId = await this.allRefs(projectId);
+    return links.map((l) => byId.get(l.to)).filter((r): r is CodeRef => !!r);
+  }
+
+  /**
+   * Identifiers typed in a question (camelCase or snake_case) are a strong signal even where the
+   * document lexicon leaves bare method names out as too ambiguous, so match them to members here.
+   */
+  private async identifierAnchors(projectId: string, text: string): Promise<QueryAnchor[]> {
+    const idents = new Set(text.match(/\b(?:[a-z]+[A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*_[a-z0-9_]+)\b/g) ?? []);
+    if (!idents.size) return [];
+    const refs = await this.allRefs(projectId);
+    const out: QueryAnchor[] = [];
+    for (const r of refs.values()) {
+      if (!r.exists || r.kind !== "method") continue;
+      const member = parseSymbolKey(r.symbolKey).member;
+      if (member && idents.has(member)) out.push({ id: r.id, type: "coderef", kind: r.kind, term: displayName(r), repo: r.repo });
+    }
+    return out;
+  }
+
+  private async resolveAnchors(projectId: string, anchors: string[]): Promise<QueryAnchor[]> {
+    if (!anchors.length) return [];
+    const out: QueryAnchor[] = [];
+    const entities = await this.deps.store.listEntities(projectId);
+    for (const raw of anchors) {
+      const a = raw.trim();
+      if (!a) continue;
+      const ent = entities.find((e) => e.id === a || e.key === a || e.key.toLowerCase() === a.toLowerCase());
+      if (ent) {
+        out.push({ id: ent.id, type: "entity", kind: ent.kind, term: ent.key });
+        continue;
+      }
+      const refs = a.includes("::") ? await this.resolveCode(projectId, a.split("::").length >= 3 && !/^[a-z0-9]{8,}-/.test(a) ? { symbolKey: a, nodeId: a } : { nodeId: a }) : [];
+      for (const r of refs) out.push({ id: r.id, type: "coderef", kind: r.kind, term: displayName(r), repo: r.repo });
+    }
+    return out;
+  }
+
+  private async log(projectId: string, tool: string, query: string, pack: EvidencePack, ranked: Candidate[]): Promise<void> {
+    const ids = new Set(pack.items.map((i) => i.segmentId));
+    await this.deps.store.logQuery({ id: pack.queryId, projectId, tool, query, at: now(), resultIds: pack.items.map((i) => i.segmentId), features: featureLog(ranked.filter((c) => ids.has(c.segment.id) || ranked.indexOf(c) < 30)) });
+  }
+}
+
+function clampBudget(b: number | undefined): number {
+  return Math.max(300, Math.min(b ?? 3000, 20_000));
+}
+
+function dedupeAnchors(a: QueryAnchor[]): QueryAnchor[] {
+  const seen = new Map<string, QueryAnchor>();
+  for (const x of a) if (!seen.has(x.id)) seen.set(x.id, x);
+  return [...seen.values()];
+}
+
+/** Near-duplicates collapse to the newest copy. */
+function collapseDuplicates(cands: Candidate[]): Candidate[] {
+  const kept: Array<{ c: Candidate; sh: Set<string> }> = [];
+  for (const c of cands) {
+    const sh = shingles(c.segment.text);
+    const dup = kept.find((k) => k.c.artifact.id !== c.artifact.id && jaccard(k.sh, sh) >= 0.85);
+    if (!dup) {
+      kept.push({ c, sh });
+      continue;
+    }
+    const newer = (c.artifact.updatedAt ?? c.segment.validFrom) > (dup.c.artifact.updatedAt ?? dup.c.segment.validFrom);
+    if (newer) {
+      c.fusion = Math.max(c.fusion, dup.c.fusion);
+      c.proximity = Math.max(c.proximity, dup.c.proximity);
+      c.why = [...new Set([...c.why, ...dup.c.why, "newest of near-identical copies"])];
+      dup.c = c;
+      dup.sh = sh;
+    }
+  }
+  return kept.map((k) => k.c);
+}
+
+function widenQuery(q: string, anchors: QueryAnchor[]): string {
+  const extra = new Set<string>();
+  for (const a of anchors) {
+    extra.add(a.term);
+    if (a.type === "coderef" && a.term.includes(".")) extra.add(a.term.split(".").pop()!);
+  }
+  return [q, ...extra].join(" ");
+}
+
+function suggestions(q: UnderstoodQuery, anchors: QueryAnchor[]): string[] {
+  const out: string[] = [];
+  if (!anchors.length) out.push("Name a class, service, endpoint or ticket key, or pass a code-graph node id as an anchor.");
+  if (q.ambiguous.length) out.push(`These names match several symbols: ${q.ambiguous.join(", ")}. Pass the exact node id to narrow it.`);
+  if (!q.history) out.push("If this is about how things used to be, ask with history: true.");
+  out.push("Read the code with the code-graph tools; the knowledge layer may not cover this yet.");
+  return out;
+}
+
+function displayName(r: CodeRef): string {
+  const k = parseSymbolKey(r.symbolKey);
+  const cls = k.fqn.split(".").pop() ?? k.fqn;
+  return k.member ? `${cls}.${k.member}` : r.kind === "file" ? k.fqn : cls;
+}
+
+function citation(a: Artifact, s: Segment): string {
+  const where: string[] = [];
+  if (s.locator.headingPath?.length) where.push(s.locator.headingPath.join(" > "));
+  if (s.locator.path) where.push(`${s.locator.path}${s.locator.lineStart ? `:${s.locator.lineStart}` : ""}`);
+  if (s.locator.timeStart !== undefined) where.push(`${fmtTime(s.locator.timeStart)}-${fmtTime(s.locator.timeEnd ?? s.locator.timeStart)}`);
+  if (s.locator.page) where.push(`page ${s.locator.page}`);
+  return `${a.title}${where.length ? ` (${where.join(", ")})` : ""}${a.url ? ` ${a.url}` : ""}`;
+}
+
+function fmtTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  return `${m}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+}
+
+const round = (x: number) => Math.round(x * 1000) / 1000;
+function roundFeatures(f: Features | undefined): Features {
+  const z: Features = { rerank: 0, fusion: 0, freshness: 0, authority: 0, proximity: 0, popularity: 0, verified: 0, status: 0 };
+  if (!f) return z;
+  for (const k of Object.keys(z) as Array<keyof Features>) z[k] = round(f[k]);
+  return z;
+}
+
+function featureLog(cands: Candidate[]): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  for (const c of cands) if (c.features) out[c.segment.id] = { ...c.features };
+  return out;
+}

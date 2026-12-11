@@ -113,6 +113,28 @@ importers:
         specifier: workspace:*
         version: link:../store
 
+  packages/ranking:
+    dependencies:
+      '@kg/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kg/inference':
+        specifier: workspace:*
+        version: link:../inference
+      '@kg/linking':
+        specifier: workspace:*
+        version: link:../linking
+      '@kg/store':
+        specifier: workspace:*
+        version: link:../store
+    devDependencies:
+      '@kg/connectors':
+        specifier: workspace:*
+        version: link:../connectors
+      '@kg/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
+
   packages/store:
     dependencies:
       '@kg/core':

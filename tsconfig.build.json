@@ -24,6 +24,9 @@
     },
     {
       "path": "packages/pipeline"
+    },
+    {
+      "path": "packages/ranking"
     }
   ]
 }
