@@ -1,0 +1,26 @@
+{
+  "name": "@kg/eval",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Evaluation harness: corpora, golden questions, retrieval metrics and ablations.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "kg-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@kg/core": "workspace:*",
+    "@kg/config": "workspace:*",
+    "@kg/inference": "workspace:*",
+    "@kg/store": "workspace:*",
+    "@kg/linking": "workspace:*",
+    "@kg/connectors": "workspace:*",
+    "@kg/pipeline": "workspace:*",
+    "@kg/ranking": "workspace:*"
+  }
+}

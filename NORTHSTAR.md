@@ -40,8 +40,8 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 
 | Phase | Name | State |
 |---|---|---|
-| 0 | Spikes and the yardstick | Harness built; laptop measurements pending (needs the Mac) |
-| 1 | MVP, text only | In progress |
+| 0 | Spikes and the yardstick | Harness and synthetic golden set built; Kafka corpus and laptop measurements pending (need network and the Mac) |
+| 1 | MVP, text only | Built and green with fakes; real-model checks, link audit and latency pending (Mac) |
 | 2 | Decision ledger and interview channel | Not started |
 | 3 | Verification and agentic retrieval | Not started |
 | 4 | Images, then audio and video | Not started |
@@ -138,6 +138,39 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
 - **D-033 · 2026-12-11 · The interview channel is open to any developer or maintainer:** text,
   attachments, links, exports and recorded audio. Every entry keeps its author. (Shubham)
 
+### Built in Phase 1
+
+- **D-040 · 2026-12-11 · Never tombstone on an empty listing.** A connector that lists nothing (an
+  unreachable folder, an expired token that returns an empty page) would otherwise read as "everything
+  was deleted". Deletions apply only to id families present in the listing, and a missing folder root
+  is an error, not an empty source.
+- **D-041 · 2026-12-11 · Ticket keys resolve only against known ticket entities**, never against a bare
+  `ABC-123` pattern (plan §linking). A key in a commit links only once the Jira source has listed it.
+- **D-042 · 2026-12-11 · Identifiers typed in a question are anchors.** The document lexicon leaves out
+  short bare method names as too ambiguous, but a camelCase or snake_case word in a question is a
+  deliberate reference, so the ranker matches it to method members directly.
+- **D-043 · 2026-12-11 · Structural spread at query time:** a class anchor also reaches what names its
+  methods (×0.7), a method anchor what names its class (×0.6), and other sections of a document that
+  names the anchor get ×0.6. Nothing is copied onto children at write time.
+- **D-044 · 2026-12-11 · Rerank and gate against the question plus explicit anchor names.** "Why was
+  this changed?" with a node id means nothing to a reranker without the symbol's name.
+- **D-045 · 2026-12-11 · `insufficient` only when nothing passes the gate.** One good hit is an answer;
+  fewer than two passing triggers one widened retry first.
+- **D-046 · 2026-12-11 · The MCP endpoint is stateless** (a server and transport per POST, JSON
+  responses). It sits behind the same key check as REST, scales trivially and needs no session store.
+- **D-047 · 2026-12-11 · Secrets never travel on a command line.** The CLI takes them from an env var
+  name or stdin only, rejects secret-looking `--root` values, and git gets tokens through
+  `GIT_CONFIG_*` environment variables (an `http.extraHeader`), never in a URL or argv.
+- **D-048 · 2026-12-11 · The perception worker only touches files under allowed roots**
+  (`KG_WORKER_ALLOWED_ROOTS`, default the data dir) and answers 403 otherwise, so a request cannot read
+  arbitrary files. Folder sources outside the data dir must be added to that list.
+- **D-049 · 2026-12-11 · Interim decision model.** Until a trained Decision Maker exists, the real
+  worker answers yes/no and verify questions with the reranker and choices by embedding similarity.
+- **D-050 · 2026-12-11 · Evaluation reports per-system scores, not one number:** `full` against
+  `bm25-only`, `vector-only`, `no-graph` and `no-rerank`, plus freshness violations. On fakes the graph
+  channel helps anchored questions a lot and costs a little on unanchored ones; only real models can
+  say whether that trade holds.
+
 ## 4. Architecture
 
 ```
@@ -164,6 +197,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
 | `@kg/config` | Settings from `KG_*` env, data-dir layout, `SecretBox` (AES-256-GCM), API-key generation |
 | `@kg/inference` | Model ports, HTTP clients (worker, Ollama, llama.cpp), native converters, fakes, model registry |
 | `@kg/store` | `KnowledgeStore` port, memory adapter, Neo4j adapter, shared filter semantics |
+| `@kg/admin` | Organizations, projects, sources and credentials, API keys with scopes, code-graph pairing |
 | `@kg/linking` | Lexicon (Aho-Corasick), git chain, structural spread, code-graph port and adapters |
 | `@kg/connectors` | Connector interface; git, GitHub, Confluence, Jira, folder, export, channel |
 | `@kg/pipeline` | Segmenting, redaction, embedding, linking, writing; incremental sync; job queue |
@@ -196,8 +230,8 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 0 — Spikes and the yardstick
 
-- [ ] Evaluation harness: corpus loader, golden-question format, metrics (recall@k, nDCG@10, MRR, freshness violations, tokens, latency), ablations
-- [ ] Seed golden set on a synthetic estate (checked into `eval/`), runnable in CI with fakes
+- [x] Evaluation harness: corpus loader, golden-question format, metrics (recall@k, nDCG@10, MRR, freshness violations, tokens, latency), ablations
+- [x] Seed golden set on a synthetic estate (checked into `eval/`), runnable in CI with fakes
 - [ ] Public corpus importer for Apache Kafka (code, KIPs, Jira, PRs) **(network to those sites)**
 - [ ] 50–100 hand-written Kafka questions with labelled answers **(human)**
 - [ ] Benchmark script: embed speed at 768/256, reranker latency on 50 pairs, Docling pages/min, Neo4j vector build for 100K segments
@@ -212,31 +246,32 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] Settings, data-dir layout, encrypted credentials, hashed API keys (`@kg/config`)
 - [x] Model ports, HTTP clients, native converters, fakes, model registry (`@kg/inference`)
 - [x] `KnowledgeStore` port; memory and Neo4j adapters; contract suite green on both (`@kg/store`)
-- [ ] Organizations, projects, API keys with scopes; optional code-graph pairing
-- [ ] Segmenter (structure-first, 200–500 tokens, title + heading prefix) and secret redaction
-- [ ] Pipeline: normalize → segment → enrich → embed → link → write, idempotent by content hash
-- [ ] Incremental sync: cursors per source, segment diff, tombstones, `PREVIOUS_VERSION`
-- [ ] Job queue with resource governor (one heavy job at a time, interactive first, backfill newest first)
-- [ ] Connector: git (own bare mirror, commits as segments, Markdown/ADRs in the tree)
-- [ ] Connector: GitHub PRs and review threads via REST with a PAT
-- [ ] Connector: local folder (Markdown/HTML/text natively; PDF/Word/PowerPoint/Excel via Docling worker)
-- [ ] Connector: Confluence via REST token (Cloud and Data Center)
-- [ ] Connector: Jira via REST token (JQL with `updated >=` cursor, comments, changelog → timeline)
-- [ ] Connector: Confluence/Jira via MCP with SSO sign-in (OAuth flow, encrypted refresh token, partial-field marking)
-- [ ] Connector: Confluence/Jira export upload (HTML/Word zip, CSV/XML), versions by page id
-- [ ] Source packs in `packs/` (Jira fields, Confluence templates, commit conventions, ticket keys)
-- [ ] Linking: lexicon from the code-graph MCP server or from git trees; Aho-Corasick across case styles
-- [ ] Linking: git chain (ticket keys in commits/branches/PRs, diff hunks → methods, review comments → code)
-- [ ] Ranking: hybrid recall + RRF, rerank, freshness and authority priors, packing with citations
-- [ ] MCP server: `ask_context`, `search_knowledge`, `context_for_code`, `read_artifact`, `ingest_status`, `knowledge_overview`; key auth; content wrapping
-- [ ] HTTP API for sources, sync, keys and admin
-- [ ] CLI `kg`: init, org/project/key admin, add-source, sync, ask, serve
-- [ ] Combined skill v1 (`skills/code-and-knowledge/SKILL.md`)
-- [ ] Perception worker v1: `/embed`, `/rerank`, `/convert`, `/decide/*`, `/health` with fake backends in tests
-- [ ] Exit test on the harness: beats BM25-only and vector-only on nDCG@10 and recall@20 (fakes in CI; real numbers **(Mac)**)
+- [x] Organizations, projects, API keys with scopes; optional code-graph pairing
+- [x] Segmenter (structure-first, 200–500 tokens, title + heading prefix) and secret redaction
+- [x] Pipeline: normalize → segment → enrich → embed → link → write, idempotent by content hash
+- [x] Incremental sync: cursors per source, segment diff, tombstones, `PREVIOUS_VERSION`
+- [x] Job queue with resource governor (one heavy job at a time, interactive first, backfill newest first)
+- [x] Connector: git (own bare mirror, commits as segments, Markdown/ADRs in the tree)
+- [x] Connector: GitHub PRs and review threads via REST with a PAT
+- [x] Connector: local folder (Markdown/HTML/text natively; PDF/Word/PowerPoint/Excel via Docling worker)
+- [x] Connector: Confluence via REST token (Cloud and Data Center)
+- [x] Connector: Jira via REST token (JQL with `updated >=` cursor, comments, changelog → timeline)
+- [x] Connector: Confluence/Jira via MCP with SSO sign-in (OAuth flow, encrypted refresh token, partial-field marking)
+- [x] Connector: Confluence/Jira export upload (HTML/Word zip, CSV/XML), versions by page id
+- [x] Source packs in `packs/` (Jira fields, Confluence templates, commit conventions, ticket keys)
+- [x] Linking: lexicon from the code-graph MCP server or from git trees; Aho-Corasick across case styles
+- [x] Linking: git chain (ticket keys in commits/branches/PRs, diff hunks → methods, review comments → code)
+- [x] Ranking: hybrid recall + RRF, rerank, freshness and authority priors, packing with citations
+- [x] MCP server: `ask_context`, `search_knowledge`, `context_for_code`, `read_artifact`, `ingest_status`, `knowledge_overview`; key auth; content wrapping
+- [x] HTTP API for sources, sync, keys and admin
+- [x] CLI `kg`: init, org/project/key admin, add-source, sync, ask, serve
+- [x] Combined skill v1 (`skills/code-and-knowledge/SKILL.md`)
+- [x] Perception worker v1: `/embed`, `/rerank`, `/convert`, `/decide/*`, `/health` with fake backends in tests
+- [x] Exit test on the harness: beats BM25-only and vector-only on nDCG@10 and recall@20 with fakes (`eval/test/harness.test.ts`)
+- [ ] Same exit test with real models **(Mac)**
 - [ ] Exit test: 200-link audit ≥ 0.9 precision for lexicon and git chain **(human + real data)**
 - [ ] Exit test: p95 `ask_context` < 3 s **(Mac)**
-- [ ] Exit test: second sync after a few edits touches only changed segments
+- [x] Exit test: second sync after a few edits touches only changed segments
 
 ### Phase 2 — Decision ledger and interview channel
 
@@ -285,7 +320,18 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ## 6. Measurements
 
-None yet. Phase 0 fills this in from the M4 Pro.
+Laptop numbers: none yet. Phase 0 fills this in from the M4 Pro.
+
+Plumbing check with fake models (cloud build machine, in-memory store, synthetic estate, 24 questions,
+2026-12-11). These numbers say only that the parts work together, not how good retrieval is:
+
+| system | nDCG@10 | R@20 | MRR | stale wins |
+|---|---|---|---|---|
+| full | 0.860 | 1.000 | 0.796 | 1 |
+| bm25-only | 0.688 | 0.764 | 0.639 | 4 |
+| vector-only | 0.740 | 0.955 | 0.666 | 3 |
+| no-graph | 0.867 | 0.979 | 0.821 | 1 |
+| no-rerank | 0.819 | 0.976 | 0.725 | 1 |
 
 ## 7. Needs a real-model run on the Mac
 
@@ -295,6 +341,14 @@ must be run once on the MacBook Pro:
 - Download and pin sha256 for every model in `models/registry.yaml`.
 - Perception worker with real backends (EmbeddingGemma 2 in bf16/fp32, Docling, Whisper, Decision Maker).
 - Phase 0 benchmark numbers (§6) and every Phase exit test marked **(Mac)**.
+- `pnpm eval` with `KG_INFERENCE_MODE=real` against the worker; record the table in §6 and compare
+  with the fake run below.
+- Qwen3-Reranker prompt format and yes/no token ids in `workers/perception/kg_worker/backends/real.py`.
+- EmbeddingGemma query and document prompts, and quality at 768 vs 256 dimensions.
+- Whisper on an English-plus-Hindi meeting (mlx-whisper on Apple silicon, faster-whisper otherwise).
+- Docling on a real Confluence Word export and a PDF with diagrams.
+- Atlassian MCP: real tool names and fields for Rovo and the community server (`packs/atlassian-mcp-*.yaml`).
+- p95 `ask_context` latency with Neo4j and real models (target < 3 s).
 
 ## 8. Open questions
 
@@ -305,3 +359,8 @@ must be run once on the MacBook Pro:
 ## 9. Change log
 
 - 2026-12-11 · Repository created. Skeleton, core, config, inference and store packages; store contract green on memory and Neo4j 2025.10.
+- 2026-12-11 · Admin (orgs, projects, keys, credentials, pairing), linking (lexicon, git chain), connectors (git, GitHub, folder, Confluence and Jira by REST, MCP sign-in and export), source packs.
+- 2026-12-11 · Pipeline: segmenter, redaction, idempotent ingest, incremental sync with tombstones, embedding, job runner with a resource governor and schedules.
+- 2026-12-11 · Ranking: query understanding, hybrid recall with RRF, graph expansion, rerank, priors, gate and retry, packing with citations.
+- 2026-12-11 · MCP server (six read-only tools), REST API, `kg` CLI, Python perception worker.
+- 2026-12-11 · Combined skill v1, evaluation harness with a synthetic golden set; structural spread and anchor-aware reranking (D-043, D-044). Phase 1 built and green with fakes.

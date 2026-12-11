@@ -36,6 +36,9 @@
     },
     {
       "path": "packages/cli"
+    },
+    {
+      "path": "eval"
     }
   ]
 }

@@ -40,7 +40,7 @@ docker compose up -d neo4j   # own Neo4j on bolt://localhost:7688
 ```
 
 Python worker (`workers/perception`): `python3 -m venv .venv && .venv/bin/pip install -e '.[models,test]'`,
-`.venv/bin/pytest`. Real model backends install with the `models` extra on the Mac only.
+`pnpm test:worker` (fake backend). See `workers/perception/README.md`. Real model backends install with the `models` extra on the Mac only.
 
 ## Layout
 
@@ -79,6 +79,11 @@ ports (interfaces), not adapters, except where it builds the wiring (cli, tests)
 - Comments explain *why*. No commented-out code.
 
 ## Testing
+
+- `pnpm eval` runs the golden questions in `eval/corpora/synthetic` and prints full vs baselines and
+  ablations. Run it before and after any ranking change and keep `eval/test/harness.test.ts` green.
+- Agents talking to the MCP server follow `skills/code-and-knowledge/SKILL.md`; update it when a tool
+  is added or its arguments change.
 
 - Every change ships with tests. Unit tests use `MemoryStore` and `fakeModelSuite()`.
 - Store behaviour belongs in the contract suite so both adapters stay in step.

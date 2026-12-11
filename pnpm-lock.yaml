@@ -24,6 +24,33 @@ importers:
         specifier: ^3.2.7
         version: 3.2.7(@types/node@22.20.8)(tsx@4.23.15)(yaml@2.9.1)
 
+  eval:
+    dependencies:
+      '@kg/config':
+        specifier: workspace:*
+        version: link:../packages/config
+      '@kg/connectors':
+        specifier: workspace:*
+        version: link:../packages/connectors
+      '@kg/core':
+        specifier: workspace:*
+        version: link:../packages/core
+      '@kg/inference':
+        specifier: workspace:*
+        version: link:../packages/inference
+      '@kg/linking':
+        specifier: workspace:*
+        version: link:../packages/linking
+      '@kg/pipeline':
+        specifier: workspace:*
+        version: link:../packages/pipeline
+      '@kg/ranking':
+        specifier: workspace:*
+        version: link:../packages/ranking
+      '@kg/store':
+        specifier: workspace:*
+        version: link:../packages/store
+
   packages/admin:
     dependencies:
       '@kg/config':

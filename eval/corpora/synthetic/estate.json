@@ -1,0 +1,113 @@
+{
+  "name": "synthetic-shop",
+  "description": "A small fictional online shop: orders, payments, inventory, notifications and identity services. Hand-written so the golden answers are known. It includes stale copies, superseded designs, distractors and items that share no words with the question but are linked to the code it names.",
+  "sources": [
+    { "id": "wiki", "kind": "confluence", "name": "Engineering wiki" },
+    { "id": "jira", "kind": "jira", "name": "Jira" },
+    { "id": "git", "kind": "git", "name": "shop repository" },
+    { "id": "gh", "kind": "github", "name": "shop pull requests" },
+    { "id": "notes", "kind": "folder", "name": "Meeting notes" }
+  ],
+  "tickets": [
+    { "key": "ORD-7", "name": "Validate carts before reserving stock" },
+    { "key": "PAY-12", "name": "Retry declined captures once with a fresh token" },
+    { "key": "INV-4", "name": "Reservation expiry job" },
+    { "key": "NOT-9", "name": "Move order emails to the outbox" },
+    { "key": "IDN-3", "name": "Rotate session signing keys" }
+  ],
+  "symbols": [
+    { "repo": "shop", "kind": "class", "fqn": "com.shop.orders.OrderService", "name": "OrderService", "path": "orders/src/OrderService.java", "lineStart": 1, "lineEnd": 120 },
+    { "repo": "shop", "kind": "method", "fqn": "com.shop.orders.OrderService", "name": "placeOrder", "member": "placeOrder", "params": "Cart", "path": "orders/src/OrderService.java", "lineStart": 20, "lineEnd": 60 },
+    { "repo": "shop", "kind": "method", "fqn": "com.shop.orders.OrderService", "name": "cancelOrder", "member": "cancelOrder", "params": "String", "path": "orders/src/OrderService.java", "lineStart": 70, "lineEnd": 95 },
+    { "repo": "shop", "kind": "class", "fqn": "com.shop.payments.PaymentGateway", "name": "PaymentGateway", "path": "payments/src/PaymentGateway.java", "lineStart": 1, "lineEnd": 140 },
+    { "repo": "shop", "kind": "method", "fqn": "com.shop.payments.PaymentGateway", "name": "capturePayment", "member": "capturePayment", "params": "Order", "path": "payments/src/PaymentGateway.java", "lineStart": 30, "lineEnd": 80 },
+    { "repo": "shop", "kind": "class", "fqn": "com.shop.inventory.InventoryClient", "name": "InventoryClient", "path": "inventory/src/InventoryClient.java", "lineStart": 1, "lineEnd": 90 },
+    { "repo": "shop", "kind": "method", "fqn": "com.shop.inventory.InventoryClient", "name": "reserveStock", "member": "reserveStock", "params": "Cart", "path": "inventory/src/InventoryClient.java", "lineStart": 15, "lineEnd": 50 },
+    { "repo": "shop", "kind": "class", "fqn": "com.shop.inventory.ReservationSweeper", "name": "ReservationSweeper", "path": "inventory/src/ReservationSweeper.java", "lineStart": 1, "lineEnd": 60 },
+    { "repo": "shop", "kind": "class", "fqn": "com.shop.notify.OrderMailer", "name": "OrderMailer", "path": "notify/src/OrderMailer.java", "lineStart": 1, "lineEnd": 70 },
+    { "repo": "shop", "kind": "class", "fqn": "com.shop.notify.OutboxRelay", "name": "OutboxRelay", "path": "notify/src/OutboxRelay.java", "lineStart": 1, "lineEnd": 80 },
+    { "repo": "shop", "kind": "class", "fqn": "com.shop.identity.SessionSigner", "name": "SessionSigner", "path": "identity/src/SessionSigner.java", "lineStart": 1, "lineEnd": 75 }
+  ],
+  "documents": [
+    { "id": "order-design", "source": "wiki", "kind": "page", "title": "Order placement design", "daysAgo": 20,
+      "sections": [
+        { "heading": "Flow", "text": "OrderService.placeOrder validates the cart, reserves stock through InventoryClient, then asks PaymentGateway to capture the payment. If capture fails the reservation is released." },
+        { "heading": "Limits", "text": "A cart may hold at most 50 lines. Orders above 10,000 euros are held for manual review by the risk team." }
+      ] },
+    { "id": "order-design-2023", "source": "wiki", "kind": "page", "title": "Order placement design (2023 copy)", "daysAgo": 900,
+      "sections": [
+        { "heading": "Flow", "text": "OrderService.placeOrder captures the payment first and reserves stock afterwards through InventoryClient. A cart may hold at most 20 lines." }
+      ] },
+    { "id": "payments-overview", "source": "wiki", "kind": "page", "title": "Payments overview", "daysAgo": 45,
+      "sections": [
+        { "heading": "Capture", "text": "PaymentGateway.capturePayment calls the card processor with an idempotency key derived from the order id, so a retried request never charges twice." },
+        { "heading": "Declines", "text": "Soft declines are retried once with a refreshed network token. Hard declines fail the order and release reserved stock." }
+      ] },
+    { "id": "refund-policy", "source": "wiki", "kind": "page", "title": "Refund approvals", "daysAgo": 60,
+      "sections": [
+        { "heading": "Approvals", "text": "Refunds above 500 euros need a second approver from finance. Refunds are issued to the original payment method within five working days." }
+      ] },
+    { "id": "inventory-reservations", "source": "wiki", "kind": "page", "title": "Stock reservations", "daysAgo": 30,
+      "sections": [
+        { "heading": "Holding stock", "text": "InventoryClient.reserveStock holds items for fifteen minutes. ReservationSweeper releases expired holds every minute." },
+        { "heading": "Oversell", "text": "Reservations are made per warehouse; when the nearest warehouse is short the client splits the reservation across two warehouses." }
+      ] },
+    { "id": "inventory-reservations-old", "source": "wiki", "kind": "page", "title": "Stock reservations (draft)", "daysAgo": 700,
+      "sections": [
+        { "heading": "Holding stock", "text": "InventoryClient.reserveStock holds items for one hour and a nightly job releases expired holds." }
+      ] },
+    { "id": "notify-design", "source": "wiki", "kind": "page", "title": "Order notifications", "daysAgo": 25,
+      "sections": [
+        { "heading": "Outbox", "text": "Order emails are written to an outbox table in the same transaction as the order. OutboxRelay publishes them to the mail service, so an email is never sent for an order that rolled back." }
+      ] },
+    { "id": "notify-design-old", "source": "wiki", "kind": "page", "title": "Order notifications (before the outbox)", "daysAgo": 500,
+      "sections": [
+        { "heading": "Sending", "text": "OrderMailer sends the confirmation email directly from placeOrder after the payment succeeds." }
+      ] },
+    { "id": "identity-sessions", "source": "wiki", "kind": "page", "title": "Sessions and signing keys", "daysAgo": 15,
+      "sections": [
+        { "heading": "Signing", "text": "SessionSigner signs session cookies with an Ed25519 key. Keys rotate every 30 days and the previous key stays valid for seven days." }
+      ] },
+    { "id": "oncall", "source": "wiki", "kind": "page", "title": "On-call handbook", "daysAgo": 40,
+      "sections": [
+        { "heading": "Pages", "text": "Payments alerts page the payments rotation. Inventory alerts go to the platform rotation. Escalate to the incident commander after 30 minutes." }
+      ] },
+    { "id": "holiday", "source": "wiki", "kind": "page", "title": "Holiday calendar", "daysAgo": 10,
+      "sections": [ { "heading": "Leave", "text": "The office is closed on public holidays. Submit leave requests two weeks ahead in the HR portal." } ] },
+    { "id": "wifi", "source": "wiki", "kind": "page", "title": "Office wifi", "daysAgo": 10,
+      "sections": [ { "heading": "Guests", "text": "Guests connect to the visitor network with the code printed at reception." } ] },
+    { "id": "style", "source": "wiki", "kind": "page", "title": "Java style guide", "daysAgo": 120,
+      "sections": [ { "heading": "Naming", "text": "Services end in Service, clients in Client. Constructor injection only; no field injection." } ] },
+    { "id": "ord-7", "source": "jira", "kind": "issue", "title": "ORD-7: Validate carts before reserving stock", "daysAgo": 40, "key": "ORD-7",
+      "sections": [ { "heading": "ORD-7", "text": "Carts with expired prices must be rejected before any stock is held, otherwise stale prices lock up inventory." } ] },
+    { "id": "pay-12", "source": "jira", "kind": "issue", "title": "PAY-12: Retry declined captures once with a fresh token", "daysAgo": 50, "key": "PAY-12",
+      "sections": [ { "heading": "PAY-12", "text": "Issuers return soft declines when the network token is stale. Refresh the token and try exactly one more time." } ] },
+    { "id": "inv-4", "source": "jira", "kind": "issue", "title": "INV-4: Reservation expiry job", "daysAgo": 35, "key": "INV-4",
+      "sections": [ { "heading": "INV-4", "text": "Replace the nightly cleanup with a sweeper that runs every minute, so customers do not see items as unavailable for hours." } ] },
+    { "id": "not-9", "source": "jira", "kind": "issue", "title": "NOT-9: Move order emails to the outbox", "daysAgo": 28, "key": "NOT-9",
+      "sections": [ { "heading": "NOT-9", "text": "Customers received confirmation emails for orders that were later rolled back. Write emails in the order transaction and relay them afterwards." } ] },
+    { "id": "idn-3", "source": "jira", "kind": "issue", "title": "IDN-3: Rotate session signing keys", "daysAgo": 18, "key": "IDN-3",
+      "sections": [ { "heading": "IDN-3", "text": "Security review asked for monthly rotation with an overlap window." } ] },
+    { "id": "c-ord7", "source": "git", "kind": "commit", "title": "ORD-7 reject expired carts before holding stock", "daysAgo": 38, "commit": "a1",
+      "sections": [ { "heading": "commit", "text": "ORD-7 reject expired carts before holding stock\n\norders/src/OrderService.java | 6 +" } ],
+      "diff": "diff --git a/orders/src/OrderService.java b/orders/src/OrderService.java\n--- a/orders/src/OrderService.java\n+++ b/orders/src/OrderService.java\n@@ -24,0 +25,3 @@ public class OrderService {\n+    if (cart.hasExpiredPrices()) {\n+        throw new ExpiredCartException(cart.id());\n+    }\n" },
+    { "id": "c-pay12", "source": "git", "kind": "commit", "title": "PAY-12 one retry after soft decline", "daysAgo": 48, "commit": "b2",
+      "sections": [ { "heading": "commit", "text": "PAY-12 one retry after soft decline\n\npayments/src/PaymentGateway.java | 9 +" } ],
+      "diff": "diff --git a/payments/src/PaymentGateway.java b/payments/src/PaymentGateway.java\n--- a/payments/src/PaymentGateway.java\n+++ b/payments/src/PaymentGateway.java\n@@ -40,0 +41,4 @@ public class PaymentGateway {\n+    if (result.isSoftDecline()) {\n+        token = tokens.refresh(order.card());\n+        result = processor.charge(order, token);\n+    }\n" },
+    { "id": "c-inv4", "source": "git", "kind": "commit", "title": "INV-4 sweep expired holds every minute", "daysAgo": 33, "commit": "c3",
+      "sections": [ { "heading": "commit", "text": "INV-4 sweep expired holds every minute\n\ninventory/src/ReservationSweeper.java | 40 +" } ],
+      "diff": "diff --git a/inventory/src/ReservationSweeper.java b/inventory/src/ReservationSweeper.java\n--- a/inventory/src/ReservationSweeper.java\n+++ b/inventory/src/ReservationSweeper.java\n@@ -0,0 +1,3 @@\n+public class ReservationSweeper {\n+    @Scheduled(fixedRate = 60_000)\n+    void sweep() { holds.releaseExpired(); }\n" },
+    { "id": "c-not9", "source": "git", "kind": "commit", "title": "NOT-9 write confirmation mails to the outbox", "daysAgo": 26, "commit": "d4",
+      "sections": [ { "heading": "commit", "text": "NOT-9 write confirmation mails to the outbox\n\nnotify/src/OutboxRelay.java | 52 +" } ],
+      "diff": "diff --git a/notify/src/OutboxRelay.java b/notify/src/OutboxRelay.java\n--- a/notify/src/OutboxRelay.java\n+++ b/notify/src/OutboxRelay.java\n@@ -0,0 +1,2 @@\n+public class OutboxRelay {\n+}\n" },
+    { "id": "pr-41", "source": "gh", "kind": "pull-request", "title": "PR #41: Retry soft declines (PAY-12)", "daysAgo": 47,
+      "sections": [ { "heading": "Description", "text": "Implements PAY-12. One retry only; a second retry triggered fraud rules at the processor in the load test." },
+                    { "heading": "Review", "text": "Reviewer: make sure the idempotency key stays the same across the retry so the customer is never charged twice." } ] },
+    { "id": "pr-55", "source": "gh", "kind": "pull-request", "title": "PR #55: Outbox for order emails (NOT-9)", "daysAgo": 27,
+      "sections": [ { "heading": "Description", "text": "Adds the outbox table and the relay. The relay polls every two seconds and marks rows as sent." } ] },
+    { "id": "meeting-risk", "source": "notes", "kind": "meeting", "title": "Risk sync 2026-10-02", "daysAgo": 70,
+      "sections": [ { "heading": "Notes", "text": "Agreed that orders above 10,000 euros go to manual review. Finance owns the review queue." } ] },
+    { "id": "meeting-random", "source": "notes", "kind": "meeting", "title": "Team lunch planning", "daysAgo": 12,
+      "sections": [ { "heading": "Notes", "text": "Pizza on Friday. Someone needs to book the room on the third floor." } ] }
+  ]
+}

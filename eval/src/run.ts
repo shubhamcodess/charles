@@ -1,0 +1,49 @@
+/**
+ * Run the evaluation harness: `pnpm eval [corpusDir] [--out report.json] [--store neo4j]`.
+ * Uses KG_INFERENCE_MODE (fake or real) for models; the store is in memory unless --store neo4j.
+ */
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadSettings } from "@kg/config";
+import { createModelSuite } from "@kg/inference";
+import { MemoryStore, Neo4jStore, type KnowledgeStore } from "@kg/store";
+import { loadCorpus } from "./corpus.js";
+import { evaluate, formatReport } from "./harness.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+async function main(argv: string[]): Promise<void> {
+  const args = [...argv];
+  const flag = (name: string) => {
+    const i = args.indexOf(name);
+    if (i < 0) return undefined;
+    const v = args[i + 1];
+    args.splice(i, 2);
+    return v;
+  };
+  const out = flag("--out");
+  const storeKind = flag("--store") ?? "memory";
+  const dir = resolve(args[0] ?? resolve(here, "../corpora/synthetic"));
+  const settings = loadSettings();
+  const models = createModelSuite(settings);
+  let store: KnowledgeStore;
+  if (storeKind === "neo4j") store = new Neo4jStore(settings.neo4j);
+  else store = new MemoryStore();
+  const { estate, golden } = await loadCorpus(dir);
+  try {
+    const report = await evaluate(store, models, estate, golden, { projectId: storeKind === "neo4j" ? `eval-${Date.now()}` : "eval" });
+    process.stdout.write(`${formatReport(report)}\n`);
+    if (out) {
+      await mkdir(dirname(resolve(out)), { recursive: true });
+      await writeFile(resolve(out), JSON.stringify(report, null, 2));
+    }
+  } finally {
+    await store.close();
+  }
+}
+
+main(process.argv.slice(2)).catch((e: unknown) => {
+  process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
+  process.exit(1);
+});

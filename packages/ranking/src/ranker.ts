@@ -16,6 +16,15 @@ export interface RankerDeps {
   clock?: () => number;
   /** How long a loaded lexicon is reused before reloading (ms). */
   lexiconTtlMs?: number;
+  /** Switch recall channels or the reranker off, for ablations in the evaluation harness. All on by default. */
+  channels?: RankChannels;
+}
+
+export interface RankChannels {
+  text?: boolean;
+  vector?: boolean;
+  graph?: boolean;
+  rerank?: boolean;
 }
 
 export interface RankFilters {
@@ -146,13 +155,13 @@ export class Ranker {
     const tried: string[] = [];
 
     const first = await this.rank(projectId, input.question, anchors, { ...input, history, ...(asOf ? { asOf } : {}) }, tried);
-    let passing = await this.gate(input.question, first);
+    let passing = await this.gate(withAnchorTerms(input.question, explicit), first);
     let ranked = first;
     if (passing.length < 2) {
       // Retry once: widen with names from the graph and drop the kind and repo filters.
       const widened = widenQuery(input.question, anchors);
       const second = await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}) }, tried);
-      const passing2 = await this.gate(input.question, second);
+      const passing2 = await this.gate(withAnchorTerms(input.question, explicit), second);
       if (passing2.length > passing.length) {
         passing = passing2;
         ranked = second;
@@ -179,9 +188,10 @@ export class Ranker {
   // search_knowledge: hybrid search without the gate
   // ---------------------------------------------------------------------------
 
-  async search(projectId: string, query: string, filters: RankFilters & { limit?: number; offset?: number } = {}): Promise<{ queryId: string; items: EvidenceItem[]; nextOffset?: number }> {
+  async search(projectId: string, query: string, filters: RankFilters & { limit?: number; offset?: number; anchors?: string[] } = {}): Promise<{ queryId: string; items: EvidenceItem[]; nextOffset?: number }> {
     const q = await understandQuery(query, await this.lexicon(projectId));
-    const ranked = await this.rank(projectId, query, q.anchors, { ...filters, history: filters.history ?? false }, []);
+    const anchors = dedupeAnchors([...(await this.resolveAnchors(projectId, filters.anchors ?? [])), ...q.anchors]);
+    const ranked = await this.rank(projectId, query, anchors, { ...filters, history: filters.history ?? false }, []);
     const offset = filters.offset ?? 0;
     const limit = Math.min(filters.limit ?? 10, 50);
     const page = ranked.slice(offset, offset + limit);
@@ -273,10 +283,12 @@ export class Ranker {
       ...(f.history ? { includeHistory: true } : {}),
     };
     const describe = [f.kinds?.length ? `kinds ${f.kinds.join(",")}` : "", f.repos?.length ? `repos ${f.repos.join(",")}` : "", f.asOf ? `as of ${f.asOf}` : "", f.history ? "with history" : ""].filter(Boolean).join(", ");
-    const graphP = this.expand(projectId, anchors, filter);
-    const textP = opts.graphOnly ? Promise.resolve([] as ScoredId[]) : store.textSearch(projectId, text, 100, filter);
-    const vecP = opts.graphOnly
-      ? Promise.resolve([] as ScoredId[])
+    const ch = { text: true, vector: true, graph: true, rerank: true, ...this.deps.channels };
+    const none = Promise.resolve([] as ScoredId[]);
+    const graphP = ch.graph ? this.expand(projectId, anchors, filter) : Promise.resolve(new Map() as Awaited<ReturnType<Ranker["expand"]>>);
+    const textP = opts.graphOnly || !ch.text ? none : store.textSearch(projectId, text, 100, filter);
+    const vecP = opts.graphOnly || !ch.vector
+      ? none
       : embedder.embed([{ text }], "query").then(([v]) => store.vectorSearch(projectId, embedder.model, embedder.dimensions, v!, 100, filter));
     const [graph, full, dense] = await Promise.all([graphP, textP, vecP]);
     const graphList = [...graph].sort((a, b) => b[1].proximity - a[1].proximity).slice(0, 100).map(([id, h]) => ({ id, score: h.proximity }));
@@ -306,7 +318,7 @@ export class Ranker {
     }
     const unique = collapseDuplicates(cands).slice(0, 50);
     if (!unique.length) return [];
-    const scores = await this.deps.reranker.rerank(text, unique.map((c) => c.segment.embedText));
+    const scores = ch.rerank ? await this.deps.reranker.rerank(withAnchorTerms(text, anchors), unique.map((c) => c.segment.embedText)) : unique.map((c) => c.fusion);
     const t = this.now();
     for (let i = 0; i < unique.length; i++) {
       const c = unique[i]!;
@@ -344,11 +356,30 @@ export class Ranker {
       if (!h.why.includes(why) && h.why.length < 4) h.why.push(why);
       hits.set(id, h);
     };
-    const hop1 = (await store.linksTo(anchors.map((a) => a.id), HOP1_TYPES)).filter((l) => !l.rejected);
+    // Structural spread: a class anchor also reaches what names its methods, and a method anchor what
+    // names its class, each more weakly than a direct mention.
+    const spread = new Map<string, number>();
+    const refs = await this.allRefs(projectId);
+    for (const a of anchors) {
+      const r = refs.get(a.id);
+      if (!r) continue;
+      if (r.kind === "method") {
+        for (const [id, c] of refs) if (c.kind !== "method" && c.kind !== "file" && c.repo === r.repo && c.fqn === r.fqn && !termOf.has(id)) {
+          spread.set(id, 0.6);
+          termOf.set(id, a.term);
+        }
+      } else if (r.kind !== "file") {
+        for (const [id, m] of refs) if (m.kind === "method" && m.repo === r.repo && m.fqn === r.fqn && !termOf.has(id)) {
+          spread.set(id, 0.7);
+          termOf.set(id, a.term);
+        }
+      }
+    }
+    const hop1 = (await store.linksTo([...anchors.map((a) => a.id), ...spread.keys()], HOP1_TYPES)).filter((l) => !l.rejected);
     const artifactHits = new Map<string, { proximity: number; why: string }>();
     for (const l of hop1) {
       const term = termOf.get(l.to) ?? l.to;
-      const p = l.confidence / Math.max(1, ambiguity.get(term) ?? 1);
+      const p = (l.confidence * (spread.get(l.to) ?? 1)) / Math.max(1, ambiguity.get(term) ?? 1);
       const why = `${VERB[l.type] ?? l.type.toLowerCase()} ${term}${l.method === "semantic" ? " (suggested)" : ""}`;
       if (l.from.startsWith("seg_")) add(l.from, p, why);
       else if (l.from.startsWith("art_")) artifactHits.set(l.from, { proximity: Math.max(p * 0.9, artifactHits.get(l.from)?.proximity ?? 0), why });
@@ -363,6 +394,18 @@ export class Ranker {
     for (const l of out) if (l.to.startsWith("art_") && !artifactHits.has(l.to)) artifactHits.set(l.to, { proximity: 0.45, why: "linked from a related item" });
     for (const l of describes) if (!artifactHits.has(l.from)) artifactHits.set(l.from, { proximity: 0.5, why: `ticket ${l.evidence ?? ""} of a related item`.replace("  ", " ") });
     // Expand artifacts to their leading segments.
+    // Sections of a document that names the anchor are about it too, more weakly than the naming section.
+    const sectionHits = new Map<string, { proximity: number; why: string }>();
+    for (const s of await store.getSegments(hop1Segments)) {
+      const h = hits.get(s.id)!;
+      const cur = sectionHits.get(s.artifactId);
+      if (!cur || h.proximity > cur.proximity) sectionHits.set(s.artifactId, { proximity: h.proximity, why: `same document as ${h.why[0] ?? "a linked section"}` });
+    }
+    for (const [artifactId, h] of [...sectionHits].slice(0, 60)) {
+      if (artifactHits.has(artifactId)) continue;
+      const segs = (await store.listSegmentsByArtifact(artifactId, !!filter.includeHistory)).filter((s) => segmentMatches(s, filter));
+      for (const s of segs.slice(0, 12)) if (!hits.has(s.id)) add(s.id, h.proximity * 0.6, h.why);
+    }
     for (const [artifactId, h] of [...artifactHits].slice(0, 60)) {
       const segs = (await store.listSegmentsByArtifact(artifactId, !!filter.includeHistory)).filter((s) => segmentMatches(s, filter)).sort((a, b) => a.ordinal - b.ordinal);
       segs.slice(0, 4).forEach((s, i) => add(s.id, h.proximity * (1 - i * 0.1), h.why));
@@ -610,4 +653,14 @@ function featureLog(cands: Candidate[]): Record<string, Record<string, number>> 
   const out: Record<string, Record<string, number>> = {};
   for (const c of cands) if (c.features) out[c.segment.id] = { ...c.features };
   return out;
+}
+
+/**
+ * A question like "why was this changed?" means nothing without the code it was asked about, so name
+ * the anchors that the question does not already name before judging relevance.
+ */
+export function withAnchorTerms(text: string, anchors: Array<{ term: string }>): string {
+  const lower = text.toLowerCase();
+  const missing = [...new Set(anchors.map((a) => a.term))].filter((t) => t && !lower.includes(t.toLowerCase())).slice(0, 6);
+  return missing.length ? `${text} (about ${missing.join(", ")})` : text;
 }

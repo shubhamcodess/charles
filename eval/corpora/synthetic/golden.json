@@ -1,0 +1,231 @@
+{
+  "corpus": "synthetic-shop",
+  "questions": [
+    {
+      "id": "q01",
+      "question": "In what order does placeOrder reserve stock and capture payment?",
+      "relevant": {
+        "order-design": 2,
+        "payments-overview": 1
+      },
+      "stale": [
+        "order-design-2023"
+      ]
+    },
+    {
+      "id": "q02",
+      "question": "How many lines can a cart hold?",
+      "relevant": {
+        "order-design": 2
+      },
+      "stale": [
+        "order-design-2023"
+      ]
+    },
+    {
+      "id": "q03",
+      "question": "How long does InventoryClient.reserveStock hold items?",
+      "relevant": {
+        "inventory-reservations": 2
+      },
+      "stale": [
+        "inventory-reservations-old"
+      ]
+    },
+    {
+      "id": "q04",
+      "question": "What happens to expired stock holds?",
+      "relevant": {
+        "inventory-reservations": 2,
+        "inv-4": 1,
+        "c-inv4": 1
+      },
+      "stale": [
+        "inventory-reservations-old"
+      ]
+    },
+    {
+      "id": "q05",
+      "question": "Why does capturePayment retry only once?",
+      "relevant": {
+        "pr-41": 2,
+        "pay-12": 1,
+        "payments-overview": 1,
+        "c-pay12": 1
+      }
+    },
+    {
+      "id": "q06",
+      "question": "Which ticket changed PaymentGateway behaviour for soft declines?",
+      "relevant": {
+        "pay-12": 2,
+        "c-pay12": 1,
+        "pr-41": 1
+      }
+    },
+    {
+      "id": "q07",
+      "question": "Can a retried capture charge the customer twice?",
+      "relevant": {
+        "payments-overview": 2,
+        "pr-41": 2
+      }
+    },
+    {
+      "id": "q08",
+      "question": "Who must approve large refunds?",
+      "relevant": {
+        "refund-policy": 2
+      }
+    },
+    {
+      "id": "q09",
+      "question": "Why was the confirmation email moved out of OrderMailer?",
+      "relevant": {
+        "not-9": 2,
+        "notify-design": 2,
+        "c-not9": 1,
+        "pr-55": 1
+      },
+      "stale": [
+        "notify-design-old"
+      ]
+    },
+    {
+      "id": "q10",
+      "question": "How does OutboxRelay deliver order emails?",
+      "relevant": {
+        "notify-design": 2,
+        "pr-55": 2,
+        "c-not9": 1
+      }
+    },
+    {
+      "id": "q11",
+      "question": "How often do SessionSigner keys rotate?",
+      "relevant": {
+        "identity-sessions": 2,
+        "idn-3": 1
+      }
+    },
+    {
+      "id": "q12",
+      "question": "Why are carts with expired prices rejected in placeOrder?",
+      "relevant": {
+        "ord-7": 2,
+        "c-ord7": 2
+      }
+    },
+    {
+      "id": "q13",
+      "question": "What happens when the nearest warehouse is short of stock?",
+      "relevant": {
+        "inventory-reservations": 2
+      }
+    },
+    {
+      "id": "q14",
+      "question": "Which orders go to manual review and who owns that queue?",
+      "relevant": {
+        "order-design": 2,
+        "meeting-risk": 2
+      }
+    },
+    {
+      "id": "q15",
+      "question": "Who gets paged for payments alerts?",
+      "relevant": {
+        "oncall": 2
+      }
+    },
+    {
+      "id": "q16",
+      "question": "What changed in ReservationSweeper and why?",
+      "relevant": {
+        "c-inv4": 2,
+        "inv-4": 2,
+        "inventory-reservations": 1
+      }
+    },
+    {
+      "id": "q17",
+      "question": "What naming convention do clients and services follow?",
+      "relevant": {
+        "style": 2
+      }
+    },
+    {
+      "id": "q18",
+      "question": "What does PaymentGateway do on a hard decline?",
+      "relevant": {
+        "payments-overview": 2
+      }
+    },
+    {
+      "id": "q19",
+      "question": "How long does the previous session key stay valid?",
+      "relevant": {
+        "identity-sessions": 2
+      }
+    },
+    {
+      "id": "q20",
+      "question": "What should a reviewer check about the idempotency key?",
+      "relevant": {
+        "pr-41": 2,
+        "payments-overview": 1
+      }
+    },
+    {
+      "id": "q21",
+      "question": "Why was this changed?",
+      "anchors": [
+        "job1::method::com.shop.payments.PaymentGateway::capturePayment(Order)"
+      ],
+      "relevant": {
+        "pay-12": 2,
+        "pr-41": 2,
+        "c-pay12": 1
+      },
+      "note": "An agent passes a code-graph node id with a vague question."
+    },
+    {
+      "id": "q22",
+      "question": "Is there a design document for this?",
+      "anchors": [
+        "job1::class::com.shop.inventory.InventoryClient"
+      ],
+      "relevant": {
+        "inventory-reservations": 2,
+        "order-design": 1
+      },
+      "stale": [
+        "inventory-reservations-old"
+      ]
+    },
+    {
+      "id": "q23",
+      "question": "What tickets touched this code?",
+      "anchors": [
+        "job1::method::com.shop.orders.OrderService::placeOrder(Cart)"
+      ],
+      "relevant": {
+        "ord-7": 2,
+        "c-ord7": 1
+      }
+    },
+    {
+      "id": "q24",
+      "question": "What should I know before changing this?",
+      "anchors": [
+        "job1::class::com.shop.notify.OutboxRelay"
+      ],
+      "relevant": {
+        "notify-design": 2,
+        "pr-55": 2,
+        "not-9": 1,
+        "c-not9": 1
+      }
+    }
+  ]
+}
