@@ -1,0 +1,184 @@
+import {
+  ConfigError, ForbiddenError, NotFoundError, newId, now,
+  type AccessRoute, type ApiKey, type CodeGraphPairing, type Credential, type KeyScope, type Organization, type Project,
+  type Source, type SourceKind,
+} from "@kg/core";
+import { SecretBox, generateApiKey, hashApiKey } from "@kg/config";
+import type { KnowledgeStore } from "@kg/store";
+
+/** Which routes each source kind accepts. */
+export const ROUTES: Record<SourceKind, AccessRoute[]> = {
+  git: ["rest-token", "local"],
+  github: ["rest-token"],
+  confluence: ["rest-token", "mcp-oauth", "export-upload"],
+  jira: ["rest-token", "mcp-oauth", "export-upload"],
+  folder: ["local"],
+  upload: ["export-upload", "local"],
+  channel: ["local"],
+};
+
+export interface AuthContext {
+  key: ApiKey;
+  projectId: string;
+}
+
+/**
+ * Administration of the hierarchy and access: organizations, projects, sources, encrypted
+ * credentials and per-project API keys. Secrets are encrypted on the way in and only ever
+ * decrypted for a connector or the code-graph client, never returned to a caller.
+ */
+export class Admin {
+  constructor(
+    private readonly store: KnowledgeStore,
+    private readonly secrets?: SecretBox,
+  ) {}
+
+  // organizations and projects -------------------------------------------------------------
+
+  async createOrganization(name: string): Promise<Organization> {
+    const org: Organization = { id: newId("org"), name: name.trim(), createdAt: now() };
+    if (!org.name) throw new ConfigError("organization name is empty");
+    await this.store.upsertOrganization(org);
+    return org;
+  }
+
+  async createProject(organizationId: string, name: string, description?: string): Promise<Project> {
+    const orgs = await this.store.listOrganizations();
+    if (!orgs.some((o) => o.id === organizationId)) throw new NotFoundError(`organization ${organizationId}`);
+    const p: Project = { id: newId("prj"), organizationId, name: name.trim(), description, createdAt: now() };
+    await this.store.upsertProject(p);
+    return p;
+  }
+
+  async project(id: string): Promise<Project> {
+    const p = await this.store.getProject(id);
+    if (!p) throw new NotFoundError(`project ${id}`);
+    return p;
+  }
+
+  /** Pair a project with a code-graph project over MCP. The key is stored encrypted. */
+  async pairCodeGraph(projectId: string, url: string, apiKey: string, remoteProjectId?: string): Promise<Project> {
+    const p = await this.project(projectId);
+    const cred = await this.putSecret(projectId, "code-graph-key", `code graph at ${new URL(url).host}`, apiKey);
+    if (p.codeGraph?.credentialId) await this.store.deleteCredential(p.codeGraph.credentialId);
+    const pairing: CodeGraphPairing = { url, credentialId: cred.id, ...(remoteProjectId ? { remoteProjectId } : {}) };
+    const next = { ...p, codeGraph: pairing };
+    await this.store.upsertProject(next);
+    return next;
+  }
+
+  async unpairCodeGraph(projectId: string): Promise<Project> {
+    const p = await this.project(projectId);
+    if (p.codeGraph?.credentialId) await this.store.deleteCredential(p.codeGraph.credentialId);
+    const { codeGraph: _drop, ...rest } = p;
+    await this.store.upsertProject(rest);
+    return rest;
+  }
+
+  // credentials ----------------------------------------------------------------------------
+
+  async putSecret(projectId: string, kind: Credential["kind"], label: string, plaintext: string): Promise<Credential> {
+    if (!this.secrets) throw new ConfigError("KG_MASTER_KEY is not set, so credentials cannot be stored");
+    const c: Credential = { id: newId("cred"), projectId, kind, label, ciphertext: this.secrets.encrypt(plaintext), createdAt: now() };
+    await this.store.putCredential(c);
+    return c;
+  }
+
+  /** Decrypts a credential for internal use (connectors, code-graph client). */
+  async revealSecret(credentialId: string): Promise<string> {
+    if (!this.secrets) throw new ConfigError("KG_MASTER_KEY is not set, so credentials cannot be read");
+    const c = await this.store.getCredential(credentialId);
+    if (!c) throw new NotFoundError(`credential ${credentialId}`);
+    return this.secrets.decrypt(c.ciphertext);
+  }
+
+  /** Replace the plaintext of a credential in place (e.g. a refreshed OAuth token). */
+  async updateSecret(credentialId: string, plaintext: string): Promise<void> {
+    if (!this.secrets) throw new ConfigError("KG_MASTER_KEY is not set");
+    const c = await this.store.getCredential(credentialId);
+    if (!c) throw new NotFoundError(`credential ${credentialId}`);
+    await this.store.putCredential({ ...c, ciphertext: this.secrets.encrypt(plaintext) });
+  }
+
+  // sources --------------------------------------------------------------------------------
+
+  async addSource(input: {
+    projectId: string;
+    kind: SourceKind;
+    name: string;
+    route?: AccessRoute;
+    root: Record<string, string>;
+    secret?: { kind: Credential["kind"]; value: string };
+    schedule?: string;
+  }): Promise<Source> {
+    await this.project(input.projectId);
+    const route = input.route ?? ROUTES[input.kind][0]!;
+    if (!ROUTES[input.kind].includes(route)) throw new ConfigError(`${input.kind} sources cannot use the ${route} route`);
+    let credentialId: string | undefined;
+    if (input.secret) credentialId = (await this.putSecret(input.projectId, input.secret.kind, `${input.kind}: ${input.name}`, input.secret.value)).id;
+    const s: Source = {
+      id: newId("src"), projectId: input.projectId, kind: input.kind, name: input.name, route, root: input.root,
+      schedule: input.schedule ?? "manual", createdAt: now(), ...(credentialId ? { credentialId } : {}),
+    };
+    await this.store.upsertSource(s);
+    return s;
+  }
+
+  /** Switch a source to another route without losing what it ingested (artifacts keep their ids). */
+  async switchRoute(sourceId: string, route: AccessRoute, secret?: { kind: Credential["kind"]; value: string }): Promise<Source> {
+    const s = await this.store.getSource(sourceId);
+    if (!s) throw new NotFoundError(`source ${sourceId}`);
+    if (!ROUTES[s.kind].includes(route)) throw new ConfigError(`${s.kind} sources cannot use the ${route} route`);
+    let credentialId = s.credentialId;
+    if (secret) {
+      if (credentialId) await this.store.deleteCredential(credentialId);
+      credentialId = (await this.putSecret(s.projectId, secret.kind, `${s.kind}: ${s.name}`, secret.value)).id;
+    }
+    // A new route reads differently, so its cursor starts over; content hashes keep the re-run cheap.
+    const { cursor: _c, partialFields: _p, ...rest } = s;
+    const next: Source = { ...rest, route, ...(credentialId ? { credentialId } : {}) };
+    await this.store.upsertSource(next);
+    return next;
+  }
+
+  async removeSource(sourceId: string): Promise<{ artifacts: number; segments: number }> {
+    const s = await this.store.getSource(sourceId);
+    if (!s) throw new NotFoundError(`source ${sourceId}`);
+    const r = await this.store.purgeSource(sourceId);
+    if (s.credentialId) await this.store.deleteCredential(s.credentialId);
+    return r;
+  }
+
+  // API keys -------------------------------------------------------------------------------
+
+  /** Creates a project key. The returned `key` is shown once; only its hash is stored. */
+  async createApiKey(projectId: string, name: string, scopes: KeyScope[] = ["read"]): Promise<{ key: string; record: ApiKey }> {
+    await this.project(projectId);
+    const g = generateApiKey();
+    const record: ApiKey = { id: newId("key"), projectId, name, hash: g.hash, prefix: g.prefix, scopes: [...new Set(scopes)], createdAt: now() };
+    await this.store.putApiKey(record);
+    return { key: g.key, record };
+  }
+
+  async revokeApiKey(projectId: string, keyId: string): Promise<void> {
+    const k = (await this.store.listApiKeys(projectId)).find((x) => x.id === keyId);
+    if (!k) throw new NotFoundError(`key ${keyId}`);
+    await this.store.putApiKey({ ...k, revoked: true });
+  }
+
+  /** Resolve a presented key to its project, checking the scope. Throws ForbiddenError otherwise. */
+  async authenticate(presented: string | undefined, needed: KeyScope = "read"): Promise<AuthContext> {
+    if (!presented) throw new ForbiddenError("missing API key");
+    const key = await this.store.findApiKeyByHash(hashApiKey(presented.replace(/^Bearer\s+/i, "").trim()));
+    if (!key || key.revoked) throw new ForbiddenError("invalid API key");
+    if (!hasScope(key.scopes, needed)) throw new ForbiddenError(`key lacks the ${needed} scope`);
+    await this.store.touchApiKey(key.id, now());
+    return { key, projectId: key.projectId };
+  }
+}
+
+/** admin ⊃ write ⊃ read. */
+export function hasScope(scopes: KeyScope[], needed: KeyScope): boolean {
+  const rank: Record<KeyScope, number> = { read: 0, write: 1, admin: 2 };
+  return scopes.some((s) => rank[s] >= rank[needed]);
+}

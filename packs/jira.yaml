@@ -1,0 +1,13 @@
+# Jira mapping rules. Custom field names differ per site; list the ones you want read.
+kind: jira
+name: default
+# Extra fields read with each issue (by id or name), shown in the issue's first segment.
+fields:
+  epicLink: customfield_10014
+  sprint: customfield_10020
+  storyPoints: customfield_10016
+# Hints that a comment or description states a decision (feeds the decision-candidate step).
+decisionHints:
+  - "(?i)\\bwe (have )?(decided|agreed|chose|will go with)\\b"
+  - "(?i)\\bdecision\\s*:"
+  - "(?i)\\bresolution\\s*:"

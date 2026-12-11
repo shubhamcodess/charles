@@ -1,0 +1,8 @@
+kind: commits
+name: conventional
+# Ticket keys are only matched against project keys read from Jira (never a bare pattern).
+conventionalCommit: "^(feat|fix|chore|docs|refactor|perf|test|build|ci|revert)(\\([^)]+\\))?!?:"
+revertPattern: "^Revert \""
+decisionHints:
+  - "(?i)\\bBREAKING CHANGE\\b"
+  - "(?i)\\bdeprecate[sd]?\\b"

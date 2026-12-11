@@ -1,0 +1,16 @@
+{
+  "name": "@kg/pipeline",
+  "version": "0.1.0",
+  "description": "Normalize, segment, redact, enrich, embed, link and write; incremental sync and the job runner with a resource governor.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "kg-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": { "@kg/core": "workspace:*","@kg/config": "workspace:*","@kg/inference": "workspace:*","@kg/store": "workspace:*","@kg/linking": "workspace:*","@kg/connectors": "workspace:*" }
+}

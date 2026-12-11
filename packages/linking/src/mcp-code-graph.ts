@@ -1,6 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { symbolKeyFromNodeId } from "@kg/core";
+import { repoNameFromUrl, symbolKeyFromNodeId } from "@kg/core";
 import type { CodeGraph, CodeSymbol } from "./code-graph.js";
 import { codeSymbol } from "./code-graph.js";
 
@@ -59,7 +59,7 @@ const PAGE = 200; // the code graph's query_graph returns at most 200 rows per c
 
 function repoName(repoUrl: string | undefined, fallback: string): string {
   if (!repoUrl) return fallback;
-  return repoUrl.replace(/\/+$/, "").split("/").pop()!.replace(/\.git$/, "");
+  return repoNameFromUrl(repoUrl);
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);

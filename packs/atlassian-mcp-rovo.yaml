@@ -1,0 +1,23 @@
+# Atlassian's hosted MCP server (Rovo). Sign-in through the company's SSO with OAuth.
+# Tool names and arguments follow Atlassian's public tool list as read in December 2026.
+# Confirm them against the real server with `kg source tools <source-id>` (NORTHSTAR Phase 0).
+kind: atlassian-mcp
+name: rovo
+url: https://mcp.atlassian.com/v1/mcp
+tools:
+  resources: { tool: getAccessibleAtlassianResources }
+  confluenceSearch:
+    tool: searchConfluenceUsingCql
+    args: { cloudId: "{cloudId}", cql: "{cql}", limit: "{limit}" }
+  confluencePage:
+    tool: getConfluencePage
+    args: { cloudId: "{cloudId}", pageId: "{pageId}" }
+  confluenceComments:
+    tool: getConfluencePageFooterComments
+    args: { cloudId: "{cloudId}", pageId: "{pageId}" }
+  jiraSearch:
+    tool: searchJiraIssuesUsingJql
+    args: { cloudId: "{cloudId}", jql: "{jql}", maxResults: "{limit}" }
+  jiraIssue:
+    tool: getJiraIssue
+    args: { cloudId: "{cloudId}", issueIdOrKey: "{issueKey}" }

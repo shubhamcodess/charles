@@ -15,6 +15,15 @@
     },
     {
       "path": "packages/linking"
+    },
+    {
+      "path": "packages/admin"
+    },
+    {
+      "path": "packages/connectors"
+    },
+    {
+      "path": "packages/pipeline"
     }
   ]
 }

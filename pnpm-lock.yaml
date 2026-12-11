@@ -24,11 +24,44 @@ importers:
         specifier: ^3.2.7
         version: 3.2.7(@types/node@22.20.8)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/admin:
+    dependencies:
+      '@kg/config':
+        specifier: workspace:*
+        version: link:../config
+      '@kg/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kg/store':
+        specifier: workspace:*
+        version: link:../store
+
   packages/config:
     dependencies:
       '@kg/core':
         specifier: workspace:*
         version: link:../core
+
+  packages/connectors:
+    dependencies:
+      '@kg/config':
+        specifier: workspace:*
+        version: link:../config
+      '@kg/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kg/inference':
+        specifier: workspace:*
+        version: link:../inference
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@4.6.7)
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
   packages/core: {}
 
@@ -58,6 +91,27 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/pipeline:
+    dependencies:
+      '@kg/config':
+        specifier: workspace:*
+        version: link:../config
+      '@kg/connectors':
+        specifier: workspace:*
+        version: link:../connectors
+      '@kg/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kg/inference':
+        specifier: workspace:*
+        version: link:../inference
+      '@kg/linking':
+        specifier: workspace:*
+        version: link:../linking
+      '@kg/store':
+        specifier: workspace:*
+        version: link:../store
 
   packages/store:
     dependencies:
@@ -591,6 +645,9 @@ packages:
     peerDependenciesMeta:
       picomatch:
         optional: true
+
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
 
   finalhandler@2.1.1:
     resolution: {integrity: sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA==}
@@ -1472,6 +1529,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  fflate@0.8.4: {}
 
   finalhandler@2.1.1:
     dependencies:

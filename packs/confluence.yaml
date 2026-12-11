@@ -1,0 +1,10 @@
+kind: confluence
+name: default
+# Page titles or labels that mark decision records, ADRs and design pages (raise authority).
+decisionLabels: [decision, decisions, adr, decision-log]
+decisionTitlePatterns: ["(?i)^ADR[- ]?\\d+", "(?i)decision log", "(?i)\\bDACI\\b"]
+designLabels: [design, architecture, rfc, tech-spec]
+decisionHints:
+  - "(?i)^decision\\s*:"
+  - "(?i)\\boutcome\\s*:"
+  - "(?i)\\bwe (have )?(decided|agreed)\\b"

@@ -1,0 +1,51 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parse } from "yaml";
+import type { AtlassianToolMap } from "./atlassian-mcp.js";
+
+export interface AtlassianMcpPack {
+  kind: "atlassian-mcp";
+  name: string;
+  url?: string;
+  tools: Omit<AtlassianToolMap, "name">;
+}
+export interface JiraPack { kind: "jira"; name: string; fields?: Record<string, string>; decisionHints?: string[] }
+export interface ConfluencePack { kind: "confluence"; name: string; decisionLabels?: string[]; decisionTitlePatterns?: string[]; designLabels?: string[]; decisionHints?: string[] }
+export interface CommitsPack { kind: "commits"; name: string; conventionalCommit?: string; revertPattern?: string; decisionHints?: string[] }
+export type Pack = AtlassianMcpPack | JiraPack | ConfluencePack | CommitsPack;
+
+export interface Packs {
+  all: Pack[];
+  atlassianMcp(name: string): AtlassianToolMap | undefined;
+  decisionHints(): RegExp[];
+}
+
+/** Turn "(?i)..." (YAML-friendly) into a JS RegExp. */
+export function packRegex(src: string): RegExp {
+  return src.startsWith("(?i)") ? new RegExp(src.slice(4), "i") : new RegExp(src);
+}
+
+export async function loadPacks(dir: string): Promise<Packs> {
+  const all: Pack[] = [];
+  let files: string[] = [];
+  try {
+    files = (await readdir(dir)).filter((f) => /\.ya?ml$/.test(f)).sort();
+  } catch {
+    // No packs directory: defaults only.
+  }
+  for (const f of files) all.push(parse(await readFile(join(dir, f), "utf8")) as Pack);
+  return packsFrom(all);
+}
+
+export function packsFrom(all: Pack[]): Packs {
+  return {
+    all,
+    atlassianMcp(name) {
+      const p = all.find((x): x is AtlassianMcpPack => x.kind === "atlassian-mcp" && x.name === name);
+      return p ? { name: p.name, ...p.tools } : undefined;
+    },
+    decisionHints() {
+      return all.flatMap((p) => ("decisionHints" in p ? (p.decisionHints ?? []) : [])).map(packRegex);
+    },
+  };
+}

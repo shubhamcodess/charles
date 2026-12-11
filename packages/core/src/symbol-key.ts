@@ -64,3 +64,8 @@ export function parentSymbolKey(key: string): string | undefined {
   if (!k.member) return undefined;
   return formatSymbolKey({ repo: k.repo, kind: "class", fqn: k.fqn });
 }
+
+/** Repository name used in symbol keys: the last path segment of its URL without `.git`. */
+export function repoNameFromUrl(repoUrl: string): string {
+  return repoUrl.replace(/\/+$/, "").split(/[/:]/).pop()!.replace(/\.git$/, "");
+}
