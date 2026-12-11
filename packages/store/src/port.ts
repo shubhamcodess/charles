@@ -1,0 +1,171 @@
+import type {
+  ApiKey,
+  Artifact,
+  ArtifactKind,
+  Claim,
+  CodeRef,
+  Convention,
+  Credential,
+  Decision,
+  DecisionStatus,
+  Entity,
+  Instant,
+  Job,
+  Link,
+  LinkType,
+  Modality,
+  Organization,
+  Project,
+  QueryLog,
+  Segment,
+  Source,
+  Verification,
+} from "@kg/core";
+
+export interface SegmentFilter {
+  kinds?: ArtifactKind[];
+  modalities?: Modality[];
+  repos?: string[];
+  sourceIds?: string[];
+  artifactIds?: string[];
+  /** Bitemporal point in time. Omitted means "current": valid now and not retracted. */
+  asOf?: Instant;
+  /** Include superseded, contradicted and removed segments (history questions). */
+  includeHistory?: boolean;
+}
+
+export interface ScoredId {
+  id: string;
+  score: number;
+}
+
+export interface EmbeddingRecord {
+  segmentId: string;
+  vector: number[];
+}
+
+export interface ArtifactFilter {
+  sourceId?: string;
+  kinds?: ArtifactKind[];
+  repo?: string;
+  includeDeleted?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface DecisionFilter {
+  status?: DecisionStatus[];
+  scope?: string[];
+  asOf?: Instant;
+  limit?: number;
+}
+
+export type SegmentPatch = Partial<Pick<Segment, "status" | "verification" | "verifiedAt" | "priors" | "authority" | "validTo" | "recordEnd">>;
+
+/** A record in a project snapshot. Embeddings are carried separately per model. */
+export type SnapshotRecord =
+  | { type: "project"; data: Project }
+  | { type: "source"; data: Source }
+  | { type: "artifact"; data: Artifact }
+  | { type: "segment"; data: Segment }
+  | { type: "entity"; data: Entity }
+  | { type: "coderef"; data: CodeRef }
+  | { type: "link"; data: Link }
+  | { type: "decision"; data: Decision }
+  | { type: "claim"; data: Claim }
+  | { type: "verification"; data: Verification }
+  | { type: "convention"; data: Convention }
+  | { type: "embedding"; model: string; dimensions: number; data: EmbeddingRecord };
+
+/**
+ * Everything the rest of the system knows about persistence. Two adapters: memory (tests, tiny
+ * projects) and Neo4j (graph + vectors + full-text in one database). Every method is project-scoped.
+ */
+export interface KnowledgeStore {
+  init(): Promise<void>;
+  close(): Promise<void>;
+
+  // hierarchy
+  upsertOrganization(org: Organization): Promise<void>;
+  listOrganizations(): Promise<Organization[]>;
+  upsertProject(project: Project): Promise<void>;
+  getProject(id: string): Promise<Project | undefined>;
+  listProjects(organizationId?: string): Promise<Project[]>;
+
+  // secrets and keys
+  putCredential(c: Credential): Promise<void>;
+  getCredential(id: string): Promise<Credential | undefined>;
+  deleteCredential(id: string): Promise<void>;
+  putApiKey(k: ApiKey): Promise<void>;
+  findApiKeyByHash(hash: string): Promise<ApiKey | undefined>;
+  listApiKeys(projectId: string): Promise<ApiKey[]>;
+  touchApiKey(id: string, at: Instant): Promise<void>;
+
+  // sources and artifacts
+  upsertSource(s: Source): Promise<void>;
+  getSource(id: string): Promise<Source | undefined>;
+  listSources(projectId: string): Promise<Source[]>;
+  /** Removes a source and everything ingested from it: artifacts, segments, vectors, links. */
+  purgeSource(id: string): Promise<{ artifacts: number; segments: number }>;
+  upsertArtifact(a: Artifact): Promise<void>;
+  getArtifact(id: string): Promise<Artifact | undefined>;
+  findArtifact(projectId: string, sourceId: string, externalId: string): Promise<Artifact | undefined>;
+  listArtifacts(projectId: string, filter?: ArtifactFilter): Promise<Artifact[]>;
+
+  // segments, vectors, full-text
+  upsertSegments(segments: Segment[]): Promise<void>;
+  getSegments(ids: string[]): Promise<Segment[]>;
+  /** Segments of an artifact; by default only those not yet retracted (recordEnd = FOREVER). */
+  listSegmentsByArtifact(artifactId: string, includeRetracted?: boolean): Promise<Segment[]>;
+  listSegments(projectId: string, filter?: SegmentFilter & { limit?: number; offset?: number }): Promise<Segment[]>;
+  patchSegments(ids: string[], patch: SegmentPatch): Promise<void>;
+  countSegments(projectId: string): Promise<number>;
+  setEmbeddings(model: string, dimensions: number, records: EmbeddingRecord[]): Promise<void>;
+  /** Segment ids that have no vector for this model yet. */
+  segmentsMissingEmbedding(projectId: string, model: string, dimensions: number, limit: number): Promise<string[]>;
+  vectorSearch(projectId: string, model: string, dimensions: number, vector: number[], k: number, filter?: SegmentFilter): Promise<ScoredId[]>;
+  textSearch(projectId: string, query: string, k: number, filter?: SegmentFilter): Promise<ScoredId[]>;
+
+  // entities and code
+  upsertEntities(entities: Entity[]): Promise<void>;
+  listEntities(projectId: string, kinds?: Entity["kind"][]): Promise<Entity[]>;
+  upsertCodeRefs(refs: CodeRef[]): Promise<void>;
+  getCodeRef(projectId: string, symbolKey: string): Promise<CodeRef | undefined>;
+  listCodeRefs(projectId: string, repo?: string): Promise<CodeRef[]>;
+
+  // links
+  upsertLinks(links: Link[]): Promise<void>;
+  linksFrom(ids: string[], types?: LinkType[]): Promise<Link[]>;
+  linksTo(ids: string[], types?: LinkType[]): Promise<Link[]>;
+  setLinkRejected(id: string, rejected: boolean): Promise<void>;
+  /** Removes links of the given types that originate at `fromIds` (used before re-linking a segment). */
+  deleteLinksFrom(fromIds: string[], types: LinkType[], methods?: Link["method"][]): Promise<void>;
+
+  // ledger
+  upsertDecision(d: Decision): Promise<void>;
+  getDecision(id: string): Promise<Decision | undefined>;
+  listDecisions(projectId: string, filter?: DecisionFilter): Promise<Decision[]>;
+  upsertClaims(claims: Claim[]): Promise<void>;
+  listClaims(projectId: string, segmentIds?: string[]): Promise<Claim[]>;
+  putVerification(v: Verification): Promise<void>;
+  latestVerification(targetId: string): Promise<Verification | undefined>;
+  replaceConventions(projectId: string, repo: string | undefined, kind: Convention["kind"], conventions: Convention[]): Promise<void>;
+  listConventions(projectId: string, repo?: string): Promise<Convention[]>;
+
+  // jobs
+  enqueueJob(job: Job): Promise<void>;
+  /** Atomically claims the next queued job (lowest priority number, oldest first). */
+  claimJob(options: { heavyAllowed: boolean; kinds?: Job["kind"][] }): Promise<Job | undefined>;
+  finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string): Promise<void>;
+  listJobs(projectId: string, states?: Job["state"][]): Promise<Job[]>;
+
+  // logs
+  logQuery(q: QueryLog): Promise<void>;
+  updateQueryFeedback(id: string, helpful: string[], unhelpful: string[]): Promise<void>;
+  listQueryLogs(projectId: string, limit?: number): Promise<QueryLog[]>;
+
+  // snapshots
+  exportProject(projectId: string): AsyncIterable<SnapshotRecord>;
+  importRecords(records: AsyncIterable<SnapshotRecord> | Iterable<SnapshotRecord>): Promise<number>;
+  deleteProject(projectId: string): Promise<void>;
+}

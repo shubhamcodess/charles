@@ -1,0 +1,19 @@
+# Own Neo4j for this product, separate from any code-graph Neo4j.
+# Ports 7688/7475 so it can run beside a code-graph Neo4j on the default 7687/7474.
+# Models are NOT run in Docker on macOS: Docker has no Metal GPU there. Run Ollama and the
+# perception worker natively (see README "Running models on a Mac").
+services:
+  neo4j:
+    image: neo4j:2025.10-community
+    container_name: kg-neo4j
+    ports:
+      - "7688:7687"
+      - "7475:7474"
+    environment:
+      NEO4J_AUTH: neo4j/${KG_NEO4J_PASSWORD:-change-me-please}
+      NEO4J_server_memory_heap_max__size: ${KG_NEO4J_HEAP:-4G}
+      NEO4J_server_memory_pagecache_size: ${KG_NEO4J_PAGECACHE:-3G}
+      NEO4J_dbms_usage__report_enabled: "false"
+    volumes:
+      - ${KG_DATA_DIR:-./data}/neo4j:/data
+    restart: unless-stopped

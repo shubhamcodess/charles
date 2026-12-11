@@ -1,0 +1,31 @@
+{
+  "name": "knowledge-layer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local-first knowledge graph over everything a software project knows outside its code, served to agents over MCP.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "typecheck": "tsc -b tsconfig.build.json --noEmit false && echo typecheck ok",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:neo4j": "NEO4J_TESTS=1 vitest run --project neo4j",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "cli": "tsx --conditions=source packages/cli/src/main.ts",
+    "eval": "tsx --conditions=source eval/src/run.ts",
+    "clean": "rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

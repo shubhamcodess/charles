@@ -1,0 +1,72 @@
+# Every vector stores its model id, version and dimension. Changing a model re-embeds into a new
+# index in the background and switches over when done; two models never share an index.
+# sha256 is pinned on the first real download (see NORTHSTAR.md, "Needs a real-model run").
+models:
+  - id: google/embeddinggemma-2
+    role: embed
+    version: "2026-10-06"
+    runtime: worker
+    license: Apache-2.0
+    dimensions: 768
+    default: true
+    notes: Text, code, image, audio, video in one space. Matryoshka 512/256/128. Run bf16 or fp32 (fp16 gives NaNs). Keep 768 or 256 for multimodal.
+  - id: Qwen/Qwen3-VL-Embedding-2B
+    role: embed
+    version: "1"
+    runtime: worker
+    license: Apache-2.0
+    dimensions: 2048
+    notes: Alternative for image-heavy corpora, about 3x the parameters.
+  - id: Qwen/Qwen3-Reranker-0.6B
+    role: rerank
+    version: "1"
+    runtime: llama.cpp
+    license: Apache-2.0
+    default: true
+    notes: GGUF through llama-server --rerank, or the worker's transformers path. Try the 4B on the 48 GB Mac.
+  - id: BAAI/bge-reranker-v2-m3
+    role: rerank
+    version: "1"
+    runtime: worker
+    license: Apache-2.0
+    notes: CPU fallback, weak on code.
+  - id: Qwen/Qwen3-VL-Reranker-2B
+    role: rerank-visual
+    version: "1"
+    runtime: worker
+    license: Apache-2.0
+    default: true
+  - id: mediapipe-decision-maker/embeddinggemma-2
+    role: decide
+    version: "1"
+    runtime: worker
+    license: Apache-2.0
+    default: true
+    notes: Calibrated yes/no, choice and three-way verification. Classifier, not a ranker.
+  - id: gemma4:e4b
+    role: vision
+    version: "1"
+    runtime: ollama
+    license: Gemma
+    default: true
+    notes: Diagram and slide descriptions with a fixed JSON schema only.
+  - id: gemma4:e4b
+    role: extract
+    version: "1"
+    runtime: ollama
+    license: Gemma
+    default: true
+    notes: Decision extraction on short candidates only. Gemma 4 12B is worth it during the first ingestion.
+  - id: openai/whisper-large-v3-turbo
+    role: transcribe
+    version: "1"
+    runtime: worker
+    license: MIT
+    default: true
+    notes: Voice-activity detection first (Whisper invents text in silence). English with some Hindi mixed in. Speaker labels via pyannote.
+  - id: docling/granite-docling-258M
+    role: convert
+    version: "1"
+    runtime: worker
+    license: MIT
+    default: true

@@ -1,0 +1,88 @@
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { ConfigError } from "@kg/core";
+
+export interface Settings {
+  /** Root for blobs, mirrors, logs and snapshots. */
+  dataDir: string;
+  neo4j: { uri: string; user: string; password: string; database: string };
+  /** 32-byte key, base64. Encrypts stored credentials. */
+  masterKey?: string;
+  inference: {
+    /** Python perception worker (embeddings, Docling, Whisper, OCR, keyframes, decision models). */
+    workerUrl: string;
+    /** Ollama for the vision and extraction model. */
+    ollamaUrl: string;
+    /** llama.cpp server with --rerank, or any endpoint speaking its /v1/rerank shape. Empty = use the worker. */
+    rerankUrl?: string;
+    embedModel: string;
+    embedDimensions: number;
+    rerankModel: string;
+    visionModel: string;
+    extractModel: string;
+    /** "real" talks to the runtimes above; "fake" uses deterministic in-process stand-ins (tests, CI). */
+    mode: "real" | "fake";
+  };
+  http: { host: string; port: number };
+  /** Log every tool call (key id, tool, result ids) to dataDir/audit. */
+  audit: boolean;
+}
+
+type Env = Record<string, string | undefined>;
+
+function num(env: Env, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new ConfigError(`${name} must be a number, got "${raw}"`);
+  return n;
+}
+
+/** Settings from environment variables (prefix KG_). Every value has a laptop-friendly default. */
+export function loadSettings(env: Env = process.env): Settings {
+  const dataDir = resolve(env.KG_DATA_DIR ?? join(homedir(), ".knowledge-layer"));
+  const mode = (env.KG_INFERENCE_MODE ?? "real") as Settings["inference"]["mode"];
+  if (mode !== "real" && mode !== "fake") throw new ConfigError(`KG_INFERENCE_MODE must be real or fake`);
+  return {
+    dataDir,
+    neo4j: {
+      uri: env.KG_NEO4J_URI ?? "bolt://localhost:7688",
+      user: env.KG_NEO4J_USER ?? "neo4j",
+      password: env.KG_NEO4J_PASSWORD ?? "change-me-please",
+      database: env.KG_NEO4J_DATABASE ?? "neo4j",
+    },
+    masterKey: env.KG_MASTER_KEY,
+    inference: {
+      workerUrl: env.KG_WORKER_URL ?? "http://127.0.0.1:8765",
+      ollamaUrl: env.KG_OLLAMA_URL ?? "http://127.0.0.1:11434",
+      rerankUrl: env.KG_RERANK_URL || undefined,
+      embedModel: env.KG_EMBED_MODEL ?? "google/embeddinggemma-2",
+      embedDimensions: num(env, "KG_EMBED_DIMENSIONS", 768),
+      rerankModel: env.KG_RERANK_MODEL ?? "Qwen/Qwen3-Reranker-0.6B",
+      visionModel: env.KG_VISION_MODEL ?? "gemma4:e4b",
+      extractModel: env.KG_EXTRACT_MODEL ?? "gemma4:e4b",
+      mode,
+    },
+    http: { host: env.KG_HTTP_HOST ?? "127.0.0.1", port: num(env, "KG_HTTP_PORT", 8790) },
+    audit: (env.KG_AUDIT ?? "true") !== "false",
+  };
+}
+
+/** Directory layout under the data directory. */
+export function dataPaths(dataDir: string) {
+  return {
+    blobs: join(dataDir, "blobs", "sha256"),
+    mirrors: join(dataDir, "mirrors"),
+    uploads: join(dataDir, "uploads"),
+    snapshots: join(dataDir, "snapshots"),
+    audit: join(dataDir, "audit"),
+    logs: join(dataDir, "logs"),
+  };
+}
+
+export function ensureDataDirs(dataDir: string): ReturnType<typeof dataPaths> {
+  const p = dataPaths(dataDir);
+  for (const dir of Object.values(p)) mkdirSync(dir, { recursive: true });
+  return p;
+}

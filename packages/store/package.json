@@ -1,0 +1,21 @@
+{
+  "name": "@kg/store",
+  "version": "0.1.0",
+  "description": "KnowledgeStore port with an in-memory adapter (tests, small projects) and a Neo4j adapter (graph, vectors, full-text).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@kg/core": "workspace:*",
+    "neo4j-driver": "^6.3.2"
+  }
+}

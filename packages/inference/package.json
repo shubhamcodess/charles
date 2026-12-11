@@ -1,0 +1,22 @@
+{
+  "name": "@kg/inference",
+  "version": "0.1.0",
+  "description": "Model ports (embed, rerank, decide, transcribe, convert, describe, extract), HTTP clients for local runtimes, deterministic fakes and the model registry.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@kg/config": "workspace:*",
+    "@kg/core": "workspace:*",
+    "yaml": "^2.9.1"
+  }
+}
