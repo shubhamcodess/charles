@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeModelSuite } from "@kg/inference";
 import { MemoryStore } from "@kg/store";
-import { driftRoundTrip, evaluate, evaluateDecisionChains, evaluateDrift, evaluateMedia, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank, snapshotRoundTrip } from "../src/index.js";
+import { PROSE_CHAINS, driftRoundTrip, evaluate, evaluateDecisionChains, evaluateDrift, evaluateMedia, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank, seedDecisionChains, snapshotRoundTrip } from "../src/index.js";
 
 describe("metrics", () => {
   const rel = { a: 2, b: 1 };
@@ -34,13 +34,22 @@ describe("synthetic estate (Phase 1 exit test with fake models)", () => {
 });
 
 describe("decision chains (Phase 2 exit test with fake models)", () => {
-  it("gives an agent every version of 30 chains in decision order, and what held on a past date", async () => {
+  it("gives an agent every version of 30 template chains and 10 prose histories in decision order, and what held on a past date", async () => {
     const r = await evaluateDecisionChains(new MemoryStore(), fakeModelSuite(256));
-    expect(r.chains).toBe(30);
-    expect(r.complete).toBeGreaterThanOrEqual(0.9);
-    expect(r.inOrder).toBe(1);
-    expect(r.asOfLast).toBeGreaterThanOrEqual(0.9);
-    expect(r.wordingFalse).toBe(0);
+    expect(r.template.chains).toBe(30);
+    expect(r.prose.chains).toBe(10);
+    for (const part of [r.template, r.prose]) {
+      expect(part.complete).toBeGreaterThanOrEqual(0.9);
+      expect(part.inOrder).toBe(1);
+      expect(part.asOfLast).toBeGreaterThanOrEqual(0.9);
+      expect(part.wordingFalse).toBe(0);
+    }
+  });
+
+  it("keeps an edited page's older text in the timeline, dated, and hides it after the date asked about", async () => {
+    const seed = seedDecisionChains(0, PROSE_CHAINS.filter((p) => p.id === "prose-ledger-export"));
+    const r = await evaluateDecisionChains(new MemoryStore(), fakeModelSuite(256), { seed });
+    expect(r.prose).toMatchObject({ chains: 1, complete: 1, inOrder: 1, asOfLast: 1 });
   });
 });
 

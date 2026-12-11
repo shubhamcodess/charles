@@ -190,7 +190,7 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
     {
       title: "Decisions",
       description:
-        "Dated timeline of what the project wrote about a decision: matching passages from every source and every version (an edited page keeps its older text, marked with when it was replaced), plus decisions people or agents recorded. Oldest first. It does not say which decision holds: read the entries, weigh date, source and authority, and decide. Entries flagged 'decision wording' use phrasing like 'we decided' or come from an ADR.",
+        "Dated timeline of what the project wrote about a decision: matching passages from every source and every version (an edited page keeps its older text, marked with when it was replaced), plus decisions people or agents recorded. Oldest first. It does not say which decision holds: read the entries, weigh date, source and authority, and decide. Entries flagged 'decision wording' use phrasing like 'we decided' or come from an ADR; most decisions are written without such phrasing, so read unflagged entries too.",
       inputSchema: {
         query: z.string().optional().describe("What the decision is about, in plain words"),
         scope: z.array(z.string()).optional().describe("Services, classes, tickets or other names the decision covers"),

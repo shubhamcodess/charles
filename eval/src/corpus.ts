@@ -19,6 +19,8 @@ export interface EstateDocument {
   key?: string;
   commit?: string;
   diff?: string;
+  /** A later revision of another document: same page, re-ingested with new text (its old text becomes history). */
+  editOf?: string;
 }
 
 export interface Estate {
@@ -63,7 +65,15 @@ export async function loadCorpus(dir: string): Promise<{ estate: Estate; golden:
  * Ingest an estate into a project through the real pipeline (segmenting, linking, embedding).
  * Returns document id → artifact id, so judgments can be checked against ranked artifacts.
  */
-export async function buildEstate(store: KnowledgeStore, embedder: Embedder, estate: Estate, projectId = "eval", at = Date.now()): Promise<Map<string, string>> {
+export async function buildEstate(
+  store: KnowledgeStore,
+  embedder: Embedder,
+  estate: Estate,
+  projectId = "eval",
+  at = Date.now(),
+  /** Filled with segment id → document id for the segments each document added (revisions share an artifact). */
+  segmentsOut?: Map<string, string>,
+): Promise<Map<string, string>> {
   await store.init();
   await store.upsertOrganization({ id: "eval-org", name: "Evaluation", createdAt: now() });
   await store.upsertProject({ id: projectId, organizationId: "eval-org", name: estate.name, createdAt: now() });
@@ -86,13 +96,15 @@ export async function buildEstate(store: KnowledgeStore, embedder: Embedder, est
     if (!source) throw new Error(`document ${d.id} names unknown source ${d.source}`);
     const when = new Date(at - d.daysAgo * DAY).toISOString();
     const doc: CanonicalDocument = {
-      externalId: `${d.kind}:${d.id}`, kind: d.kind, title: d.title, authors: ["eval"], createdAt: when, updatedAt: when,
+      externalId: `${d.kind}:${d.editOf ?? d.id}`, kind: d.kind, title: d.title, authors: ["eval"], createdAt: when, updatedAt: when,
       blocks: d.sections.map((s) => ({ headingPath: d.kind === "commit" ? [d.title] : [d.title, s.heading], text: s.text })),
       ...(d.key ? { metadata: { key: d.key } } : {}),
       ...(d.commit ? { commit: d.commit, repo } : {}),
       ...(d.diff ? { diff: d.diff } : {}),
     };
+    const before = run.addedSegments.length;
     await ingestor.ingest(run, source, doc);
+    for (const segId of run.addedSegments.slice(before)) segmentsOut?.set(segId, d.id);
     const art = await store.findArtifact(projectId, source.id, doc.externalId);
     if (!art) throw new Error(`document ${d.id} was not stored`);
     ids.set(d.id, art.id);

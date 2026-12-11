@@ -90,7 +90,8 @@ ports (interfaces), not adapters, except where it builds the wiring (cli, tests)
 ## Testing
 
 - `pnpm eval` runs the golden questions in `eval/corpora/synthetic` and prints full vs baselines and
-  ablations, then the 30 seeded decision chains (`eval/src/decisions.ts`), then the planted stale
+  ablations, then the 30 seeded decision chains (`eval/src/decisions.ts`) and the 10 free-prose
+  histories (`eval/src/decisions-prose.ts`), then the planted stale
   facts and the snapshot round trip (`eval/src/drift.ts`), then the media questions
   (`eval/src/media.ts`). Run it before and after any ranking,
   ledger or verification change and keep `eval/test/harness.test.ts` green.

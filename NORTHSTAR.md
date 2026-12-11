@@ -406,6 +406,20 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   newest job is queued or running. Past the limit the job stays failed (visible with its attempts in
   `ingest_status`) until a full sync sends the file again as a new job. A job left `running` by a
   killed process is not covered and stays open.
+- **D-083 · 2026-12-11 · The decisions exit test also reads ten histories written as free prose.**
+  `eval/src/decisions-prose.ts` holds ten hand-written histories next to the 30 template chains:
+  design pages with context and alternatives, meeting notes, pull requests, ticket comments, commit
+  bodies, two ADRs, a post-incident review, a page edited in place twice, a revert, and one history
+  ingested newest first; each has a page that names the same values without deciding anything. The
+  questions are worded apart from the text. They are scored with the same checks and reported on
+  their own, and the exit test holds both parts to the same bar. Passages are matched to versions by
+  segment, because revisions of one page share an artifact (`buildEstate` fills the map and takes
+  `editOf`). With fakes the timeline holds every prose version in order and as of a past date
+  (100 %), no plain page is flagged, but only 11 % of prose version passages carry decision wording
+  (templates 100 %). The flag stays a plain pattern match and was not widened to fit these texts;
+  the skill and the tool description now say that most decisions carry no such wording and every
+  entry must be read. "going forward" joins the hints because the first real-model run left those
+  template pages unflagged.
 
 ## 4. Architecture
 
@@ -521,6 +535,8 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] MCP tools: `record`, `decisions`, `history`, `conventions` (`conventions` lists what exists; mining is Phase 5)
 - [x] Exit test (fakes), redefined by D-081: on 30 seeded decision chains the timeline holds every version ≥ 90 %, in decision order, the version that held on a past date is the last one shown ≥ 90 %, and no plain page is flagged as decision wording
 - [x] Same exit test with real models **(Mac)** (2026-12-11: every version 100 %, in order 100 %, as-of 100 %, plain pages flagged 0; `ask_context` current first 73 %)
+- [x] Ten histories in free prose added to the exit test, same bar (D-083; with fakes 100 % on every timeline check)
+- [ ] The prose histories with real models **(Mac)**
 
 ### Phase 3 — Verification and agentic retrieval
 
@@ -625,8 +641,8 @@ no model deciding; 76 s for the run against 12 minutes with extraction):
 | plain pages flagged as decision wording | 0 |
 | `ask_context`: current version's evidence first | 73 % |
 
-The unflagged versions are the "Going forward … instead of …" phrasing, which no pack lists; the
-agent still sees them in the timeline. `ask_context` lost the demotion that automatic supersession
+The unflagged versions are the "Going forward … instead of …" phrasing, which no pack listed then
+(added by D-083); the agent still sees them in the timeline. `ask_context` lost the demotion that automatic supersession
 gave older evidence (it was 100 % with fakes before, 77 % with fakes now).
 
 Media questions with real files (D-079; 12 services, 12 rendered diagrams, 12 spoken three-minute
@@ -666,6 +682,17 @@ Plumbing check with fake models (cloud build machine, in-memory store, synthetic
 | vector-only | 0.740 | 0.955 | 0.666 | 3 |
 | no-graph | 0.867 | 0.979 | 0.821 | 1 |
 | no-rerank | 0.819 | 0.976 | 0.725 | 1 |
+
+Decision timeline with fake models after D-083 (cloud, 2026-12-11), template and prose columns:
+
+| check | template (30) | prose (10) |
+|---|---|---|
+| timeline holds every version (and the revert commit) | 100 % | 100 % |
+| versions in decision order | 100 % | 100 % |
+| as of a past date, the last version shown is the one that held then | 100 % | 100 % |
+| version passages flagged as decision wording | 100 % | 11 % |
+| plain pages flagged as decision wording | 0 | 0 |
+| `ask_context`: current version's evidence first | 77 % | 30 % |
 
 Phase 2 exit test with fake models as first defined (superseded by D-081; 30 template-generated chains of two to four versions; four end in
 a revert; ten arrive out of order; same machine and date). The first run found real defects (commits
@@ -728,8 +755,10 @@ must be run once on the MacBook Pro:
 - Docling on a real Confluence Word export and a PDF with diagrams.
 - Atlassian MCP: real tool names and fields for Rovo and the community server (`packs/atlassian-mcp-*.yaml`).
 - p95 `ask_context` latency with Neo4j and real models (target < 3 s).
-- ~~Phase 2 decision chains with the real extractor and the supersession thresholds~~ (D-081). Still
-  worth doing: ten chains written in free prose, not templates, to check the timeline the same way.
+- ~~Phase 2 decision chains with the real extractor and the supersession thresholds~~ (D-081). The ten
+  free-prose histories are in the exit test (D-083); run `pnpm eval` with real models and record the
+  prose column, above all whether real embeddings still find every version when the question shares
+  few words with the text.
 - Code-graph relation queries in `packs/code-graph.yaml`: read the real schema with the code graph's
   schema tool, fix the relationship and property names, add `publishes-to` and `consumes-from`, then
   run `kg verify <project> --all` on a paired project and spot-check twenty drifted segments.
@@ -770,3 +799,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Decision extraction moved to qwen3.5:9b with explicit status rules (D-080): every version extracted, supersession thresholds now the open part of the Phase 2 real exit test.
 - 2026-12-11 · Decisions are the agent's call (D-081): model extraction and automatic supersession removed, `decisions` returns a dated timeline of every version plus recorded decisions, supersession only when the recorder names it; Phase 2 exit test redefined and passing with real models.
 - 2026-12-11 · Failed or interrupted media jobs are queued again by a normal sync, with an attempt limit and backoff (D-082).
+- 2026-12-11 · Ten free-prose decision histories in the Phase 2 exit test, scored apart from the templates; edited pages in the eval estate; skill and tool say the decision-wording flag is a hint (D-083).

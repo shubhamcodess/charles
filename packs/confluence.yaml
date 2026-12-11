@@ -8,3 +8,5 @@ decisionHints:
   - "(?i)^decision\\s*:"
   - "(?i)\\boutcome\\s*:"
   - "(?i)\\bwe (have )?(decided|agreed)\\b"
+  # Left unflagged in the first real-model run, on pages that did state a change (D-083).
+  - "(?i)\\bgoing forward\\b"

@@ -67,7 +67,7 @@ No model on the server decides what was decided. `decisions` gives you every pas
 - Later beats earlier on the same subject, but only when the later entry actually changes it. A newer page about something else changes nothing.
 - An entry marked `older version, replaced <date>` is text that was later edited in the same document; read the newer version.
 - A revert commit ("Revert ...") undoes the change it names; the decision before that change holds again.
-- Weigh the source: code changes and ADRs over pages, pages over meetings and chat. `decision wording` means the text says "we decided", "from now on", "Decision:" or comes from an ADR; plain descriptions can still record a choice.
+- Weigh the source: code changes and ADRs over pages, pages over meetings and chat. `decision wording` means the text says "we decided", "from now on", "Decision:" or comes from an ADR. It only says a phrase matched: most real decisions are written without one ("Nobody objected, so …", a commit that just says "the pool goes from 20 to 40"), so read every entry and never skip one for lacking the flag.
 - A recorded decision shows its status and what it supersedes or was superseded by; those were stated by a person or an agent.
 - With `asOf`, nothing written after that date is shown: the latest entry on the subject is what held then.
 - Tell the user which entry you relied on, with its date and citation, and say so when the timeline is unclear or contradicts the code.
