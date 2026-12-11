@@ -84,9 +84,10 @@ export function standardSystems(store: KnowledgeStore, m: Models): System[] {
   ];
 }
 
-export async function evaluate(store: KnowledgeStore, models: Models, estate: Estate, golden: GoldenSet, opts: { systems?: System[]; projectId?: string; budgetTokens?: number } = {}): Promise<EvalReport> {
+export async function evaluate(store: KnowledgeStore, models: Models, estate: Estate, golden: GoldenSet, opts: { systems?: System[]; projectId?: string; budgetTokens?: number; docToArt?: Map<string, string> } = {}): Promise<EvalReport> {
   const projectId = opts.projectId ?? "eval";
-  const docToArt = await buildEstate(store, models.embedder, estate, projectId);
+  // With docToArt the store already holds the estate (an imported snapshot); otherwise build it.
+  const docToArt = opts.docToArt ?? (await buildEstate(store, models.embedder, estate, projectId));
   const artToDoc = new Map([...docToArt].map(([d, a]) => [a, d]));
   const systems = opts.systems ?? standardSystems(store, models);
   const scores: SystemScore[] = [];

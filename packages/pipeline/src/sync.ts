@@ -127,12 +127,13 @@ export class SyncService {
     return undefined;
   }
 
-  private async codeGraph(projectId: string): Promise<CodeGraph | undefined> {
+  /** The paired code graph of a project, if it has one. Verification uses it too. */
+  async codeGraph(projectId: string): Promise<CodeGraph | undefined> {
     if (this.deps.codeGraphFor) return this.deps.codeGraphFor(projectId);
     const p = await this.deps.store.getProject(projectId);
     if (!p?.codeGraph) return undefined;
     const key = await this.deps.secrets.revealSecret(p.codeGraph.credentialId);
-    return new McpCodeGraph(new McpToolCaller(p.codeGraph.url, key));
+    return new McpCodeGraph(new McpToolCaller(p.codeGraph.url, key), this.deps.packs.codeGraphRelations());
   }
 }
 

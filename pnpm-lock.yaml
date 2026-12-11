@@ -50,6 +50,9 @@ importers:
       '@kg/ranking':
         specifier: workspace:*
         version: link:../packages/ranking
+      '@kg/snapshot':
+        specifier: workspace:*
+        version: link:../packages/snapshot
       '@kg/store':
         specifier: workspace:*
         version: link:../packages/store
@@ -101,6 +104,9 @@ importers:
       '@kg/ranking':
         specifier: workspace:*
         version: link:../ranking
+      '@kg/snapshot':
+        specifier: workspace:*
+        version: link:../snapshot
       '@kg/store':
         specifier: workspace:*
         version: link:../store
@@ -304,6 +310,15 @@ importers:
       '@kg/pipeline':
         specifier: workspace:*
         version: link:../pipeline
+
+  packages/snapshot:
+    dependencies:
+      '@kg/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kg/store':
+        specifier: workspace:*
+        version: link:../store
 
   packages/store:
     dependencies:

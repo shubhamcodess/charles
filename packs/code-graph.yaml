@@ -1,0 +1,25 @@
+# Relation queries for a paired code-graph project, run through its read-only query_graph tool.
+# Each query gets $nodeIds (the subject's class and method node ids) and $jobIds, and returns `id`
+# (a node id) or `name` (a topic, config key or "METHOD /path"). Paging is added by the adapter.
+#
+# NOT CONFIRMED: the relationship types and properties below are a best guess at the code graph's
+# schema. Check them with the code graph's schema tool on the Mac (NORTHSTAR §7) before trusting
+# relation checks. A relation left out here is simply reported as unverifiable.
+kind: code-graph
+name: default
+relations:
+  calls: >-
+    MATCH (s) WHERE s.nodeId IN $nodeIds
+    OPTIONAL MATCH (s)-[:HAS_METHOD|DECLARES*0..1]->(m:MethodNode)
+    MATCH (m)-[:CALLS]->(t:MethodNode) WHERE t.jobId IN $jobIds
+    RETURN DISTINCT t.nodeId AS id ORDER BY id
+  reads-config: >-
+    MATCH (s) WHERE s.nodeId IN $nodeIds
+    OPTIONAL MATCH (s)-[:HAS_METHOD|DECLARES*0..1]->(m)
+    MATCH (m)-[:READS_CONFIG|USES_PROPERTY]->(c:ConfigPropertyNode)
+    RETURN DISTINCT c.propertyKey AS name ORDER BY name
+  exposes-route: >-
+    MATCH (s) WHERE s.nodeId IN $nodeIds
+    OPTIONAL MATCH (s)-[:HAS_METHOD|DECLARES*0..1]->(m)
+    MATCH (m)-[:EXPOSES|HANDLES]->(e:EndpointNode)
+    RETURN DISTINCT (e.httpMethod + ' ' + e.path) AS name ORDER BY name

@@ -18,6 +18,14 @@ export interface RankerDeps {
   lexiconTtlMs?: number;
   /** Switch recall channels or the reranker off, for ablations in the evaluation harness. All on by default. */
   channels?: RankChannels;
+  /**
+   * Lazy verification of the top results against code (claims checked per commit, cached). Called in
+   * `ask_context` on the head of the gated results, within `verifyBudgetMs`.
+   */
+  verify?: (projectId: string, segmentIds: string[], deadline: number) => Promise<Array<{ segmentId: string; state: Segment["verification"]; commit?: string }>>;
+  verifyBudgetMs?: number;
+  /** How many of the top gated results are checked. */
+  verifyTop?: number;
 }
 
 export interface RankChannels {
@@ -165,6 +173,20 @@ export class Ranker {
       if (passing2.length > passing.length) {
         passing = passing2;
         ranked = second;
+      }
+    }
+    if (this.deps.verify && passing.length) {
+      passing = await this.checkAgainstCode(projectId, passing, !!history, tried);
+      // Check and retry: when everything at the top has drifted from the code, look again wider and
+      // prefer results that still hold. Drifted results stay in the pack, flagged, below them.
+      const head = passing.slice(0, 3);
+      if (head.length && head.every((c) => c.segment.verification === "drifted")) {
+        const widened = widenQuery(input.question, anchors);
+        const again = await this.gate(withAnchorTerms(input.question, explicit), await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}) }, tried));
+        const checked = await this.checkAgainstCode(projectId, again.filter((c) => !passing.some((p) => p.segment.id === c.segment.id)), !!history, tried);
+        const holding = checked.filter((c) => c.segment.verification !== "drifted");
+        tried.push(holding.length ? `retried because the top results had drifted from the code; ${holding.length} found that still hold` : "retried because the top results had drifted from the code; nothing newer found");
+        passing = [...holding, ...passing].sort((a, b) => b.score! - a.score!);
       }
     }
     const status: EvidencePack["status"] = passing.length === 0 ? "insufficient" : "ok";
@@ -419,6 +441,35 @@ export class Ranker {
       segs.slice(0, 4).forEach((s, i) => add(s.id, h.proximity * (1 - i * 0.1), h.why));
     }
     return hits;
+  }
+
+  /** Verify the head of the results against code within the time budget, then re-score and re-sort. */
+  private async checkAgainstCode(projectId: string, ranked: Candidate[], history: boolean, tried: string[]): Promise<Candidate[]> {
+    const top = this.deps.verifyTop ?? 6;
+    const head = ranked.slice(0, top).filter((c) => c.artifact.kind !== "commit" && c.artifact.kind !== "review-thread");
+    if (!head.length) return ranked;
+    const deadline = Date.now() + (this.deps.verifyBudgetMs ?? 1500);
+    let results: Awaited<ReturnType<NonNullable<RankerDeps["verify"]>>> = [];
+    try {
+      results = await this.deps.verify!(projectId, head.map((c) => c.segment.id), deadline);
+    } catch {
+      tried.push("code check failed; results are not verified");
+      return ranked;
+    }
+    const by = new Map(results.map((r) => [r.segmentId, r]));
+    let drifted = 0;
+    for (const c of ranked) {
+      const r = by.get(c.segment.id);
+      if (!r) continue;
+      c.segment = { ...c.segment, verification: r.state, ...(r.commit ? { verifiedAt: r.commit } : {}) };
+      if (r.state === "drifted") drifted++;
+      if (c.features) {
+        c.features = { ...c.features, verified: verifiedBoost(c.segment), status: statusPenalty(c.segment, history) };
+        c.score = combine(c.features, this.w);
+      }
+    }
+    if (results.length) tried.push(`checked ${results.length} results against the code${drifted ? `, ${drifted} had drifted` : ""}`);
+    return [...ranked].sort((a, b) => b.score! - a.score!);
   }
 
   /** Cheap relevance gate on the top results. Keeps only what passes; never pads with weak hits. */

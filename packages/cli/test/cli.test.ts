@@ -54,6 +54,25 @@ describe("kg command line", () => {
     expect((await sh("channel", "questions", project)).code).toBe(0);
     await expect(sh("channel", "answer", project, "q_nope", "--author", "Asha", "yes")).rejects.toThrow(/not found/);
     expect(JSON.parse((await sh("overview", project)).out).decisions.current).toBeGreaterThanOrEqual(1);
+    // Verification without a code graph: nothing to check, said plainly.
+    const seg = /segment (seg_\w+)/.exec(ask.out)?.[1] ?? /(seg_\w+)/.exec(ask.out)![1]!;
+    expect((await sh("verify", project, seg)).out).toContain(`${seg}  unverifiable`);
+    expect((await sh("verify", project, seg, "--verdict", "supported", "--author", "Asha")).out).toContain("recorded supported");
+    expect((await sh("verify", project, seg)).out).toContain(`${seg}  verified`);
+    // Snapshot out, then into a second installation with another embedding size.
+    const snap = join(await mkdtemp(join(tmpdir(), "kg-snap-")), "s");
+    const exported = await sh("snapshot", "export", project, "--out", snap);
+    expect(exported.out).toMatch(/segment \d+/);
+    expect(exported.out).not.toContain("credential");
+    const store2 = new MemoryStore();
+    const env2 = { ...env, KG_DATA_DIR: await mkdtemp(join(tmpdir(), "kg-cli2-")), KG_EMBED_DIMENSIONS: "32" };
+    const out2: string[] = [];
+    const code2 = await run(["snapshot", "import", snap], { out: (l) => out2.push(l), err: () => {}, env: env2, runtime: (s) => openRuntime(s, { store: store2 }) });
+    expect(code2).toBe(0);
+    expect(out2.join("\n")).toMatch(/left out \d+ vectors .*\n.*queued to be embedded again/);
+    expect(await store2.countSegments(project)).toBe(await store.countSegments(project));
+    expect((await store2.listSources(project)).every((s) => !s.credentialId)).toBe(true);
+    expect((await store2.listJobs(project)).some((j) => j.kind === "reembed")).toBe(true);
     expect((await sh("nonsense")).code).toBe(2);
   });
 });

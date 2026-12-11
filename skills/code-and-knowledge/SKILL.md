@@ -36,7 +36,7 @@ A newer source does not beat a higher one. A meeting note saying "we switched to
 | "What did we decide about X?" / "Is X still the rule?" | Knowledge `decisions` with a query or `scope`. Only items marked `(current)` hold now; the chain shows what each replaced |
 | Before changing code | Code graph `impact` on the target → knowledge `context_for_code` on the target and on the main callers → `decisions` for that scope → `conventions` for the repository |
 | Exact lookup (an error message, a ticket key, an identifier) | Knowledge `search_knowledge`, not `ask_context` |
-| A result says `needsVerification`, or conflicts with the code graph | Code graph `describe` or `read_source` on the linked symbol, compare, and say which one is right and why |
+| A result says `needsVerification` or `drifted`, or conflicts with the code graph | Knowledge `verify` with the segment id runs the checks and lists each statement with its verdict. If it stays unclear, code graph `describe` or `read_source` on the linked symbol, compare, and say which one is right and why |
 | A result lists missing symbols | The document names code that no longer exists. Treat it as history, not as how things work |
 | `ask_context` returns `insufficient` | Retry once with names you found in the code graph as `anchors`. If still empty, say so and ask the user; do not guess |
 | You need the full text around a hit | `read_artifact` with the segment id from the result; it pages around that segment |
@@ -66,3 +66,5 @@ Writing back (needs a key with the write scope; a read key gets a clear refusal)
 - `record` with `kind: "decision"`: the statement in one sentence, `rationale`, `scope` (class, service or ticket names) and `evidence` (segment ids). It may supersede an older decision on the same scope; the answer says which. Pass `confirmedBy` with the user's name.
 - `record` with `kind: "link"`: when you find that a segment or decision is about a piece of code the server did not link, pass `from` (seg_ or dec_) and `to` (the code-graph node id).
 - `record` with `kind: "note"`: something the user told you that the project should keep, in their words. Do not record your own guesses.
+- `verify` with `verdict`: after you read the code yourself and it settles a segment or a claim, record `supported` or `contradicted` with `evidence` (file, symbol, line). It holds until that code changes. Never record a verdict you did not check.
+- `feedback` with the `queryId` of an `ask_context` or `search_knowledge` call: the segment ids that helped and those that did not. Send it when you are done with a question; it tunes ranking for this project.

@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { repoNameFromUrl, symbolKeyFromNodeId } from "@kg/core";
-import type { CodeGraph, CodeSymbol } from "./code-graph.js";
+import type { CodeGraph, CodeRelation, CodeSymbol } from "./code-graph.js";
 import { codeSymbol } from "./code-graph.js";
 
 /** Minimal tool-calling surface, so the adapter can be tested without a server. */
@@ -78,7 +78,44 @@ export class McpCodeGraph implements CodeGraph {
   readonly name = "code-graph-mcp";
   private repoByJob?: Map<string, { repo: string; commit?: string }>;
 
-  constructor(private readonly caller: ToolCaller) {}
+  /**
+   * `relations`: one read-only Cypher query per relation, from the code-graph pack. Each gets
+   * `$nodeIds` (subject node ids, classes and methods) and `$jobIds`, and returns rows with `id`
+   * (a node id, turned into a symbol key) or `name` (a topic, config key or "METHOD /path").
+   */
+  constructor(
+    private readonly caller: ToolCaller,
+    private readonly relations: Partial<Record<CodeRelation, string>> = {},
+  ) {}
+
+  async relationKinds(): Promise<CodeRelation[]> {
+    return Object.keys(this.relations) as CodeRelation[];
+  }
+
+  async related(subjectKeys: string[], predicate: CodeRelation): Promise<string[]> {
+    const cypher = this.relations[predicate];
+    if (!cypher || !subjectKeys.length) return [];
+    const jobs = await this.jobs();
+    const nodeIds: string[] = [];
+    for (const key of subjectKeys) {
+      const [repo, ...rest] = key.split("::");
+      for (const [job, v] of jobs) if (v.repo === repo) nodeIds.push(`${job}::${rest.join("::")}`);
+    }
+    const out = new Set<string>();
+    for (let skip = 0; ; skip += PAGE) {
+      const r = await this.query(`${cypher} SKIP $skip LIMIT ${PAGE}`, { skip, nodeIds });
+      for (const row of r.rows) {
+        const id = str(row.id);
+        const name = str(row.name);
+        if (id) {
+          const job = jobs.get(id.split("::")[0]!);
+          out.add(job ? symbolKeyFromNodeId(id, job.repo) : id);
+        } else if (name) out.add(name);
+      }
+      if (r.rows.length < PAGE) break;
+    }
+    return [...out];
+  }
 
   private async query(cypher: string, params: Record<string, unknown> = {}): Promise<Rows> {
     const r = (await this.caller.call("query_graph", { cypher, params })) as Rows | undefined;

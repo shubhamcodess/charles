@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { now } from "@kg/core";
 import { Admin } from "@kg/admin";
 import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, RuleExtractor } from "@kg/inference";
-import { Channel, Ledger } from "@kg/ledger";
+import { Channel, Ledger, Verifier } from "@kg/ledger";
 import { MemoryStore } from "@kg/store";
 import { StaticCodeGraph, codeSymbol, syncCodeRefs } from "@kg/linking";
 import { Ingestor, IngestRun, embedPending } from "@kg/pipeline";
@@ -38,9 +38,11 @@ beforeAll(async () => {
   otherKey = (await admin.createApiKey(other.id, "agent")).key;
   writeKey = (await admin.createApiKey(project.id, "helper", ["write"])).key;
   const source = await admin.addSource({ projectId: project.id, kind: "folder", name: "docs", route: "local", root: { path: "/tmp" } });
-  await syncCodeRefs(store, project.id, new StaticCodeGraph([
+  const graph = new StaticCodeGraph([
+    codeSymbol({ repo: "orders", kind: "class", fqn: "com.shop.OrderService", name: "OrderService", commit: "c1" }),
     codeSymbol({ repo: "orders", kind: "method", fqn: "com.shop.OrderService", name: "placeOrder", member: "placeOrder", params: "Cart", commit: "c1" }),
-  ]));
+  ]);
+  await syncCodeRefs(store, project.id, graph);
   const run = await IngestRun.open(store, project.id);
   const ingestor = new Ingestor(store);
   await ingestor.ingest(run, source, {
@@ -55,8 +57,9 @@ beforeAll(async () => {
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
   const ledger = new Ledger(store, { embedder, decisions: new HeuristicDecisionModel(), extractor: new RuleExtractor() });
   const channel = new Channel({ store, ledger, embedder, workDir: "/tmp" });
+  const verifier = new Verifier({ store, codeGraphFor: async () => graph, decisions: new HeuristicDecisionModel() });
   http = createServer((req, res) => {
-    if (req.url?.startsWith("/mcp")) void handleMcpHttp(req, res, { store, ranker, admin, ledger, channel, audit: (e) => audit.push(e.tool) });
+    if (req.url?.startsWith("/mcp")) void handleMcpHttp(req, res, { store, ranker, admin, ledger, channel, verifier, audit: (e) => audit.push(e.tool) });
     else res.writeHead(404).end();
   });
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
@@ -73,7 +76,7 @@ describe("MCP server", () => {
   it("lists the tools", async () => {
     const c = await connect(key);
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["ask_context", "context_for_code", "conventions", "decisions", "history", "ingest_status", "knowledge_overview", "read_artifact", "record", "search_knowledge"]);
+    expect(names).toEqual(["ask_context", "context_for_code", "conventions", "decisions", "feedback", "history", "ingest_status", "knowledge_overview", "read_artifact", "record", "search_knowledge", "verify"]);
     await c.close();
   });
 
@@ -134,5 +137,26 @@ describe("MCP server", () => {
     const ov = await c.callTool({ name: "knowledge_overview", arguments: {} });
     expect((ov.structuredContent as { decisions: { current: number } }).decisions.current).toBe(1);
     await c.close();
+  });
+
+  it("verifies a segment against code, records an agent verdict and takes feedback", async () => {
+    const c = await connect(key);
+    const asked = textOf(await c.callTool({ name: "ask_context", arguments: { question: "How does placeOrder reserve stock?" } }));
+    const seg = /segment (seg_\w+)/.exec(asked)![1]!;
+    const queryId = /queryId: (q_\w+)/.exec(asked)?.[1];
+    const v = textOf(await c.callTool({ name: "verify", arguments: { id: seg } }));
+    // The name still exists; the behaviour cannot be checked without the source.
+    expect(v).toContain(`${seg}: unverifiable at c1`);
+    expect(v).toContain("[supported] exists orders::method::com.shop.OrderService::placeOrder(Cart)");
+    const denied = await c.callTool({ name: "verify", arguments: { id: seg, verdict: "contradicted" } });
+    expect(denied.isError).toBe(true);
+    await c.close();
+    const w = await connect(writeKey);
+    expect(textOf(await w.callTool({ name: "verify", arguments: { id: seg, verdict: "contradicted", evidence: "placeOrder no longer reserves stock" } }))).toContain("Recorded contradicted");
+    expect(textOf(await w.callTool({ name: "verify", arguments: { id: seg } }))).toContain(": drifted");
+    expect(queryId).toBeTruthy();
+    expect(textOf(await w.callTool({ name: "feedback", arguments: { queryId: queryId!, helpful: [seg] } }))).toContain("1 helpful");
+    expect((await w.callTool({ name: "feedback", arguments: { queryId: "q_missing" } })).isError).toBe(true);
+    await w.close();
   });
 });

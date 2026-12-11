@@ -19,6 +19,17 @@ export interface CodeSymbol {
   aliases?: string[];
 }
 
+/** Relations between code and the things code talks to, as a structural check needs them. */
+export type CodeRelation = "calls" | "publishes-to" | "consumes-from" | "reads-config" | "exposes-route";
+export const CODE_RELATIONS: CodeRelation[] = ["calls", "publishes-to", "consumes-from", "reads-config", "exposes-route"];
+
+/** One relation fact. `object` is a symbol key for calls, otherwise a topic, config key or "METHOD /path". */
+export interface CodeFact {
+  subject: string;
+  predicate: CodeRelation;
+  object: string;
+}
+
 /**
  * The code-graph port. The knowledge layer never reads a code graph's database; it reads symbols
  * through this interface. Adapters: the code-graph MCP server (paired project) and plain git trees.
@@ -33,6 +44,13 @@ export interface CodeGraph {
   readSource?(symbolKey: string): Promise<string | undefined>;
   /** Raw node id → symbol key, when the adapter knows the repo of a node id. */
   symbolKeyForNode?(nodeId: string): Promise<string | undefined>;
+  /** Relations this adapter can answer. A claim about any other relation is unverifiable. */
+  relationKinds?(): Promise<CodeRelation[]>;
+  /**
+   * Objects reached from these subjects by one relation. Subjects are symbol keys; a class key
+   * covers its methods. Objects are symbol keys (calls) or names (topics, config keys, routes).
+   */
+  related?(subjectKeys: string[], predicate: CodeRelation): Promise<string[]>;
 }
 
 /** A fixed list of symbols. Used in tests and for hand-maintained lexicons. */
@@ -41,7 +59,17 @@ export class StaticCodeGraph implements CodeGraph {
   constructor(
     private readonly items: CodeSymbol[],
     private readonly sources: Record<string, string> = {},
+    private readonly facts?: CodeFact[],
   ) {}
+  async relationKinds(): Promise<CodeRelation[]> {
+    return this.facts ? CODE_RELATIONS : [];
+  }
+  async related(subjectKeys: string[], predicate: CodeRelation): Promise<string[]> {
+    const subjects = new Set(subjectKeys);
+    // A class key covers its methods: "repo::class::fqn" is a prefix of "repo::method::fqn::m(...)" after the kind.
+    const classOf = (key: string) => key.replace(/::method::([^:]+)::.*$/, "::class::$1");
+    return [...new Set((this.facts ?? []).filter((f) => f.predicate === predicate && (subjects.has(f.subject) || subjects.has(classOf(f.subject)))).map((f) => f.object))];
+  }
   async repositories() {
     return [...new Set(this.items.map((s) => s.repo))].map((repo) => ({ repo, commit: this.items.find((s) => s.repo === repo)?.commit }));
   }

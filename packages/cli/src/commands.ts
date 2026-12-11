@@ -8,6 +8,8 @@ import { dueSources, PRIORITY, scheduleInterval } from "@kg/pipeline";
 import { ingestStatus, knowledgeOverview, renderPack } from "@kg/mcp-server";
 import { createHttpApi } from "@kg/http-api";
 import { history } from "@kg/ledger";
+import { exportSnapshot, importSnapshot } from "@kg/snapshot";
+import { join } from "node:path";
 import { openRuntime, writeMasterKey, type Runtime } from "./runtime.js";
 
 export interface Io {
@@ -50,6 +52,13 @@ Decisions and the channel
   kg channel post <projectId> --author <name> ["<text>"] [--link url ...] [--file path ...] [--audio path] [--decision]
   kg channel questions <projectId>
   kg channel answer <projectId> <questionId> --author <name> "<answer>"
+
+Verification
+  kg verify <projectId> <seg_...|clm_...>        check what a segment says about code
+  kg verify <projectId> --all [--limit 500]      check every current segment that names code
+  kg verify <projectId> <id> --verdict supported|contradicted|insufficient --author <name> [--evidence text]
+  kg snapshot export <projectId> [--out <folder>]
+  kg snapshot import <folder> [--org <orgId>] [--replace]   vectors from another model are embedded again
   kg serve                                       HTTP API, MCP endpoint, job runner and scheduler
 
 Secrets are never taken as command-line arguments; pass them through an environment variable or stdin.`;
@@ -330,6 +339,67 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       for (const e of t.entries) io.out(`${e.at.slice(0, 10)}  ${e.type === "decision" ? `decision ${e.status ?? ""}` : e.kind}  ${e.title}${e.url ? `  ${e.url}` : ""}`);
       return 0;
     }
+    case "snapshot": {
+      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: "string" }, org: { type: "string" }, replace: { type: "boolean" } } });
+      if (sub === "export") {
+        const projectId = positionals[0];
+        if (!projectId) throw new Error("usage: kg snapshot export <projectId> [--out <folder>]");
+        const out = values.out ?? join(rt.paths.snapshots, `${projectId}-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+        const m = await exportSnapshot(store, projectId, out, { blobRoot: rt.settings.dataDir });
+        io.out(`${out}\n${Object.entries(m.counts).map(([k, n]) => `${k} ${n}`).join(", ")}; vectors ${m.embeddings.map((e) => `${e.model} ${e.count}`).join(", ") || "none"}; blobs ${m.blobs}`);
+        io.err("The snapshot holds no credentials or keys. Whoever imports it adds their own, then syncs only what changed since.");
+        return 0;
+      }
+      if (sub === "import") {
+        const dir = positionals[0];
+        if (!dir) throw new Error("usage: kg snapshot import <folder> [--org <orgId>] [--replace]");
+        const r = await importSnapshot(store, dir, {
+          embedding: { model: rt.models.embedder.model, dimensions: rt.models.embedder.dimensions }, blobRoot: rt.settings.dataDir,
+          ...(values.org ? { organizationId: values.org } : {}), ...(values.replace ? { replace: true } : {}),
+        });
+        io.out(`imported ${r.project}: ${r.records} records, ${r.embeddings.imported} vectors, ${r.blobs} blobs`);
+        if (r.embeddings.dropped) io.out(`left out ${r.embeddings.dropped} vectors from ${r.embeddings.droppedModels.join(", ")}: this installation embeds with ${rt.models.embedder.model}`);
+        if (r.needEmbedding) {
+          await rt.jobs.enqueue(r.project, "reembed", {}, PRIORITY.backfill);
+          io.out(`${r.needEmbedding} segments queued to be embedded again (runs under kg serve)`);
+        }
+        io.err("Add credentials to the sources (kg source route) and pair the code graph (kg project pair) before syncing.");
+        return 0;
+      }
+      throw new Error("usage: kg snapshot export|import ...");
+    }
+    case "verify": {
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { all: { type: "boolean" }, limit: { type: "string" }, verdict: { type: "string" }, author: { type: "string" }, evidence: { type: "string" } } });
+      const [projectId, id] = positionals.filter(Boolean);
+      if (!projectId || (!id && !values.all)) throw new Error("usage: kg verify <projectId> (<seg_...|clm_...> | --all)");
+      if (values.verdict) {
+        if (!id || !values.author) throw new Error("usage: kg verify <projectId> <id> --verdict <verdict> --author <name>");
+        if (!["supported", "contradicted", "insufficient"].includes(values.verdict)) throw new Error("verdict must be supported, contradicted or insufficient");
+        const v = await rt.verifier.recordVerdict(projectId, id, values.verdict as "supported", "human", [values.author, values.evidence].filter(Boolean).join(": "));
+        io.out(`recorded ${v.verdict} for ${id}${v.commit ? ` at ${v.commit}` : ""}`);
+        return 0;
+      }
+      let ids: string[];
+      if (values.all) {
+        const claims = await store.listClaims(projectId);
+        ids = [...new Set(claims.map((c) => c.segmentId))].slice(0, values.limit ? Number(values.limit) : 500);
+      } else if (id!.startsWith("clm_")) {
+        const c = (await store.listClaims(projectId)).find((x) => x.id === id);
+        if (!c) throw new Error(`no claim ${id}`);
+        ids = [c.segmentId];
+      } else ids = [id!];
+      const results = await rt.verifier.verifySegments(projectId, ids);
+      const counts: Record<string, number> = {};
+      for (const r of results) {
+        counts[r.state] = (counts[r.state] ?? 0) + 1;
+        if (!values.all || r.state === "drifted") {
+          io.out(`${r.segmentId}  ${r.state}${r.commit ? ` at ${r.commit}` : ""}`);
+          for (const c of r.claims) if (!values.all || c.verdict === "contradicted") io.out(`    [${c.verdict}] ${c.claim.predicate} ${c.claim.subject}${c.claim.object ? ` -> ${c.claim.object}` : ""}${c.evidence ? `  (${c.evidence})` : ""}`);
+        }
+      }
+      if (values.all) io.out(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(", ") || "nothing to check");
+      return 0;
+    }
     case "channel": {
       const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { author: { type: "string" }, link: { type: "string", multiple: true }, file: { type: "string", multiple: true }, audio: { type: "string" }, decision: { type: "boolean" }, scope: { type: "string", multiple: true } } });
       const [projectId, ...more] = positionals;
@@ -359,7 +429,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       break;
     }
     case "serve": {
-      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, ledger: rt.ledger, channel: rt.channel, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
+      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, ledger: rt.ledger, channel: rt.channel, verifier: rt.verifier, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
       const { host, port } = rt.settings.http;
       await new Promise<void>((r) => http.listen(port, host, r));
       rt.jobs.startPolling();

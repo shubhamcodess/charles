@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SecretBox } from "@kg/config";
 import { Admin } from "@kg/admin";
 import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, NativeConverter, RuleExtractor } from "@kg/inference";
-import { Channel, Ledger } from "@kg/ledger";
+import { Channel, Ledger, Verifier } from "@kg/ledger";
 import { MemoryStore } from "@kg/store";
 import { packsFrom } from "@kg/connectors";
 import { JobRunner, SyncService } from "@kg/pipeline";
@@ -49,7 +49,7 @@ beforeAll(async () => {
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
   const ledger = new Ledger(store, { embedder, decisions: new HeuristicDecisionModel(), extractor: new RuleExtractor() });
   const channel = new Channel({ store, ledger, embedder, converters: [new NativeConverter()], workDir: await mkdtemp(join(tmpdir(), "kg-ch-")) });
-  server = createHttpApi({ store, ranker, admin, jobs: runner, ledger, channel, uploadsDir: await mkdtemp(join(tmpdir(), "kg-up-")) });
+  server = createHttpApi({ store, ranker, admin, jobs: runner, ledger, channel, verifier: new Verifier({ store }), uploadsDir: await mkdtemp(join(tmpdir(), "kg-up-")) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   docs = await mkdtemp(join(tmpdir(), "kg-docs-"));
@@ -87,6 +87,20 @@ describe("HTTP API", () => {
     expect((await call("POST", `/api/v1/sources/${added.json.id}/sync`, otherKey)).status).toBe(404);
     expect((await call("POST", "/api/v1/feedback", readKey, { queryId: ask.json.queryId, helpful: [] })).status).toBe(401);
     expect((await call("POST", "/api/v1/feedback", adminKey, { queryId: ask.json.queryId, helpful: [ask.json.items[0].segmentId] })).status).toBe(200);
+  });
+
+  it("runs verification and records verdicts", async () => {
+    const ask = await call("POST", "/api/v1/ask", readKey, { question: "Which approver do refunds over 500 euros need?" });
+    const seg = ask.json.items[0].segmentId as string;
+    const checked = await call("POST", "/api/v1/verify", readKey, { id: seg });
+    expect(checked.json).toMatchObject({ segmentId: seg, state: "unverifiable", claims: [] });
+    expect((await call("POST", "/api/v1/verdicts", readKey, { id: seg, verdict: "supported" })).status).toBe(401);
+    expect((await call("POST", "/api/v1/verdicts", writeKey, { id: seg, verdict: "maybe" })).status).toBe(400);
+    expect((await call("POST", "/api/v1/verdicts", writeKey, { id: "seg_nope", verdict: "supported" })).status).toBe(404);
+    const v = await call("POST", "/api/v1/verdicts", writeKey, { id: seg, verdict: "supported", by: "human", evidence: "checked with the payments team" });
+    expect(v.json).toMatchObject({ targetId: seg, verdict: "supported", method: "human" });
+    expect((await call("POST", "/api/v1/verify", readKey, { id: seg })).json.state).toBe("verified");
+    expect((await call("POST", "/api/v1/verify", otherKey, { id: seg })).status).toBe(404);
   });
 
   it("takes an export upload and ingests it", async () => {

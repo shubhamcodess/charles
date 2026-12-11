@@ -12,7 +12,10 @@ export interface AtlassianMcpPack {
 export interface JiraPack { kind: "jira"; name: string; fields?: Record<string, string>; decisionHints?: string[] }
 export interface ConfluencePack { kind: "confluence"; name: string; decisionLabels?: string[]; decisionTitlePatterns?: string[]; designLabels?: string[]; decisionHints?: string[] }
 export interface CommitsPack { kind: "commits"; name: string; conventionalCommit?: string; revertPattern?: string; decisionHints?: string[] }
-export type Pack = AtlassianMcpPack | JiraPack | ConfluencePack | CommitsPack;
+/** Read-only Cypher per code relation for a paired code graph (see McpCodeGraph). */
+export interface CodeGraphPack { kind: "code-graph"; name: string; relations?: Record<string, string> }
+
+export type Pack = AtlassianMcpPack | JiraPack | ConfluencePack | CommitsPack | CodeGraphPack;
 
 export interface Packs {
   all: Pack[];
@@ -20,6 +23,8 @@ export interface Packs {
   decisionHints(): RegExp[];
   /** The commits pack's revert pattern, when one is set. */
   revertPattern(): RegExp | undefined;
+  /** Relation queries for the paired code graph, from the first code-graph pack. */
+  codeGraphRelations(): Record<string, string>;
 }
 
 /** Turn "(?i)..." (YAML-friendly) into a JS RegExp. */
@@ -48,6 +53,9 @@ export function packsFrom(all: Pack[]): Packs {
     },
     decisionHints() {
       return all.flatMap((p) => ("decisionHints" in p ? (p.decisionHints ?? []) : [])).map(packRegex);
+    },
+    codeGraphRelations() {
+      return all.find((x): x is CodeGraphPack => x.kind === "code-graph")?.relations ?? {};
     },
     revertPattern() {
       const p = all.find((x): x is CommitsPack => x.kind === "commits" && !!x.revertPattern);

@@ -24,6 +24,7 @@
     "@kg/connectors": "workspace:*",
     "@kg/pipeline": "workspace:*",
     "@kg/ranking": "workspace:*",
-    "@kg/ledger": "workspace:*"
+    "@kg/ledger": "workspace:*",
+    "@kg/snapshot": "workspace:*"
   }
 }

@@ -9,7 +9,7 @@ import type { Ranker } from "@kg/ranking";
 import type { Admin } from "@kg/admin";
 import { handleMcpHttp, ingestStatus, knowledgeOverview, readArtifact, type ToolContext } from "@kg/mcp-server";
 import { PRIORITY, type JobRunner } from "@kg/pipeline";
-import { history, recordLink, type Channel, type Ledger } from "@kg/ledger";
+import { history, recordLink, type Channel, type Ledger, type Verifier } from "@kg/ledger";
 
 export interface HttpApiDeps {
   store: KnowledgeStore;
@@ -18,6 +18,7 @@ export interface HttpApiDeps {
   jobs: JobRunner;
   ledger?: Ledger;
   channel?: Channel;
+  verifier?: Verifier;
   uploadsDir: string;
   /** Largest accepted upload in bytes (default 2 GiB). */
   maxUploadBytes?: number;
@@ -175,13 +176,14 @@ export function createHttpApi(deps: HttpApiDeps): Server {
     }),
     route("GET", "/api/v1/jobs", "read", async ({ projectId }) => store.listJobs(projectId)),
     ...ledgerRoutes(deps),
+    ...verifyRoutes(deps),
   ];
 
   return createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://localhost");
       if (url.pathname === "/healthz") return send(res, 200, { ok: true, version: deps.version ?? "0.1.0" });
-      if (url.pathname === "/mcp") return handleMcpHttp(req, res, { store, ranker, admin, ...(deps.ledger ? { ledger: deps.ledger } : {}), ...(deps.channel ? { channel: deps.channel } : {}), ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}) });
+      if (url.pathname === "/mcp") return handleMcpHttp(req, res, { store, ranker, admin, ...(deps.ledger ? { ledger: deps.ledger } : {}), ...(deps.channel ? { channel: deps.channel } : {}), ...(deps.verifier ? { verifier: deps.verifier } : {}), ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}) });
       const matches = routes.filter((r) => r.pattern.test(url.pathname));
       if (!matches.length) return send(res, 404, { error: "not found" });
       const r = matches.find((m) => m.method === req.method);
@@ -206,6 +208,43 @@ const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
  * Ledger, history and channel routes. Channel files are uploaded first and then named in a post;
  * a post can only attach files from this project's channel upload folder, never other local paths.
  */
+function verifyRoutes(deps: HttpApiDeps): Route[] {
+  const { verifier, store, ranker } = deps;
+  if (!verifier) return [];
+  const VERDICTS = ["supported", "contradicted", "insufficient"];
+  return [
+    // Run the checks for a segment or a claim.
+    route("POST", "/api/v1/verify", "read", async ({ projectId, body }) => {
+      const b = await body();
+      const id = str(b.id, "id")!;
+      let segmentId = id;
+      if (id.startsWith("clm_")) {
+        const c = (await store.listClaims(projectId)).find((x) => x.id === id);
+        if (!c) throw new NotFoundError("claim", id);
+        segmentId = c.segmentId;
+      }
+      const [r] = await verifier.verifySegments(projectId, [segmentId]);
+      if (!r) throw new NotFoundError("segment", segmentId);
+      return r;
+    }),
+    // Record a person's or an agent's verdict.
+    route("POST", "/api/v1/verdicts", "write", async ({ projectId, keyName, body }) => {
+      const b = await body();
+      const verdict = str(b.verdict, "verdict")!;
+      if (!VERDICTS.includes(verdict)) throw new InputError(`verdict must be one of ${VERDICTS.join(", ")}`);
+      const by = b.by === "human" ? "human" : "agent";
+      const evidence = [keyName ? `${by}:${keyName}` : by, typeof b.evidence === "string" ? b.evidence : ""].filter(Boolean).join(": ");
+      try {
+        const v = await verifier.recordVerdict(projectId, str(b.id, "id")!, verdict as "supported", by, evidence);
+        ranker.invalidate(projectId);
+        return v;
+      } catch {
+        throw new NotFoundError("segment or claim", String(b.id));
+      }
+    }),
+  ];
+}
+
 function ledgerRoutes(deps: HttpApiDeps): Route[] {
   const { ledger, channel, store, ranker } = deps;
   if (!ledger) return [];

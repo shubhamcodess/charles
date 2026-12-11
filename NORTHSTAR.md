@@ -43,7 +43,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 0 | Spikes and the yardstick | Harness and synthetic golden set built; Kafka corpus and laptop measurements pending (need network and the Mac) |
 | 1 | MVP, text only | Built and green with fakes; real-model checks, link audit and latency pending (Mac) |
 | 2 | Decision ledger and interview channel | Built and green with fakes; real-model exit test pending (Mac) |
-| 3 | Verification and agentic retrieval | Not started |
+| 3 | Verification and agentic retrieval | Built and green with fakes; real behaviour check and the code-graph relation queries pending (Mac) |
 | 4 | Images, then audio and video | Not started |
 | 5 | Scale and team use | Not started |
 | 6 | User interface | Blocked on design references from Shubham |
@@ -202,6 +202,37 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   after the user confirmed it. Links added by hand or by agents use method `manual`; ledger links to
   evidence use method `model` (new `LinkMethod`).
 
+### Built in Phase 3
+
+- **D-059 · 2026-12-11 · Claims are extracted by rules, not a model.** A sentence that names known
+  code (`Class`, `Class.member`, including symbols that have since disappeared) yields an `exists`
+  claim per name, one relational claim per route, config key, topic or callee it ties to its first
+  name, and a `behaviour` claim when it states numbers or outcomes and made no relational claim.
+  Extraction runs after every sync (cheap); checking runs lazily.
+- **D-060 · 2026-12-11 · What counts as drift.** `contradicted` only from evidence: a symbol marked gone,
+  a `Class.member` whose class was scanned with members and has no such member, a relation the code
+  graph answers with other objects, or a behaviour check the model calls contradicted at ≥ 0.7. An
+  empty relation answer, an unknown name or missing source is `insufficient`, never drift. A segment is
+  `drifted` if any claim is contradicted, `verified` if a relational or behaviour claim is supported (or
+  every name merely exists), otherwise `unverifiable`.
+- **D-061 · 2026-12-11 · Verdicts are cached per claim and commit** (`ver_` id from claim and commit)
+  and re-checked only when the subject's repository commit moves. A person's or agent's verdict on a
+  segment wins over the checks until the commit moves.
+- **D-062 · 2026-12-11 · Lazy verification in `ask_context`.** The top six gated results (not commits
+  or review threads) are checked within 1.5 s; scores are recomputed with the new state. If the top
+  three have all drifted, the query is retried wider and results that still hold go first (CRAG-style).
+  Drifted results stay in the pack, flagged.
+- **D-063 · 2026-12-11 · Code-graph relations come from a pack.** `packs/code-graph.yaml` holds the
+  Cypher for `calls`, `reads-config` and `exposes-route`, run through the code graph's read-only query
+  tool. The relationship names are a guess at its schema and are **not confirmed**; a relation the
+  pack does not define is reported as unverifiable. Check on the Mac (§7).
+- **D-064 · 2026-12-11 · Snapshots.** A folder with `manifest.json`, gzipped JSON lines and blobs.
+  Never in it: credentials, API keys, the code-graph key, query logs. Source cursors stay, so the
+  importer syncs only diffs with their own credentials. Import keeps vectors only from the local
+  embedding model and queues the rest for `reembed`.
+- **D-065 · 2026-12-11 · Verification never crosses projects.** The verifier drops segment ids of other
+  projects before reading them; REST `verify` answers 404 for them.
+
 ## 4. Architecture
 
 ```
@@ -318,14 +349,16 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 3 — Verification and agentic retrieval
 
-- [ ] Claim extraction from relational statements about code entities
-- [ ] Structural checks against the paired code graph (exists, calls, publishes, config, routes)
-- [ ] Behavioural pre-check (three-way) with code read from the code graph
-- [ ] Verification cache per claim and commit; feeds priors; staleness signals
-- [ ] `verify` and `feedback` MCP tools; agent write-back
-- [ ] Check-and-retry (CRAG-style) in `ask_context`
-- [ ] Snapshot export/import with model-version check and background re-embed
-- [ ] Exit test: ≥ 80% of planted stale facts found, < 10% false alarms; imported snapshot scores the same
+- [x] Claim extraction from relational statements about code entities (rule-based, D-059)
+- [x] Structural checks against the paired code graph (exists, calls, publishes, config, routes)
+- [ ] Relation queries confirmed against the real code-graph schema (`packs/code-graph.yaml`) **(Mac)**
+- [x] Behavioural pre-check (three-way) with code read from the code graph
+- [x] Verification cache per claim and commit; feeds priors; staleness signals
+- [x] `verify` and `feedback` MCP tools; agent write-back
+- [x] Check-and-retry (CRAG-style) in `ask_context`
+- [x] Snapshot export/import with model-version check and background re-embed
+- [x] Exit test (fakes): ≥ 80% of planted stale facts found, < 10% false alarms; imported snapshot scores the same
+- [ ] Same exit test with the real Decision Maker, including behaviour changes stated as numbers **(Mac)**
 
 ### Phase 4 — Images, then audio and video
 
@@ -379,6 +412,19 @@ templates' cue words, so this checks the mechanics, not extraction quality:
 | superseded decisions shown as current | 0 |
 | versions with no decision extracted | 0 |
 
+Phase 3 exit test with fake models (40 services, one current and one stale page each, the stale page
+newer; 20 pages that name code without a checkable claim; same machine and date). The pages are
+written in the shapes the claim rules know, so this checks the mechanics of the checks:
+
+| check | result |
+|---|---|
+| stale facts found | 35/40 (88%) |
+| false alarms | 0/60 |
+| renamed method, removed class, topic, config key, route, callee, behaviour negated | 5/5 each |
+| behaviour with a changed number ("3 times" vs "5") | 0/5: the fake verify matches words, not numbers |
+| stale page above the current one in `ask_context` | 30/40 without the code check, 5/40 with it |
+| retrieval scores after a snapshot round trip | identical (nDCG@10 0.860 → 0.860) |
+
 ## 7. Needs a real-model run on the Mac
 
 This build environment cannot reach Hugging Face or Ollama, so these are built against fakes and
@@ -398,6 +444,11 @@ must be run once on the MacBook Pro:
 - Phase 2 decision chains with the real extractor (Qwen3 via Ollama, fixed schema) and the real verify
   model; also write ten chains in free prose, not templates, and check them the same way.
 - Supersession thresholds (similarity 0.55, auto-apply 0.75, ask below 0.7) against real embeddings.
+- Code-graph relation queries in `packs/code-graph.yaml`: read the real schema with the code graph's
+  schema tool, fix the relationship and property names, add `publishes-to` and `consumes-from`, then
+  run `kg verify <project> --all` on a paired project and spot-check twenty drifted segments.
+- Phase 3 behaviour check with the real Decision Maker, including changed numbers, and its
+  contradiction threshold (0.7).
 
 ## 8. Open questions
 
@@ -415,3 +466,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Combined skill v1, evaluation harness with a synthetic golden set; structural spread and anchor-aware reranking (D-043, D-044). Phase 1 built and green with fakes.
 - 2026-12-11 · `pnpm bench` laptop benchmark script.
 - 2026-12-11 · Phase 2: decision ledger, interview channel, history timeline; `decisions`, `history`, `conventions`, `record` MCP tools; REST and CLI for decisions and the channel; ledger runs after sync; valid-time `asOf` (D-051 to D-058); decision-chain exit test green with fakes.
+- 2026-12-11 · Phase 3: rule-based claims, verifier with per-commit cache, lazy check and retry in `ask_context`, `verify` and `feedback` MCP tools, REST and CLI verification, `@kg/snapshot` export/import with `kg snapshot` (D-059 to D-065); planted-stale-fact and snapshot exit tests green with fakes.

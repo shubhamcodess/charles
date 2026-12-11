@@ -2,5 +2,5 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
   "include": ["src"],
-  "references": [ { "path": "../packages/ledger" }, { "path": "../packages/core" },{ "path": "../packages/config" },{ "path": "../packages/inference" },{ "path": "../packages/store" },{ "path": "../packages/linking" },{ "path": "../packages/connectors" },{ "path": "../packages/pipeline" },{ "path": "../packages/ranking" } ]
+  "references": [ { "path": "../packages/ledger" }, { "path": "../packages/snapshot" }, { "path": "../packages/core" },{ "path": "../packages/config" },{ "path": "../packages/inference" },{ "path": "../packages/store" },{ "path": "../packages/linking" },{ "path": "../packages/connectors" },{ "path": "../packages/pipeline" },{ "path": "../packages/ranking" } ]
 }

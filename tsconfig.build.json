@@ -32,6 +32,9 @@
       "path": "packages/ledger"
     },
     {
+      "path": "packages/snapshot"
+    },
+    {
       "path": "packages/mcp-server"
     },
     {

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeModelSuite } from "@kg/inference";
 import { MemoryStore } from "@kg/store";
-import { evaluate, evaluateDecisionChains, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank } from "../src/index.js";
+import { driftRoundTrip, evaluate, evaluateDecisionChains, evaluateDrift, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank, snapshotRoundTrip } from "../src/index.js";
 
 describe("metrics", () => {
   const rel = { a: 2, b: 1 };
@@ -41,5 +41,24 @@ describe("decision chains (Phase 2 exit test with fake models)", () => {
     expect(r.askCurrentFirst).toBeGreaterThanOrEqual(0.9);
     expect(r.asOfFirst).toBeGreaterThanOrEqual(0.9);
     expect(r.supersededAsCurrent).toBe(0);
+  });
+});
+
+describe("planted stale facts and snapshots (Phase 3 exit test with fake models)", () => {
+  it("finds at least 80% of planted stale facts with under 10% false alarms, and the code check keeps stale pages down", async () => {
+    const { report } = await evaluateDrift(new MemoryStore(), fakeModelSuite(128));
+    expect(report.detection).toBeGreaterThanOrEqual(0.8);
+    expect(report.falseAlarmRate).toBeLessThan(0.1);
+    expect(report.staleAboveFresh.with).toBeLessThan(report.staleAboveFresh.without);
+  });
+
+  it("scores the same on an imported snapshot", async () => {
+    const m = fakeModelSuite(128);
+    const { estate, golden } = await loadCorpus(resolve(import.meta.dirname, "../corpora/synthetic"));
+    const r = await snapshotRoundTrip(m, estate, golden);
+    expect(r.same).toBe(true);
+    const d = await driftRoundTrip(m);
+    expect(d.after.detection).toBe(d.before.detection);
+    expect(d.after.falseAlarms).toBe(d.before.falseAlarms);
   });
 });

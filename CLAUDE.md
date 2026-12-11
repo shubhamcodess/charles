@@ -82,8 +82,14 @@ ports (interfaces), not adapters, except where it builds the wiring (cli, tests)
 ## Testing
 
 - `pnpm eval` runs the golden questions in `eval/corpora/synthetic` and prints full vs baselines and
-  ablations, then the 30 seeded decision chains (`eval/src/decisions.ts`). Run it before and after any
-  ranking or ledger change and keep `eval/test/harness.test.ts` green.
+  ablations, then the 30 seeded decision chains (`eval/src/decisions.ts`), then the planted stale
+  facts and the snapshot round trip (`eval/src/drift.ts`). Run it before and after any ranking,
+  ledger or verification change and keep `eval/test/harness.test.ts` green.
+- Verification only says `contradicted` on evidence (D-060). A new claim rule needs a true and a
+  stale example in `packages/ledger/test/verify.test.ts`, and must not raise false alarms in the drift
+  report. Every verifier entry point filters by project first (D-065).
+- Snapshots never carry credentials, keys or query logs (D-064); `packages/snapshot/test` greps the
+  export for them. Keep that test when you add a record type.
 - `asOf` everywhere means valid time (D-051). Ledger changes keep chains linear (D-053): test arrival
   out of order whenever you touch supersession.
 - HTTP routes never accept a local file path from a caller; channel files go through the upload

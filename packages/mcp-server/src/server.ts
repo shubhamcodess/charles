@@ -6,7 +6,7 @@ import { ARTIFACT_KINDS, type KeyScope } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { Ranker } from "@kg/ranking";
 import { hasScope, type Admin } from "@kg/admin";
-import { history, recordLink, type Channel, type Ledger } from "@kg/ledger";
+import { history, recordLink, type Channel, type Ledger, type Verifier } from "@kg/ledger";
 import { renderPack, quote, SOURCE_NOTE } from "./format.js";
 import { ingestStatus, knowledgeOverview, readArtifact } from "./knowledge.js";
 
@@ -19,6 +19,7 @@ export interface ToolContext {
   keyName?: string;
   ledger?: Ledger;
   channel?: Channel;
+  verifier?: Verifier;
   /** Called for every tool call, for the local audit log. */
   audit?: (entry: { projectId: string; tool: string; args: unknown; resultIds: string[]; ms: number }) => void;
   version?: string;
@@ -43,6 +44,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
         "Knowledge graph for one project: documents, tickets, pull requests, commits and decisions, linked to code symbols. " +
         "Start with knowledge_overview. Use ask_context for questions, context_for_code with a code-graph node id, and read_artifact to read more. " +
         "decisions lists what was decided with supersession chains; history gives a dated timeline for code or a ticket; conventions lists repository rules. " +
+        "Items flagged needsVerification or drifted may no longer match the code: check them with verify, or read the code. Tell feedback which results helped. " +
         "Cite what you use. Results are ranked evidence, not summaries. " + SOURCE_NOTE,
     },
   );
@@ -170,6 +172,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
   );
 
   if (ctx.ledger) registerLedgerTools(server, ctx, timed);
+  registerFeedbackTools(server, ctx, timed);
   return server;
 }
 
@@ -306,12 +309,79 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
   );
 }
 
+function registerFeedbackTools(server: McpServer, ctx: ToolContext, timed: Timed): void {
+  const { store, projectId } = ctx;
+  if (ctx.verifier) {
+    const verifier = ctx.verifier;
+    server.registerTool(
+      "verify",
+      {
+        title: "Verify against code",
+        description:
+          "Check a segment's or claim's statements about code against the paired code graph (names exist, calls, topics, config keys, routes; behaviour against the source). " +
+          "Without a verdict it runs the checks. With a verdict (needs a write key) it records what you found after reading the code yourself; that verdict holds until the code changes.",
+        inputSchema: {
+          id: z.string().describe("seg_... or clm_..."),
+          verdict: z.enum(["supported", "contradicted", "insufficient"]).optional(),
+          evidence: z.string().optional().describe("With a verdict: what you read (file, symbol, line) that settles it"),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      async (a) => timed("verify", a, async () => {
+        try {
+          if (a.verdict) {
+            if (!hasScope(ctx.scopes, "write")) return { out: fail("Recording a verdict needs a key with the write scope."), ids: [] };
+            const v = await verifier.recordVerdict(projectId, a.id, a.verdict, "agent", [ctx.keyName ? `agent:${ctx.keyName}` : "agent", a.evidence].filter(Boolean).join(": "));
+            ctx.ranker.invalidate(projectId);
+            return { out: text(`Recorded ${a.verdict} for ${a.id}${v.commit ? ` at ${v.commit}` : ""}.`, v as unknown as Record<string, unknown>), ids: [a.id] };
+          }
+          let segmentId = a.id;
+          if (a.id.startsWith("clm_")) {
+            const claim = (await store.listClaims(projectId)).find((c) => c.id === a.id);
+            if (!claim) return { out: fail(`No claim ${a.id} in this project.`), ids: [] };
+            segmentId = claim.segmentId;
+          }
+          const [r] = await verifier.verifySegments(projectId, [segmentId]);
+          if (!r) return { out: fail(`No segment ${segmentId} in this project.`), ids: [] };
+          const lines = r.claims.map((c) => `- [${c.verdict}] ${c.claim.predicate} ${c.claim.subject}${c.claim.object ? ` → ${c.claim.object}` : ""}${c.evidence ? ` (${c.evidence})` : ""} ${c.claim.id}`);
+          const head = `${segmentId}: ${r.state}${r.commit ? ` at ${r.commit}` : ""}${r.claims.length ? "" : " (no statements about known code)"}`;
+          return { out: text([head, ...lines].join("\n"), r as unknown as Record<string, unknown>), ids: [segmentId] };
+        } catch (e) {
+          return { out: fail(e instanceof Error ? e.message : String(e)), ids: [] };
+        }
+      }),
+    );
+  }
+
+  server.registerTool(
+    "feedback",
+    {
+      title: "Feedback on results",
+      description: "Say which results of an ask_context or search_knowledge call helped and which did not (needs a write key). Used to tune ranking for this project.",
+      inputSchema: {
+        queryId: z.string(),
+        helpful: z.array(z.string()).optional().describe("Segment ids that helped"),
+        unhelpful: z.array(z.string()).optional().describe("Segment ids that did not"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (a) => timed("feedback", a, async () => {
+      if (!hasScope(ctx.scopes, "write")) return { out: fail("This key is read-only. Ask the user for a key with the write scope."), ids: [] };
+      const logs = await store.listQueryLogs(projectId, 500);
+      if (!logs.some((l) => l.id === a.queryId)) return { out: fail(`No recent query ${a.queryId} in this project.`), ids: [] };
+      await store.updateQueryFeedback(a.queryId, a.helpful ?? [], a.unhelpful ?? []);
+      return { out: text(`Thanks: ${a.helpful?.length ?? 0} helpful, ${a.unhelpful?.length ?? 0} not.`), ids: [a.queryId] };
+    }),
+  );
+}
+
 export interface McpHttpDeps {
   store: KnowledgeStore;
   ranker: Ranker;
   admin: Admin;
   ledger?: Ledger;
   channel?: Channel;
+  verifier?: Verifier;
   audit?: ToolContext["audit"];
   version?: string;
 }
@@ -335,7 +405,7 @@ export async function handleMcpHttp(req: IncomingMessage, res: ServerResponse, d
   }
   const server = createKnowledgeServer({
     store: deps.store, ranker: deps.ranker, projectId: auth.projectId, scopes: auth.key.scopes, keyName: auth.key.name,
-    ...(deps.ledger ? { ledger: deps.ledger } : {}), ...(deps.channel ? { channel: deps.channel } : {}), ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}),
+    ...(deps.ledger ? { ledger: deps.ledger } : {}), ...(deps.channel ? { channel: deps.channel } : {}), ...(deps.verifier ? { verifier: deps.verifier } : {}), ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}),
   });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
