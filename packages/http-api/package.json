@@ -1,0 +1,30 @@
+{
+  "name": "@kg/http-api",
+  "version": "0.1.0",
+  "description": "REST API for sources, sync, search and uploads, plus the MCP endpoint; the UI's backend later.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "kg-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@kg/core": "workspace:*",
+    "@kg/config": "workspace:*",
+    "@kg/store": "workspace:*",
+    "@kg/ranking": "workspace:*",
+    "@kg/admin": "workspace:*",
+    "@kg/mcp-server": "workspace:*",
+    "@kg/pipeline": "workspace:*"
+  },
+  "devDependencies": {
+    "@kg/inference": "workspace:*",
+    "@kg/connectors": "workspace:*"
+  }
+}

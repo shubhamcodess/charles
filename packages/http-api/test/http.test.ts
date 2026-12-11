@@ -1,0 +1,97 @@
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SecretBox } from "@kg/config";
+import { Admin } from "@kg/admin";
+import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, NativeConverter } from "@kg/inference";
+import { MemoryStore } from "@kg/store";
+import { packsFrom } from "@kg/connectors";
+import { JobRunner, SyncService } from "@kg/pipeline";
+import { Ranker } from "@kg/ranking";
+import { createHttpApi } from "../src/index.js";
+
+let server: Server;
+let base: string;
+let adminKey: string;
+let readKey: string;
+let otherKey: string;
+let runner: JobRunner;
+let docs: string;
+
+const call = async (method: string, path: string, key: string | undefined, body?: unknown, raw?: Buffer) => {
+  const res = await fetch(base + path, {
+    method,
+    headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(raw ? { "content-type": "application/octet-stream" } : body ? { "content-type": "application/json" } : {}) },
+    ...(raw ? { body: raw } : body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, json: (await res.json()) as Record<string, any> };
+};
+
+beforeAll(async () => {
+  const store = new MemoryStore();
+  await store.init();
+  const admin = new Admin(store, new SecretBox(SecretBox.generateKey()));
+  const org = await admin.createOrganization("Org");
+  const p = await admin.createProject(org.id, "Shop");
+  const other = await admin.createProject(org.id, "Other");
+  adminKey = (await admin.createApiKey(p.id, "owner", ["admin"])).key;
+  readKey = (await admin.createApiKey(p.id, "agent", ["read"])).key;
+  otherKey = (await admin.createApiKey(other.id, "agent", ["admin"])).key;
+  const embedder = new HashingEmbedder(64);
+  const sync = new SyncService({ store, embedder, packs: packsFrom([]), converters: [new NativeConverter()], mirrorsDir: await mkdtemp(join(tmpdir(), "kg-m-")), secrets: admin });
+  runner = new JobRunner(store).on("sync-source", (job, signal) => sync.syncSource(job.payload["sourceId"] as string, { signal, full: !!job.payload["full"] }).then(() => undefined));
+  const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
+  server = createHttpApi({ store, ranker, admin, jobs: runner, uploadsDir: await mkdtemp(join(tmpdir(), "kg-up-")) });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  docs = await mkdtemp(join(tmpdir(), "kg-docs-"));
+  await writeFile(join(docs, "runbook.md"), "# Refund runbook\n\nRefunds over 500 euros need a second approver in the payments console.\n");
+});
+
+afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+describe("HTTP API", () => {
+  it("checks keys and scopes", async () => {
+    expect((await call("GET", "/healthz", undefined)).status).toBe(200);
+    expect((await call("GET", "/api/v1/overview", undefined)).status).toBe(401);
+    expect((await call("GET", "/api/v1/overview", "kgp_wrong")).status).toBe(401);
+    expect((await call("POST", "/api/v1/sources", readKey, { kind: "folder", name: "x", root: { path: docs } })).status).toBe(401);
+    expect((await call("GET", "/api/v1/nope", readKey)).status).toBe(404);
+  });
+
+  it("adds a source, syncs it and answers questions", async () => {
+    const added = await call("POST", "/api/v1/sources", adminKey, { kind: "folder", name: "runbooks", route: "local", root: { path: docs } });
+    expect(added.status).toBe(200);
+    expect(added.json.cursor).toBeUndefined();
+    const sync = await call("POST", `/api/v1/sources/${added.json.id}/sync`, adminKey);
+    expect(sync.json.queued).toBe(true);
+    expect((await call("POST", `/api/v1/sources/${added.json.id}/sync`, adminKey)).json.queued).toBe(false);
+    await runner.drain();
+    const status = await call("GET", "/api/v1/status", readKey);
+    expect(status.json.sources[0].lastSyncAt).toBeTruthy();
+    const ask = await call("POST", "/api/v1/ask", readKey, { question: "Which approver do refunds over 500 euros need?" });
+    expect(ask.json.status).toBe("ok");
+    expect(ask.json.items[0].title).toBe("Refund runbook");
+    const art = await call("GET", `/api/v1/artifacts/${ask.json.items[0].artifactId}`, readKey);
+    expect(art.json.segments[0].text).toContain("second approver");
+    // Another project's key sees none of it.
+    expect((await call("GET", `/api/v1/artifacts/${ask.json.items[0].artifactId}`, otherKey)).status).toBe(404);
+    expect((await call("POST", `/api/v1/sources/${added.json.id}/sync`, otherKey)).status).toBe(404);
+    expect((await call("POST", "/api/v1/feedback", readKey, { queryId: ask.json.queryId, helpful: [] })).status).toBe(401);
+    expect((await call("POST", "/api/v1/feedback", adminKey, { queryId: ask.json.queryId, helpful: [ask.json.items[0].segmentId] })).status).toBe(200);
+  });
+
+  it("takes an export upload and ingests it", async () => {
+    const added = await call("POST", "/api/v1/sources", adminKey, { kind: "jira", name: "jira export", route: "export-upload", root: {} });
+    const csv = 'Issue key,Summary,Description,Status,Created\nPAY-3,Refund approvals,"Refunds over 500 euros need a second approver",Done,2026-01-01\n';
+    const up = await call("POST", `/api/v1/sources/${added.json.id}/upload?filename=jira.csv`, adminKey, undefined, Buffer.from(csv));
+    expect(up.status).toBe(200);
+    expect(up.json.jobId).toBeTruthy();
+    await runner.drain();
+    const search = await call("POST", "/api/v1/search", readKey, { query: "PAY-3", kinds: ["issue"] });
+    expect(search.json.items[0].title).toContain("Refund approvals");
+  });
+});

@@ -27,6 +27,12 @@
     },
     {
       "path": "packages/ranking"
+    },
+    {
+      "path": "packages/mcp-server"
+    },
+    {
+      "path": "packages/http-api"
     }
   ]
 }

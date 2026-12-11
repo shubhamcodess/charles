@@ -1,0 +1,33 @@
+{
+  "name": "@kg/mcp-server",
+  "version": "0.1.0",
+  "description": "MCP tools over the knowledge graph, scoped to the project of the caller's API key.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "kg-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@kg/core": "workspace:*",
+    "@kg/config": "workspace:*",
+    "@kg/store": "workspace:*",
+    "@kg/ranking": "workspace:*",
+    "@kg/admin": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@kg/pipeline": "workspace:*",
+    "@kg/connectors": "workspace:*",
+    "@kg/inference": "workspace:*",
+    "@kg/linking": "workspace:*",
+    "@kg/admin": "workspace:*"
+  }
+}
