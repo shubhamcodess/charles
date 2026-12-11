@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256, toInstant } from "@kg/core";
 import type { CanonicalDocument, Connector, ConnectorContext, ConnectorEvent } from "./types.js";
@@ -21,6 +21,9 @@ export class FolderConnector implements Connector {
   async *sync(ctx: ConnectorContext, cursor: string | undefined): AsyncIterable<ConnectorEvent> {
     const root = ctx.source.root.path;
     if (!root) throw new Error("folder source needs root.path");
+    // A missing root must fail loudly: an empty walk would read as "every file was deleted".
+    const info = await stat(root).catch(() => undefined);
+    if (!info?.isDirectory()) throw new Error(`folder not found: ${root}`);
     const prev: FolderCursor = cursor ? (JSON.parse(cursor) as FolderCursor) : { files: {} };
     const next: FolderCursor = { files: {} };
     for await (const f of walk(root)) {

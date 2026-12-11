@@ -113,7 +113,10 @@ export function changeLinks(opts: {
   diff: DiffFile[];
   refs: CodeRef[];
   commit?: string;
+  /** CHANGES for commits and PRs (default), REVIEWS for review threads. */
+  type?: "CHANGES" | "REVIEWS";
 }): Link[] {
+  const type = opts.type ?? "CHANGES";
   const byPath = new Map<string, CodeRef[]>();
   for (const r of opts.refs) {
     if (r.repo !== opts.repo || !r.path) continue;
@@ -123,11 +126,11 @@ export function changeLinks(opts: {
   }
   const links = new Map<string, Link>();
   const add = (ref: CodeRef, confidence: number, evidence: string) => {
-    const id = stableId("lnk", opts.from, "CHANGES", ref.id, "git-chain");
+    const id = stableId("lnk", opts.from, type, ref.id, "git-chain");
     const prev = links.get(id);
     if (prev && prev.confidence >= confidence) return;
     links.set(id, {
-      id, projectId: opts.projectId, type: "CHANGES", from: opts.from, to: ref.id, method: "git-chain", confidence, evidence,
+      id, projectId: opts.projectId, type, from: opts.from, to: ref.id, method: "git-chain", confidence, evidence,
       ...(opts.commit ? { commit: opts.commit } : {}), createdAt: now(),
     });
   };

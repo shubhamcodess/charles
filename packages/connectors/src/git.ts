@@ -10,6 +10,13 @@ interface GitCursor {
   head: string;
 }
 
+export interface GitMirror {
+  gitDir: string;
+  repo: string;
+  head: string;
+  url?: string;
+}
+
 export interface GitRunner {
   run(args: string[], opts?: { cwd?: string; env?: Record<string, string> }): Promise<string>;
 }
@@ -59,10 +66,21 @@ export class GitConnector implements Connector {
   readonly kind = "git";
   constructor(private readonly git: GitRunner = systemGit) {}
 
-  async *sync(ctx: ConnectorContext, cursor: string | undefined): AsyncIterable<ConnectorEvent> {
+  private readonly mirrors = new WeakMap<ConnectorContext, Promise<GitMirror>>();
+
+  /** Clone or fetch the mirror once per sync run and resolve the branch head. */
+  mirror(ctx: ConnectorContext): Promise<GitMirror> {
+    let m = this.mirrors.get(ctx);
+    if (!m) {
+      m = this.openMirror(ctx);
+      this.mirrors.set(ctx, m);
+    }
+    return m;
+  }
+
+  private async openMirror(ctx: ConnectorContext): Promise<GitMirror> {
     const { url, path: localPath, branch: wantBranch } = ctx.source.root;
-    const token = await ctx.secret();
-    const env = authEnv(token);
+    const env = authEnv(await ctx.secret());
     let gitDir: string;
     if (localPath) gitDir = localPath;
     else {
@@ -78,6 +96,20 @@ export class GitConnector implements Connector {
     const repo = ctx.source.root.repo ?? repoNameFromUrl(url ?? localPath!);
     const branch = wantBranch ?? (await this.defaultBranch(gitDir));
     const head = (await this.git.run(["rev-parse", branch], { cwd: gitDir })).trim();
+    return { gitDir, repo, head, url };
+  }
+
+  /** Source files at the head (for a thin code lexicon when no code graph is paired). */
+  async *sourceFiles(ctx: ConnectorContext, extensions: Set<string>): AsyncIterable<{ repo: string; path: string; content: string; commit: string }> {
+    const { gitDir, repo, head } = await this.mirror(ctx);
+    const files = (await this.git.run(["ls-tree", "-r", "--name-only", head], { cwd: gitDir }))
+      .split("\n")
+      .filter((p) => p && extensions.has(p.split(".").pop()?.toLowerCase() ?? "") && !/(^|\/)(node_modules|vendor|dist|build|target|generated)\//.test(p));
+    for (const path of files) yield { repo, path, content: await this.git.run(["show", `${head}:${path}`], { cwd: gitDir }), commit: head };
+  }
+
+  async *sync(ctx: ConnectorContext, cursor: string | undefined): AsyncIterable<ConnectorEvent> {
+    const { gitDir, repo, head, url } = await this.mirror(ctx);
     const prev: GitCursor | undefined = cursor ? (JSON.parse(cursor) as GitCursor) : undefined;
     if (prev?.head === head) return;
     const prevReachable = prev ? await this.isAncestor(gitDir, prev.head, head) : false;
@@ -94,16 +126,16 @@ export class GitConnector implements Connector {
       for (const line of changes.split("\n").filter(Boolean)) {
         const [status, a, b] = line.split("\t");
         if (status?.startsWith("R")) {
-          if (isRepoDoc(a!)) yield { type: "deleted", externalId: `file:${a}` };
+          if (isRepoDoc(a!)) yield { type: "deleted", externalId: `file:${repo}:${a}` };
           if (isRepoDoc(b!)) yield* this.fileEvent(gitDir, head, b!, repo, url);
         } else if (status === "D") {
-          if (isRepoDoc(a!)) yield { type: "deleted", externalId: `file:${a}` };
+          if (isRepoDoc(a!)) yield { type: "deleted", externalId: `file:${repo}:${a}` };
         } else if (a && isRepoDoc(a)) yield* this.fileEvent(gitDir, head, a, repo, url);
       }
     } else {
       const files = (await this.git.run(["ls-tree", "-r", "--name-only", head], { cwd: gitDir })).split("\n").filter((p) => p && isRepoDoc(p));
       for (const f of files) yield* this.fileEvent(gitDir, head, f, repo, url);
-      yield { type: "inventory", externalIds: files.map((f) => `file:${f}`) };
+      yield { type: "inventory", externalIds: files.map((f) => `file:${repo}:${f}`) };
     }
     yield { type: "entities", entities: [{ kind: "repository", key: repo, name: repo }] };
     yield { type: "cursor", cursor: JSON.stringify({ head } satisfies GitCursor) };
@@ -116,7 +148,7 @@ export class GitConnector implements Connector {
     const kind = kindForPath(path) ?? "document";
     const web = url ? commitUrl(url, head)?.replace(/\/commit\/[0-9a-f]+$/, `/blob/${head}/${path}`) : undefined;
     const doc: CanonicalDocument = {
-      externalId: `file:${path}`, kind, title: conv.title ?? titleFromPath(path), authors: [], repo, commit: head,
+      externalId: `file:${repo}:${path}`, kind, title: conv.title ?? titleFromPath(path), authors: [], repo, commit: head,
       blocks: conv.blocks.map((b) => ({ ...b, locator: { ...b.locator, path, commit: head } })),
       ...(web ? { url: web } : {}),
     };

@@ -44,10 +44,10 @@ describe("git", () => {
     git("add", ".");
     git("commit", "-q", "-m", "ORD-1 initial import");
     const c = new GitConnector();
-    const context = ctx(source("git", { path: repo, repo: "orders" }, "local"), { secret: async () => undefined });
-    const first = await collect(c, context);
+    const context = () => ctx(source("git", { path: repo, repo: "orders" }, "local"), { secret: async () => undefined });
+    const first = await collect(c, context());
     const d1 = docs(first);
-    expect(d1.map((d) => d.externalId).sort()).toEqual([expect.stringMatching(/^commit:/), "file:README.md"].sort());
+    expect(d1.map((d) => d.externalId).sort()).toEqual([expect.stringMatching(/^commit:/), "file:orders:README.md"].sort());
     const commit = d1.find((d) => d.kind === "commit")!;
     expect(commit.blocks[0]!.text).toContain("ORD-1 initial import");
     expect(commit.diff).toContain("diff --git a/Main.java b/Main.java");
@@ -55,9 +55,12 @@ describe("git", () => {
 
     await writeFile(join(repo, "Main.java"), "class Main {\n  void run() {}\n}\n");
     git("commit", "-q", "-am", "add run");
-    const second = await collect(c, context, cursorOf(first)!.cursor);
+    const second = await collect(c, context(), cursorOf(first)!.cursor);
     expect(docs(second).map((d) => d.title)).toEqual(["add run"]);
-    expect(await collect(c, context, cursorOf(second)!.cursor)).toEqual([]);
+    expect(await collect(c, context(), cursorOf(second)!.cursor)).toEqual([]);
+    const files = [];
+    for await (const f of c.sourceFiles(context(), new Set(["java"]))) files.push(f.path);
+    expect(files).toEqual(["Main.java"]);
   });
 });
 
