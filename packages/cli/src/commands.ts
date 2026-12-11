@@ -1,0 +1,336 @@
+import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
+import { spawn } from "node:child_process";
+import { loadSettings, type Settings } from "@kg/config";
+import type { AccessRoute, Credential, KeyScope, SourceKind } from "@kg/core";
+import { signInWithBrowser } from "@kg/connectors";
+import { dueSources, PRIORITY, scheduleInterval } from "@kg/pipeline";
+import { ingestStatus, knowledgeOverview, renderPack } from "@kg/mcp-server";
+import { createHttpApi } from "@kg/http-api";
+import { openRuntime, writeMasterKey, type Runtime } from "./runtime.js";
+
+export interface Io {
+  out: (line: string) => void;
+  err: (line: string) => void;
+  env: Record<string, string | undefined>;
+  /** Reads one line of secret input (stdin). */
+  readSecret?: () => Promise<string>;
+  /** Injected for tests. */
+  runtime?: (settings: Settings) => Promise<Runtime>;
+}
+
+export const HELP = `kg: local knowledge graph for a software project, served to coding agents over MCP.
+
+Setup
+  kg init                                       create the data folder and the master key
+  kg org create <name> | kg org list
+  kg project create --org <orgId> <name> | kg project list [--org <orgId>]
+  kg project pair <projectId> --url <code-graph MCP url> [--remote <id>]   (key read from stdin or --key-env)
+  kg key create <projectId> [--name agent] [--scope read|write|admin]
+  kg key list <projectId> | kg key revoke <projectId> <keyId>
+
+Sources
+  kg source add <projectId> --kind <kind> --name <name> [--route <route>] [--root key=value ...]
+                [--schedule manual|hourly|daily|"every 30m"] [--secret-env VAR | --secret-stdin] [--secret-kind <kind>]
+  kg source list <projectId> | kg source remove <sourceId>
+  kg source route <sourceId> <route> [--secret-env VAR | --secret-stdin]
+  kg source signin <sourceId>                    browser sign-in for the mcp-oauth route
+  kg sync <sourceId> [--full]                    run one sync now
+
+Use
+  kg ask <projectId> "<question>" [--budget 3000] [--history]
+  kg status <projectId> | kg overview <projectId>
+  kg mcp-config <projectId>                      MCP client config for both servers
+  kg serve                                       HTTP API, MCP endpoint, job runner and scheduler
+
+Secrets are never taken as command-line arguments; pass them through an environment variable or stdin.`;
+
+const SCOPES: KeyScope[] = ["read", "write", "admin"];
+
+export async function run(argv: string[], io: Io): Promise<number> {
+  const [cmd, sub, ...rest] = argv;
+  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") {
+    io.out(HELP);
+    return 0;
+  }
+  const settings = loadSettings(io.env);
+  if (cmd === "init") {
+    const k = await writeMasterKey(settings);
+    io.out(`Data folder: ${settings.dataDir}`);
+    io.out(k.created ? `Master key written to ${k.path} (mode 600). Back it up: without it, stored credentials cannot be read.` : "Master key already set.");
+    const rt = await (io.runtime ?? openRuntime)(settings);
+    io.out("Store ready (schema and indexes created).");
+    await rt.close();
+    return 0;
+  }
+  const rt = await (io.runtime ?? openRuntime)(settings);
+  try {
+    return await dispatch(rt, cmd, sub, rest, io);
+  } finally {
+    if (cmd !== "serve") await rt.close();
+  }
+}
+
+async function secretFrom(values: { "secret-env"?: string; "secret-stdin"?: boolean; "key-env"?: string }, io: Io, required = false): Promise<string | undefined> {
+  const envName = values["secret-env"] ?? values["key-env"];
+  if (envName) {
+    const v = io.env[envName];
+    if (!v) throw new Error(`environment variable ${envName} is empty`);
+    return v;
+  }
+  if (values["secret-stdin"] || required) {
+    if (!io.readSecret) throw new Error("no stdin available for the secret");
+    const v = (await io.readSecret()).trim();
+    if (!v) throw new Error("empty secret");
+    return v;
+  }
+  return undefined;
+}
+
+function defaultSecretKind(kind: SourceKind, route: string | undefined): Credential["kind"] {
+  if (route === "mcp-oauth") return "mcp-oauth";
+  if (kind === "git" || kind === "github") return "github-pat";
+  if (kind === "confluence" || kind === "jira") return "atlassian-token";
+  return "other";
+}
+
+async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest: string[], io: Io): Promise<number> {
+  const { admin, store } = rt;
+  const table = (rows: Array<Record<string, unknown>>) => {
+    if (!rows.length) return io.out("(none)");
+    for (const r of rows) io.out(Object.values(r).map((v) => (v === undefined || v === null ? "-" : String(v))).join("  "));
+  };
+  switch (cmd) {
+    case "org": {
+      if (sub === "create") {
+        const name = rest.join(" ").trim();
+        if (!name) throw new Error("usage: kg org create <name>");
+        const o = await admin.createOrganization(name);
+        io.out(o.id);
+        return 0;
+      }
+      if (sub === "list") {
+        table((await store.listOrganizations()).map((o) => ({ id: o.id, name: o.name })));
+        return 0;
+      }
+      break;
+    }
+    case "project": {
+      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { org: { type: "string" }, url: { type: "string" }, remote: { type: "string" }, "key-env": { type: "string" }, description: { type: "string" } } });
+      if (sub === "create") {
+        if (!values.org || !positionals.length) throw new Error("usage: kg project create --org <orgId> <name>");
+        const p = await admin.createProject(values.org, positionals.join(" "), values.description);
+        io.out(p.id);
+        return 0;
+      }
+      if (sub === "list") {
+        table((await store.listProjects(values.org)).map((p) => ({ id: p.id, name: p.name, org: p.organizationId, codeGraph: p.codeGraph?.url })));
+        return 0;
+      }
+      if (sub === "pair") {
+        const id = positionals[0];
+        if (!id || !values.url) throw new Error("usage: kg project pair <projectId> --url <code-graph MCP url> (key on stdin or --key-env VAR)");
+        const key = (await secretFrom(values, io, true))!;
+        await admin.pairCodeGraph(id, values.url, key, values.remote);
+        io.out(`Paired ${id} with ${values.url}. The key is stored encrypted.`);
+        return 0;
+      }
+      break;
+    }
+    case "key": {
+      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { name: { type: "string" }, scope: { type: "string", multiple: true } } });
+      const projectId = positionals[0];
+      if (!projectId) throw new Error("usage: kg key <create|list|revoke> <projectId>");
+      if (sub === "create") {
+        const scopes = (values.scope ?? ["read"]) as KeyScope[];
+        for (const s of scopes) if (!SCOPES.includes(s)) throw new Error(`scope must be one of ${SCOPES.join(", ")}`);
+        const { key, record } = await admin.createApiKey(projectId, values.name ?? "agent", scopes);
+        io.out(key);
+        io.err(`Key ${record.id} (${scopes.join(",")}). It is shown once; store it in your MCP client config.`);
+        return 0;
+      }
+      if (sub === "list") {
+        table((await store.listApiKeys(projectId)).map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, scopes: k.scopes.join(","), lastUsed: k.lastUsedAt, revoked: k.revoked ? "revoked" : "" })));
+        return 0;
+      }
+      if (sub === "revoke") {
+        await admin.revokeApiKey(projectId, positionals[1] ?? "");
+        io.out("revoked");
+        return 0;
+      }
+      break;
+    }
+    case "source": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          kind: { type: "string" }, name: { type: "string" }, route: { type: "string" }, root: { type: "string", multiple: true },
+          schedule: { type: "string" }, "secret-env": { type: "string" }, "secret-stdin": { type: "boolean" }, "secret-kind": { type: "string" },
+        },
+      });
+      if (sub === "add") {
+        const projectId = positionals[0];
+        if (!projectId || !values.kind || !values.name) throw new Error("usage: kg source add <projectId> --kind <kind> --name <name> [--route] [--root key=value ...]");
+        if (values.schedule) scheduleInterval(values.schedule);
+        const root: Record<string, string> = {};
+        for (const kv of values.root ?? []) {
+          const i = kv.indexOf("=");
+          if (i < 1) throw new Error(`--root takes key=value, got "${kv}"`);
+          const k = kv.slice(0, i);
+          if (/token|password|secret|key$/i.test(k)) throw new Error(`--root ${k} looks like a secret; pass it with --secret-env or --secret-stdin`);
+          root[k] = kv.slice(i + 1);
+        }
+        const kind = values.kind as SourceKind;
+        const secret = await secretFrom(values, io);
+        const s = await admin.addSource({
+          projectId, kind, name: values.name, root,
+          ...(values.route ? { route: values.route as AccessRoute } : {}),
+          ...(values.schedule ? { schedule: values.schedule } : {}),
+          ...(secret ? { secret: { kind: (values["secret-kind"] as Credential["kind"]) ?? defaultSecretKind(kind, values.route), value: secret } } : {}),
+        });
+        io.out(s.id);
+        if (s.route === "mcp-oauth") io.err(`Next: kg source signin ${s.id}`);
+        return 0;
+      }
+      if (sub === "list") {
+        const projectId = positionals[0];
+        if (!projectId) throw new Error("usage: kg source list <projectId>");
+        table((await store.listSources(projectId)).map((s) => ({ id: s.id, kind: s.kind, name: s.name, route: s.route, schedule: s.schedule, lastSync: s.lastSyncAt, error: s.lastError })));
+        return 0;
+      }
+      if (sub === "remove") {
+        const r = await admin.removeSource(positionals[0] ?? "");
+        io.out(`removed ${r.artifacts} artifacts and ${r.segments} segments`);
+        return 0;
+      }
+      if (sub === "route") {
+        const [id, route] = positionals;
+        if (!id || !route) throw new Error("usage: kg source route <sourceId> <route>");
+        const before = await store.getSource(id);
+        const secret = await secretFrom(values, io);
+        const s = await admin.switchRoute(id, route as AccessRoute, secret ? { kind: (values["secret-kind"] as Credential["kind"]) ?? defaultSecretKind(before!.kind, route), value: secret } : undefined);
+        io.out(`${s.id} now reads through ${s.route}; the next sync reads everything again and keeps artifact ids.`);
+        return 0;
+      }
+      if (sub === "signin") {
+        const s = await store.getSource(positionals[0] ?? "");
+        if (!s) throw new Error("no such source");
+        if (s.route !== "mcp-oauth") throw new Error(`source ${s.id} uses the ${s.route} route; sign-in is for mcp-oauth`);
+        const url = s.root.url;
+        if (!url) throw new Error("set the MCP server URL as --root url=... when adding the source");
+        let credentialId = s.credentialId;
+        if (!credentialId) {
+          credentialId = (await admin.putSecret(s.projectId, "mcp-oauth", `${s.name} sign-in`, "{}")).id;
+          await store.upsertSource({ ...s, credentialId });
+        }
+        const initial = await admin.revealSecret(credentialId);
+        const tools = await signInWithBrowser({
+          url,
+          initialState: initial === "{}" ? undefined : initial,
+          persist: (json) => admin.updateSecret(credentialId!, json),
+          open: (u) => {
+            io.out(`Open this address to sign in: ${u.href}`);
+            openBrowser(u.href);
+          },
+        });
+        io.out(`Signed in. The server offers ${tools.length} tools: ${tools.join(", ")}`);
+        return 0;
+      }
+      break;
+    }
+    case "sync": {
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest].filter(Boolean), allowPositionals: true, options: { full: { type: "boolean" } } });
+      const id = positionals[0];
+      if (!id) throw new Error("usage: kg sync <sourceId> [--full]");
+      const r = await rt.sync.syncSource(id, { ...(values.full ? { full: true } : {}) });
+      io.out(`documents ${r.documents} (unchanged ${r.unchanged}), segments +${r.segmentsAdded} =${r.segmentsKept} -${r.segmentsRetracted}, tombstoned ${r.tombstoned}, links ${r.links}, relinked ${r.relinked}, embedded ${r.embedded}, redactions ${r.redactions}${r.codeRefs ? `, code symbols +${r.codeRefs.added} -${r.codeRefs.removed}` : ""} in ${(r.ms / 1000).toFixed(1)}s`);
+      return 0;
+    }
+    case "ask": {
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { budget: { type: "string" }, history: { type: "boolean" }, kind: { type: "string", multiple: true } } });
+      const [projectId, ...q] = positionals.filter(Boolean);
+      if (!projectId || !q.length) throw new Error('usage: kg ask <projectId> "<question>"');
+      const p = await rt.ranker.ask(projectId, {
+        question: q.join(" "),
+        ...(values.budget ? { budgetTokens: Number(values.budget) } : {}),
+        ...(values.history ? { history: true } : {}),
+        ...(values.kind?.length ? { kinds: values.kind as never } : {}),
+      });
+      io.out(renderPack(p));
+      return p.status === "ok" ? 0 : 3;
+    }
+    case "status": {
+      if (!sub) throw new Error("usage: kg status <projectId>");
+      io.out(JSON.stringify(await ingestStatus(store, sub), null, 2));
+      return 0;
+    }
+    case "overview": {
+      if (!sub) throw new Error("usage: kg overview <projectId>");
+      io.out(JSON.stringify(await knowledgeOverview(store, sub), null, 2));
+      return 0;
+    }
+    case "mcp-config": {
+      if (!sub) throw new Error("usage: kg mcp-config <projectId>");
+      const p = await admin.project(sub);
+      const { host, port } = rt.settings.http;
+      const servers: Record<string, unknown> = {
+        knowledge: { type: "http", url: `http://${host}:${port}/mcp`, headers: { Authorization: "Bearer ${KG_API_KEY}" } },
+      };
+      if (p.codeGraph) servers["code-graph"] = { type: "http", url: p.codeGraph.url, headers: { Authorization: "Bearer ${CODE_GRAPH_API_KEY}" } };
+      io.out(JSON.stringify({ mcpServers: servers }, null, 2));
+      io.err("Create the knowledge key with: kg key create " + p.id + ". Both servers describe the same project.");
+      return 0;
+    }
+    case "serve": {
+      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
+      const { host, port } = rt.settings.http;
+      await new Promise<void>((r) => http.listen(port, host, r));
+      rt.jobs.startPolling();
+      const schedule = async () => {
+        for (const s of await dueSources(store)) await rt.jobs.enqueueSync(s, s.lastSyncAt ? PRIORITY.scheduled : PRIORITY.backfill);
+      };
+      await schedule().catch((e) => io.err(`[schedule] ${String(e)}`));
+      const timer = setInterval(() => void schedule().catch((e) => io.err(`[schedule] ${String(e)}`)), 60_000);
+      io.out(`Listening on http://${host}:${port} (MCP at /mcp, REST at /api/v1). Data: ${rt.settings.dataDir}. Models: ${rt.settings.inference.mode}.`);
+      await new Promise<void>((resolve) => {
+        const stop = () => {
+          clearInterval(timer);
+          http.close(() => resolve());
+        };
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+      });
+      await rt.close();
+      return 0;
+    }
+  }
+  io.err(`Unknown command: ${[cmd, sub].filter(Boolean).join(" ")}\n`);
+  io.out(HELP);
+  return 2;
+}
+
+function openBrowser(url: string): void {
+  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  try {
+    spawn(cmd, [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+  } catch {
+    // The address is printed too.
+  }
+}
+
+/** Read one line from stdin without echoing it when it is a terminal. */
+export function readSecretLine(prompt = "Secret: "): Promise<string> {
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: process.stdin.isTTY });
+    if (process.stdin.isTTY) {
+      process.stderr.write(prompt);
+      (rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = () => {};
+    }
+    rl.once("line", (line) => {
+      rl.close();
+      if (process.stdin.isTTY) process.stderr.write("\n");
+      resolve(line);
+    });
+  });
+}

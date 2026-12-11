@@ -36,6 +36,42 @@ importers:
         specifier: workspace:*
         version: link:../store
 
+  packages/cli:
+    dependencies:
+      '@kg/admin':
+        specifier: workspace:*
+        version: link:../admin
+      '@kg/config':
+        specifier: workspace:*
+        version: link:../config
+      '@kg/connectors':
+        specifier: workspace:*
+        version: link:../connectors
+      '@kg/core':
+        specifier: workspace:*
+        version: link:../core
+      '@kg/http-api':
+        specifier: workspace:*
+        version: link:../http-api
+      '@kg/inference':
+        specifier: workspace:*
+        version: link:../inference
+      '@kg/linking':
+        specifier: workspace:*
+        version: link:../linking
+      '@kg/mcp-server':
+        specifier: workspace:*
+        version: link:../mcp-server
+      '@kg/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
+      '@kg/ranking':
+        specifier: workspace:*
+        version: link:../ranking
+      '@kg/store':
+        specifier: workspace:*
+        version: link:../store
+
   packages/config:
     dependencies:
       '@kg/core':
