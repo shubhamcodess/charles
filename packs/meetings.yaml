@@ -1,5 +1,5 @@
-# Spoken decisions in meetings, interviews and recordings. Hints make a transcript moment a
-# decision candidate without the model; the decision model and the extractor still decide what it says.
+# Spoken decisions in meetings, interviews and recordings. A transcript moment with one of these
+# phrasings is flagged as decision wording in the decisions timeline; the agent reading it decides what it says.
 kind: meetings
 name: spoken
 decisionHints:

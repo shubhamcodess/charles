@@ -259,7 +259,7 @@ export interface Link {
 // ---------------------------------------------------------------------------
 
 export type DecisionStatus = "proposed" | "accepted" | "superseded" | "reverted" | "rejected";
-export type DecisionOrigin = "extracted" | "human" | "agent";
+export type DecisionOrigin = "human" | "agent";
 
 export interface Decision extends Bitemporal {
   id: string;
@@ -275,7 +275,7 @@ export interface Decision extends Bitemporal {
   authority: number;
   confidence: number;
   origin: DecisionOrigin;
-  /** Segment ids the decision was extracted from or evidenced by. */
+  /** Segment ids the decision rests on. */
   evidence: string[];
   supersededBy?: string;
   author?: string;
@@ -356,7 +356,7 @@ export interface ApiKey {
 }
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
-export type JobKind = "sync-source" | "embed" | "media" | "extract-decisions" | "verify" | "relink" | "reembed" | "conventions";
+export type JobKind = "sync-source" | "embed" | "media" | "verify" | "relink" | "reembed" | "conventions";
 
 export interface Job {
   id: string;

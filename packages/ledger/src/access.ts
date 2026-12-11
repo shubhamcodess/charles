@@ -42,8 +42,8 @@ export class VisibilityCheck {
   }
 
   /**
-   * A decision someone recorded is visible to everyone in the project. One found in sources is visible
-   * when at least one of its evidence segments is; the evidence list keeps only those.
+   * A decision a person recorded is visible to everyone in the project. One an agent recorded is
+   * visible when at least one of its evidence segments is; the evidence list keeps only those.
    */
   async decision(d: Decision): Promise<Decision | undefined> {
     if (!this.viewer) return d;

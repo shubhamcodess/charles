@@ -17,7 +17,7 @@ models = [
   "rapidocr-onnxruntime>=1.4",
   "scenedetect[opencv]>=0.6.5",
 ]
-apple = ["mlx-whisper>=0.4"]
+apple = ["mlx-whisper>=0.4", "mlx-lm>=0.32"]
 diarize = ["pyannote.audio>=3.3"]
 test = ["pytest>=8", "httpx>=0.27"]
 

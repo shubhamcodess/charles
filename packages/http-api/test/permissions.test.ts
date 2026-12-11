@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SecretBox } from "@kg/config";
-import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, RuleExtractor } from "@kg/inference";
+import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker } from "@kg/inference";
 import { MemoryStore } from "@kg/store";
 import { Admin } from "@kg/admin";
 import { Ranker } from "@kg/ranking";
@@ -55,12 +55,11 @@ beforeAll(async () => {
   });
   const embedder = new HashingEmbedder(64);
   await embedPending(store, embedder, p.id);
-  const ledger = new Ledger(store, { embedder, decisions: new HeuristicDecisionModel(), extractor: new RuleExtractor() });
+  const ledger = new Ledger(store, embedder);
   const arts = await store.listArtifacts(p.id);
   secretPage = arts.find((a) => a.title === "Refund fraud thresholds")!.id;
   secretSeg = (await store.listSegmentsByArtifact(secretPage))[0]!.id;
-  const scan = await ledger.scanSegments(p.id, (await store.listSegments(p.id)).map((s) => s.id));
-  expect(scan).toBeDefined();
+  await ledger.record(p.id, { statement: "Refunds above 900 euros are held for a fraud review.", author: "agent:risk", origin: "agent", evidence: [secretSeg] });
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
   const channel = new Channel({ store, ledger, embedder, workDir: await mkdtemp(join(tmpdir(), "kg-acl-")) });
   server = createHttpApi({ store, ranker, admin, jobs: new JobRunner(store), ledger, channel, verifier: new Verifier({ store }), uploadsDir: await mkdtemp(join(tmpdir(), "kg-up-")) });
@@ -95,11 +94,13 @@ describe("source permissions in central mode", () => {
     expect(ov.json.segments).toBeUndefined();
   });
 
-  it("hides decisions found only in restricted pages", async () => {
-    const theirs = await call("GET", "/api/v1/decisions?history=true", keys.payments!);
-    expect(blob(theirs.json)).toContain("900 euros");
-    const mine = await call("GET", "/api/v1/decisions?history=true", keys.everyone!);
-    expect(blob(mine.json)).not.toContain("900 euros");
+  it("hides restricted passages and decisions resting only on them from the timeline", async () => {
+    const theirs = await call("GET", "/api/v1/decisions?query=refunds%20900%20euros", keys.payments!);
+    expect(blob(theirs.json)).toContain("900 euros are held");
+    expect(blob(theirs.json)).toContain("held for a fraud review.");
+    const mine = await call("GET", "/api/v1/decisions?query=refunds%20900%20euros", keys.everyone!);
+    expect(blob(mine.json)).not.toContain("900 euros are held");
+    expect(blob(mine.json)).not.toContain("held for a fraud review.");
     expect(blob((await call("GET", "/api/v1/channel/questions", keys.everyone!)).json)).not.toContain("900 euros");
   });
 
@@ -115,6 +116,7 @@ describe("source permissions in central mode", () => {
     expect(await tool(keys.everyone!, "ask_context", args)).not.toContain("900 euros are held");
     expect(await tool(keys.payments!, "ask_context", args)).toContain("900 euros are held");
     expect(await tool(keys.everyone!, "read_artifact", { id: secretPage })).not.toContain("900 euros");
-    expect(await tool(keys.everyone!, "decisions", { history: true })).not.toContain("900 euros");
+    expect(await tool(keys.everyone!, "decisions", { query: "refunds above 900 euros" })).not.toContain("fraud review");
+    expect(await tool(keys.payments!, "decisions", { query: "refunds above 900 euros" })).toContain("fraud review");
   });
 });

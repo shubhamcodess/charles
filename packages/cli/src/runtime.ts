@@ -79,8 +79,7 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
   const admin = new Admin(store, masterKey ? new SecretBox(masterKey) : undefined, { enforcePermissions: settings.mode === "central" });
   const models = opts.models ?? createModelSuite(settings);
   const packs = await loadPacks(packsDir());
-  const revertPattern = packs.revertPattern();
-  const ledger = new Ledger(store, { embedder: models.embedder, decisions: models.decisions, extractor: models.extractor }, { hints: packs.decisionHints(), ...(revertPattern ? { revertPattern } : {}) });
+  const ledger = new Ledger(store, models.embedder, { hints: packs.decisionHints() });
   const media = settings.media.enabled
     ? new MediaExpander({ processor: models.media, transcriber: models.transcriber, vision: models.vision, dataDir: settings.dataDir, workDir: join(settings.dataDir, "media-work"), readFrom: settings.inference.mode === "fake" ? "original" : "blob", ...(settings.media.language ? { language: settings.media.language } : {}) })
     : undefined;
@@ -89,11 +88,10 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
   const sync: SyncService = new SyncService({
     store, secrets: admin, packs, converters: models.converters, embedder: models.embedder, mirrorsDir: paths.mirrors,
     ...(media ? { media, deferMedia: async (projectId: string, payload: { sourceId: string; doc: CanonicalDocument }) => void (await jobs.enqueue(projectId, "media", payload, PRIORITY.backfill)) } : {}),
-    // New segments are scanned for decisions once they are embedded, and their claims about code are
-    // extracted (cheap, rule-based). Checking the claims happens lazily, when a result is about to be served.
+    // Claims about code in new segments are extracted (cheap, rule-based) once they are embedded.
+    // Checking them happens lazily, when a result is about to be served.
     afterIngest: async (projectId, segmentIds) => {
       await extractAndStoreClaims(store, projectId, segmentIds);
-      return (await ledger.scanSegments(projectId, segmentIds)).decisions.length;
     },
   });
   const verifier = new Verifier({ store, codeGraphFor: (projectId) => sync.codeGraph(projectId), decisions: models.decisions });

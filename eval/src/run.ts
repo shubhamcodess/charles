@@ -45,7 +45,7 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(`\n${formatDriftReport(drift)}\n`);
     const snapshot = await snapshotRoundTrip(models, estate, golden);
     process.stdout.write(`snapshot round trip: nDCG@10 ${snapshot.before.ndcg10.toFixed(3)} -> ${snapshot.after.ndcg10.toFixed(3)}${snapshot.same ? " (same)" : " (DIFFERENT)"}\n`);
-    const media = await evaluateMedia(new MemoryStore(), models);
+    const media = await evaluateMedia(new MemoryStore(), models, { dataDir: settings.dataDir });
     process.stdout.write(`\n${formatMediaReport(media)}\n`);
     if (out) {
       await mkdir(dirname(resolve(out)), { recursive: true });

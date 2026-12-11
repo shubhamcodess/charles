@@ -40,11 +40,11 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 
 | Phase | Name | State |
 |---|---|---|
-| 0 | Spikes and the yardstick | Harness and synthetic golden set built; Kafka corpus and laptop measurements pending (need network and the Mac) |
-| 1 | MVP, text only | Built and green with fakes; real-model checks, link audit and latency pending (Mac) |
-| 2 | Decision ledger and interview channel | Built and green with fakes; real-model exit test pending (Mac) |
-| 3 | Verification and agentic retrieval | Built and green with fakes; real behaviour check and the code-graph relation queries pending (Mac) |
-| 4 | Images, then audio and video | Built and green with fakes; vision, Whisper with diarization, keyframes and the 10-point exit test pending (Mac) |
+| 0 | Spikes and the yardstick | Harness, synthetic golden set and M4 Pro benchmark done; Kafka corpus and the newer Neo4j vector index pending |
+| 1 | MVP, text only | Real-model exit tests pass on the Mac (retrieval, p95 `ask_context` 1.7 s); link audit pending |
+| 2 | Decision ledger and interview channel | Redefined by D-081 (timeline for agents, no model decides); real exit test passes |
+| 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); code-graph relation queries pending |
+| 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
 | 6 | User interface | Blocked on design references from Shubham |
 
@@ -59,7 +59,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   database. (Shubham)
 - **D-002 · 2026-12-11 · No bulk LLM summarization.** Index raw segments with provenance and rank
   them with embeddings, a cross-encoder reranker and small decision models. A local LLM runs only on
-  small, high-signal inputs (decision candidates, image and diagram descriptions). Lesson from the
+  small, high-signal inputs (image and diagram descriptions; decision candidates no longer, D-081). Lesson from the
   removed summarization layer in the code-graph engine: too slow, too costly, unverifiable.
 - **D-003 · 2026-12-11 · The coding agent is the agentic part.** We return evidence packs, verdicts
   and explicit gaps; the agent loops across both MCP servers using one combined skill. No chat model
@@ -164,7 +164,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
 - **D-048 · 2026-12-11 · The perception worker only touches files under allowed roots**
   (`KG_WORKER_ALLOWED_ROOTS`, default the data dir) and answers 403 otherwise, so a request cannot read
   arbitrary files. Folder sources outside the data dir must be added to that list.
-- **D-049 · 2026-12-11 · Interim decision model.** Until a trained Decision Maker exists, the real
+- ~~**D-049 · 2026-12-11 · Interim decision model.**~~ Superseded by D-077 (verify) and D-081 (decisions). Until a trained Decision Maker exists, the real
   worker answers yes/no and verify questions with the reranker and choices by embedding similarity.
 - **D-050 · 2026-12-11 · Evaluation reports per-system scores, not one number:** `full` against
   `bm25-only`, `vector-only`, `no-graph` and `no-rerank`, plus freshness violations. On fakes the graph
@@ -177,18 +177,19 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   validFrom/validTo alone, so a page edited later still shows its old text for the old date. The
   record-time axis (recordedAt/recordEnd) stays for audit and `includeHistory`. When an edit replaces
   a segment, the old one's validTo is set to the new version's date (or now if the source gives none).
-- **D-052 · 2026-12-11 · A code change may replace a design decision.** For supersession only, a
+- ~~**D-052 · 2026-12-11 · A code change may replace a design decision.**~~ Superseded by D-081: no automatic supersession. For supersession only, a
   commit, or a merged pull request, counts at authority 0.8: above a page (0.75), below an ADR (0.9).
   It changed the code, and code outranks documents in the trust order. Reviews, meetings and chat
   still cannot override a page without a person confirming in the channel.
-- **D-053 · 2026-12-11 · Supersession chains are linear in decision time.** Sources arrive out of
+- **D-053 · 2026-12-11 · Supersession chains are linear in decision time.** Still applies to recorded
+  decisions (D-081). Sources arrive out of
   order (an old page synced after a newer commit), so after every supersession the chain is
   re-ordered by decidedAt: each decision is superseded by the next one, its validTo is that one's
   date, and skipped links are marked `folded`. A revert then restores only the decision just before.
-- **D-054 · 2026-12-11 · Revert commits are not decisions.** Their message quotes the reverted change,
+- ~~**D-054 · 2026-12-11 · Revert commits are not decisions.**~~ Superseded by D-081: reverts appear in the timeline and the agent reads them; `revertPattern` is gone. Their message quotes the reverted change,
   so they are applied as reverts and skipped by the candidate pass. The commits pack's
   `revertPattern` must capture the reverted title in group 1.
-- **D-055 · 2026-12-11 · Ledger runs after every sync** on the segments that sync added
+- ~~**D-055 · 2026-12-11 · Ledger runs after every sync**~~ Superseded by D-081: `afterIngest` only extracts claims. on the segments that sync added
   (`SyncDeps.afterIngest`), with pack decision hints and the pack revert pattern. Pipeline does not
   depend on the ledger; the runtime wires them.
 - **D-056 · 2026-12-11 · Channel answers are stored as notes** with externalId `answer:<questionId>`;
@@ -259,7 +260,8 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   unreadable frames nothing. Frames are `frame` segments at their time, in recording order with the
   transcript. With the data directory known, image and frame segments are embedded with their
   picture for embedders that take one.
-- **D-070 · 2026-12-11 · Decisions said out loud.** Transcript moments go through the same decision
+- **D-070 · 2026-12-11 · Decisions said out loud.** Since D-081 the cues only flag decision wording in the
+  timeline. Transcript moments go through the same decision
   pass as text; pictures and screen text do not. `packs/meetings.yaml` adds spoken cues ("let's go
   with", "so the decision is", "we're agreed", and a few Hindi-English phrasings as Whisper may write
   them; those are unconfirmed).
@@ -328,6 +330,69 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   vectors from Qdrant so an import re-embeds, and LanceDB is not done because it needs a native
   dependency; the port makes it a single adapter later.
 
+### From the first real-model runs on the Mac
+
+- **D-077 · 2026-12-11 · Truth and decision questions go to an NLI model, not the reranker.** The
+  decision-question part is superseded by D-081; the NLI verifier stays.
+  Supersedes the yes/no and verify parts of D-049. The Qwen3 reranker measures topical relevance: it
+  gave "tries 4 times" and "tries 2 times" the same score against code that says 4, and scored "We
+  decided to switch … to Kafka" at 0.07 on "does this state a decision". The worker now answers
+  `verify` with an NLI cross-encoder (`MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli`, MIT):
+  entailment → supported, contradiction → contradicted, neutral → insufficient. The decision-candidate
+  question is answered by the higher entailment of "The team decided something." and "This text sets a
+  rule or policy that people must follow.", threshold unchanged at 0.5. The worker keys this on the
+  question text (`_YES_NO_HYPOTHESES`, guarded by a test against `DECISION_QUESTION`); other yes/no
+  questions, such as the relevance gate, stay on the reranker. Calibrated on a hand-written probe set,
+  not on the eval templates: 10/10 decisions and 1/16 non-decisions pass, 9/9 verify probes right.
+- **D-078 · 2026-12-11 · Rerank with MLX and a shared prefix; skip the gate when the reranker already
+  passed.** On Apple silicon the worker reranks through `mlx-lm` (same checkpoint): the instruction
+  and query are run once per question and their attention cache is reused for every document, the
+  cut sitting before the space that starts the document so the tokens equal the whole prompt (tested).
+  Only the "no" and "yes" rows of the output head are computed. 2.4× faster than PyTorch on MPS for
+  short passages, scores within precision noise. `KG_RERANK_BACKEND=torch` keeps the old path. The
+  relevance gate no longer asks the yes/no model about results the reranker scored ≥ 0.7, which pass
+  anyway. p95 `ask_context` 5.5 s → 1.7 s with identical retrieval scores.
+- **D-079 · 2026-12-11 · Real media is tested with real files and survives a bad model answer.**
+  With real models the media eval renders its pictures (SVG through Quick Look) and speaks its
+  meetings (system voices, joined by ffmpeg) instead of writing placeholder bytes and sidecars, and
+  reads the blob copy as the runtime does; this part of the eval needs macOS. Pictures with text are
+  embedded by that text when the embedder is text-only, as `embedPending` documents. Videos are also
+  sampled every `KG_KEYFRAME_INTERVAL` seconds (default 10): slides on one background produced no
+  scene cut, so a slide talk lost everything shown on screen; the hash de-dup drops repeats. Ollama
+  calls are capped (`num_predict` 512 for extraction, 1024 for pictures) and picture lists bounded,
+  because gemma4:e4b under constrained decoding can loop on whitespace until the 2-minute timeout; a
+  cut-off picture description falls back to OCR text, and a failed decision extraction skips that
+  candidate (`ScanResult.failed`) instead of stopping the scan. The decision eval loads the
+  repository's pack hints like the runtime does.
+- ~~**D-080 · 2026-12-11 · Decisions are extracted by qwen3.5:9b with thinking off.**~~ Superseded by D-081: no model extracts decisions. Through Ollama
+  0.40.21, gemma4:e4b wrote the first field of the decision form and then only whitespace (8/8
+  sentences). qwen3.5:9b fills the form (about 3.7 s per candidate) and is the default
+  `KG_EXTRACT_MODEL`; the extractor sends `think: false` so a thinking model spends no budget on a
+  trace. The schema and instruction now say what each status means: settled wording ("decided",
+  "agreed", "from now on", "let's go with", "Decision:") is accepted even when it names what it
+  replaces; proposed only when the passage says it is a suggestion or not yet agreed; rejected only
+  when that decision itself was turned down. gemma4:e4b stays the picture model. (Shubham)
+- **D-081 · 2026-12-11 · The agent decides what was decided; the ledger serves a timeline.** No model
+  reads documents to find decisions or decides which one replaced which: no candidate model, no LLM
+  extraction, no automatic supersession, no automatic reverts. The `decisions` tool (and
+  `GET /api/v1/decisions`, `kg decisions`) takes a query or scope and returns a dated timeline, oldest
+  first: the passages search finds across every version of every source (`history: true`, so an
+  edited page's older text comes back with the date it was replaced), and the decisions people or
+  agents recorded on the subject, each with date, kind, authority, authors, citation and, for
+  passages, a `decision wording` flag from the packs' regexes (or an ADR / decision-record kind; never
+  on picture or screen text). `asOf` leaves out what was written later. The calling agent judges
+  what holds, following the skill's "Reading a decisions timeline". Decisions enter the ledger only
+  through `record`, `kg decide`, `POST /api/v1/decisions` and confirmed channel answers, and one
+  replaces another only when the recorder names it in `supersedes`; chains stay linear (D-053) and
+  `revert` restores the step before. Removed with it: the `Extractor` port and its Ollama and rule
+  implementations, `KG_EXTRACT_MODEL`, the worker's entailment route for the decision question,
+  channel supersession questions, `pendingSupersessions`, the `extract-decisions` job kind and the
+  commits pack's `revertPattern`. Model yes/no checks that are not about decisions stay: the relevance
+  gate in `ask_context`, the NLI verifier for stale facts and query intent by embedding similarity.
+  Cost: `ask_context` no longer has supersession demoting older evidence unless someone recorded the
+  replacement, so on the 30 chains the current version's evidence is first 73 % of the time (100 %
+  before); the timeline is the tool for "what was decided". (Shubham)
+
 ## 4. Architecture
 
 ```
@@ -359,7 +424,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
 | `@kg/connectors` | Connector interface; git, GitHub, Confluence, Jira, folder, export, channel |
 | `@kg/pipeline` | Segmenting, redaction, embedding, linking, writing; incremental sync; job queue |
 | `@kg/ranking` | Query understanding, hybrid recall, RRF, rerank, priors, check-and-retry, packing |
-| `@kg/ledger` | Decision candidates, extraction, supersession, claims, verification, conventions |
+| `@kg/ledger` | Recorded decisions and their supersession, the decisions timeline, claims, verification, conventions |
 | `@kg/snapshot` | Project export/import with model-version checks |
 | `@kg/mcp-server` | MCP tools, key auth and scopes, project scoping, content wrapping |
 | `@kg/http-api` | REST for ingestion, channel and admin (the UI's backend later) |
@@ -392,7 +457,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [ ] Public corpus importer for Apache Kafka (code, KIPs, Jira, PRs) **(network to those sites)**
 - [ ] 50–100 hand-written Kafka questions with labelled answers **(human)**
 - [x] Benchmark script (`pnpm bench`): embed speed (run once with `KG_EMBED_DIMENSIONS=768` and once with `256`), reranker latency on 50 pairs, decision latency, Docling pages/min (`--pdf`), Whisper speed (`--audio`), ingest and vector query time for N segments (`--store neo4j --segments 100000`)
-- [ ] Run the benchmark on the M4 Pro and record numbers in §6 **(Mac)**
+- [x] Run the benchmark on the M4 Pro and record numbers in §6 **(Mac)**
 - [ ] Confirm rescored binary vector index on a newer Neo4j image **(Mac)**
 - [ ] Sign in to an Atlassian MCP server and list its real tools **(Mac, needs an Atlassian account)**
 
@@ -425,22 +490,23 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] Combined skill v1 (`skills/code-and-knowledge/SKILL.md`)
 - [x] Perception worker v1: `/embed`, `/rerank`, `/convert`, `/decide/*`, `/health` with fake backends in tests
 - [x] Exit test on the harness: beats BM25-only and vector-only on nDCG@10 and recall@20 with fakes (`eval/test/harness.test.ts`)
-- [ ] Same exit test with real models **(Mac)**
+- [x] Same exit test with real models **(Mac)** (2026-12-11: nDCG@10 0.886 vs 0.702 BM25 and 0.767 vector; R@20 1.000 vs 0.750 and 0.990)
 - [ ] Exit test: 200-link audit ≥ 0.9 precision for lexicon and git chain **(human + real data)**
-- [ ] Exit test: p95 `ask_context` < 3 s **(Mac)**
+- [x] Exit test: p95 `ask_context` < 3 s **(Mac)** (2026-12-11: 1.7 s on Neo4j with real models, was 5.5 s; D-078)
 - [x] Exit test: second sync after a few edits touches only changed segments
 
 ### Phase 2 — Decision ledger and interview channel
 
-- [x] Decision candidate detection (Decision Maker yes/no + pack hints)
-- [x] Targeted extraction with a fixed schema (Ollama); scope resolved against the lexicon
-- [x] Supersession: overlapping scope + similarity → three-way check → auto-apply or ask
+- [x] ~~Decision candidate detection (Decision Maker yes/no + pack hints)~~ removed (D-081)
+- [x] ~~Targeted extraction with a fixed schema (Ollama)~~ removed (D-081); scope of recorded decisions resolved against the lexicon
+- [x] ~~Supersession: overlapping scope + similarity → three-way check → auto-apply or ask~~ replaced by supersession the recorder names (D-081)
+- [x] Decisions timeline for agents: every version, dated, with decision wording flagged (D-081)
 - [x] Bitemporal decision history, reverts
 - [x] Interview channel API + CLI: text, attachments, links, exports, recorded audio (transcribed locally)
-- [x] Gap questions generated from the ledger, answered in the channel, confirmed answers become decisions
+- [x] Gap and confirmation questions in the channel, confirmed answers become decisions
 - [x] MCP tools: `record`, `decisions`, `history`, `conventions` (`conventions` lists what exists; mining is Phase 5)
-- [x] Exit test (fakes): on 30 seeded decision chains the current decision ranks first ≥ 90%; no superseded decision returned as current
-- [ ] Same exit test with real models (extraction and verify by the real Decision Maker) **(Mac)**
+- [x] Exit test (fakes), redefined by D-081: on 30 seeded decision chains the timeline holds every version ≥ 90 %, in decision order, the version that held on a past date is the last one shown ≥ 90 %, and no plain page is flagged as decision wording
+- [x] Same exit test with real models **(Mac)** (2026-12-11: every version 100 %, in order 100 %, as-of 100 %, plain pages flagged 0; `ask_context` current first 73 %)
 
 ### Phase 3 — Verification and agentic retrieval
 
@@ -453,7 +519,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] Check-and-retry (CRAG-style) in `ask_context`
 - [x] Snapshot export/import with model-version check and background re-embed
 - [x] Exit test (fakes): ≥ 80% of planted stale facts found, < 10% false alarms; imported snapshot scores the same
-- [ ] Same exit test with the real Decision Maker, including behaviour changes stated as numbers **(Mac)**
+- [x] Same exit test with the real Decision Maker, including behaviour changes stated as numbers **(Mac)** (2026-12-11: 40/40 found, 0/60 false alarms, behaviour 10/10 with the NLI verifier, D-077)
 
 ### Phase 4 — Images, then audio and video
 
@@ -461,9 +527,9 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] Images: OCR + vision description (fixed schema) + image embedding; diagram labels linked to code; arrows → claims (D-069; labels link through the lexicon like any text)
 - [x] Audio: VAD + Whisper + diarization → moments (30–90 s) (D-068; VAD and diarization run in the worker, checked on the Mac)
 - [x] Video: keyframes on scene/slide change, pHash de-dup, OCR on screen shares, captions only for slides/diagrams, deep links to timestamps (D-069, D-071)
-- [x] Decision candidates from transcripts (D-070)
+- [x] Spoken decision wording flagged in transcripts (D-070, D-081)
 - [x] Exit check with fake models: every medium read, meeting answers cited at the right moment (§6)
-- [ ] Exit test: diagram and meeting questions within 10 points of text questions **(Mac)**
+- [ ] Exit test: diagram and meeting questions within 10 points of text questions **(Mac)** (2026-12-11, real files (D-079): diagram and picture gap 0.000, meeting gap 0.369; every meeting answer at the right moment, ranked second behind the design page)
 - [ ] Whisper diarization on an English-plus-Hindi meeting, and the Hindi decision cues **(Mac)**
 
 ### Phase 5 — Scale and team use
@@ -482,7 +548,99 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ## 6. Measurements
 
-Laptop numbers: none yet. Phase 0 fills this in from the M4 Pro.
+### Real models on the MacBook Pro M4 Pro, 48 GB (2026-12-11)
+
+Models: `google/embeddinggemma-2` (rev f9972ac2), `Qwen/Qwen3-Reranker-0.6B` (rev e61197ed; the
+first run through transformers in fp16 on MPS, later through MLX, D-078),
+`MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli` (rev b3546ea6, D-077),
+`mlx-community/whisper-large-v3-turbo` (rev a4aaeec0), `gemma4:e4b` in Ollama 0.40.21 (eb2177adf764),
+Docling's cached layout models, RapidOCR. Worker on PyTorch 2.15 with MPS and mlx-lm 0.32, Python
+3.12. Store Neo4j `2025.10-community` on 7688. The bench table is from the first run (PyTorch reranker).
+
+`pnpm bench` (in-memory store unless noted):
+
+| measurement | 768 dims | 256 dims |
+|---|---|---|
+| embed throughput | 68.6 segments/s | 45.7 segments/s |
+| rerank 50 pairs | p50 2695 ms, p95 3110 ms | p50 2601 ms, p95 3420 ms |
+| decision yes/no on 10 passages | 667 ms | 534 ms |
+| ingest + embed 2000 segments | 47.3 s (42/s) | 45.6 s (44/s) |
+| vector top-100 over 2000 segments | p50 3.1 ms, p95 3.7 ms | p50 1.6 ms, p95 2.3 ms |
+| Whisper turbo (mlx), 12.6 s English speech | 4.0 s (3.1× real time), transcript word-for-word | |
+| Docling, 1-page PDF, first call | 29.4 s (includes model load; not a throughput number) | |
+
+256 dims was not faster to embed (the model runs at full size and is truncated afterwards).
+
+`KG_INFERENCE_MODE=real pnpm eval --store neo4j` (24 questions, synthetic estate), first run and after
+D-077 to D-079 (scores identical in both, except bm25-only 0.702/0.750/0.691 in the first run):
+
+| system | nDCG@10 | R@20 | MRR | stale wins | p50 ms first → after | p95 ms first → after |
+|---|---|---|---|---|---|---|
+| full | 0.886 | 1.000 | 0.837 | 1 | 1700 → 519 | 2344 → 579 |
+| bm25-only | 0.699 | 0.750 | 0.688 | 3 | 7 → 4 | 9 → 12 |
+| vector-only | 0.767 | 0.990 | 0.675 | 4 | 50 → 48 | 70 → 61 |
+| no-graph | 0.891 | 0.986 | 0.852 | 0 | 1583 → 509 | 1833 → 552 |
+| no-rerank | 0.845 | 1.000 | 0.737 | 1 | 88 → 84 | 122 → 101 |
+
+`ask_context`: ok 100 %, answer in pack 88 %, mean 193 tokens, p95 **5522 → 1680 ms** (target < 3 s).
+The first run spent its time in the reranker (32 calls, 46 s over 24 questions, a third of the
+questions taking the widened retry) and in a second reranker pass for the relevance gate (20 s).
+PyTorch on MPS ran this 0.6B model at about 3,400 tokens/s; MLX with the shared prefix brought the
+reranker to 13.5 s and the gate to 6.7 s over the same questions (D-078). Snapshot round trip:
+nDCG@10 0.886 → 0.886.
+
+Planted stale facts with real models: first 30/40 found, behaviour negation and number 0/5 each;
+after the NLI verifier (D-077) **40/40 found, 0/60 false alarms**, every check type 5/5. Stale page
+above the current one in `ask_context`: 38/40 without the code check, 10/40 → **0/40** with it.
+
+Decision chains with real models, before D-081 (extraction by a model, automatic supersession):
+current decision first 0 % (reranker as candidate gate), then 17 % with the NLI gate and either
+gemma4:e4b, whose structured output looped on whitespace under Ollama 0.40.21, or qwen3.5:9b, which
+extracted every version but left supersession to thresholds tuned on fakes; 1 to 7 superseded
+decisions shown as current.
+
+Decision chains with real models after D-081 (the redefined exit test: the timeline an agent reads,
+no model deciding; 76 s for the run against 12 minutes with extraction):
+
+| check | result |
+|---|---|
+| timeline holds every version (and the revert commit) | 100 % |
+| versions in decision order (chains ingested out of order included) | 100 % |
+| as of a past date, the last version shown is the one that held then | 100 % |
+| version passages flagged as decision wording | 94 % |
+| plain pages flagged as decision wording | 0 |
+| `ask_context`: current version's evidence first | 73 % |
+
+The unflagged versions are the "Going forward … instead of …" phrasing, which no pack lists; the
+agent still sees them in the timeline. `ask_context` lost the demotion that automatic supersession
+gave older evidence (it was 100 % with fakes before, 77 % with fakes now).
+
+Media questions with real files (D-079; 12 services, 12 rendered diagrams, 12 spoken three-minute
+meetings, gemma4:e4b vision, RapidOCR, Whisper turbo via MLX):
+
+| group | nDCG@10 | recall@5 | gap to text |
+|---|---|---|---|
+| text | 1.000 | 1.000 | |
+| diagram | 1.000 | 1.000 | 0.000 |
+| picture | 1.000 | 1.000 | 0.000 |
+| meeting | 0.631 | 1.000 | 0.369 |
+
+Every meeting answer was found in the right moment with a timed citation (12/12); 47 transcript
+moments. Whisper's errors were realistic ("LedgerService" heard as "leisure service", "timeout" as
+"time out"). Meetings rank second behind the service's design page, exactly as with the fakes, so the
+recording authority question in §7 stands.
+
+Ingestion of real files through `kg sync` and the `kg serve` media job (a PowerPoint deck, a two-page
+PDF with a table, a rendered architecture diagram, a 40 s spoken meeting and a 23 s narrated video of
+two slides, each holding facts the others do not): 9 passages, all embedded; nine questions, one per
+fact, each answered with the right file first and the fact in the top passage (9/9), recordings cited
+at 0 s and the slides at 5 s and 15 s; 0.7 to 2.5 s per answer while the server was busy. Docling read
+the deck's bullets and table and the PDF's headings and table; gemma4 described the diagram and OCR
+read every label. Before D-079 the video lost both slides and one media job failed on an image
+embedding; a failed media job is not retried and its file is not sent again by a normal sync (only
+`kg sync --full`), which is open.
+
+The fake-model run on the same Mac reproduces the plumbing tables below exactly.
 
 Plumbing check with fake models (cloud build machine, in-memory store, synthetic estate, 24 questions,
 2026-12-11). These numbers say only that the parts work together, not how good retrieval is:
@@ -495,7 +653,7 @@ Plumbing check with fake models (cloud build machine, in-memory store, synthetic
 | no-graph | 0.867 | 0.979 | 0.821 | 1 |
 | no-rerank | 0.819 | 0.976 | 0.725 | 1 |
 
-Phase 2 exit test with fake models (30 template-generated chains of two to four versions; four end in
+Phase 2 exit test with fake models as first defined (superseded by D-081; 30 template-generated chains of two to four versions; four end in
 a revert; ten arrive out of order; same machine and date). The first run found real defects (commits
 could not replace pages, revert messages were read as decisions, out-of-order chains, a too-narrow
 "switch X from" cue); after fixing those (D-052 to D-054) every check passes. The fakes share the
@@ -556,9 +714,8 @@ must be run once on the MacBook Pro:
 - Docling on a real Confluence Word export and a PDF with diagrams.
 - Atlassian MCP: real tool names and fields for Rovo and the community server (`packs/atlassian-mcp-*.yaml`).
 - p95 `ask_context` latency with Neo4j and real models (target < 3 s).
-- Phase 2 decision chains with the real extractor (Qwen3 via Ollama, fixed schema) and the real verify
-  model; also write ten chains in free prose, not templates, and check them the same way.
-- Supersession thresholds (similarity 0.55, auto-apply 0.75, ask below 0.7) against real embeddings.
+- ~~Phase 2 decision chains with the real extractor and the supersession thresholds~~ (D-081). Still
+  worth doing: ten chains written in free prose, not templates, to check the timeline the same way.
 - Code-graph relation queries in `packs/code-graph.yaml`: read the real schema with the code graph's
   schema tool, fix the relationship and property names, add `publishes-to` and `consumes-from`, then
   run `kg verify <project> --all` on a paired project and spot-check twenty drifted segments.
@@ -594,3 +751,7 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Phase 3: rule-based claims, verifier with per-commit cache, lazy check and retry in `ask_context`, `verify` and `feedback` MCP tools, REST and CLI verification, `@kg/snapshot` export/import with `kg snapshot` (D-059 to D-065); planted-stale-fact and snapshot exit tests green with fakes.
 - 2026-12-11 · Phase 4: diagram parsing (draw.io, PlantUML, Mermaid), blob store, `media` job with moments, keyframe de-dup and picture descriptions, spoken decision cues, timed citations with `#t=` (D-066 to D-071); media exit check green with fakes.
 - 2026-12-11 · Phase 5: convention mining with review by a person, business change timeline, learned ranking weights per project, central server mode with per-key source permissions, vector store port with a Qdrant adapter (D-072 to D-076); built and green with fakes. Stopped before Phase 6.
+- 2026-12-11 · First real-model run on the M4 Pro: benchmark recorded, Phase 1 retrieval exit test passes; p95 `ask_context` (5.5 s), real decision chains (candidate gate) and real behaviour checks fail; media eval needs real fixture files (§6).
+- 2026-12-11 · NLI verifier and decision gate, MLX reranker with a shared prefix, gate skip, real media fixtures, keyframe sampling, Ollama output caps and tolerant parsing (D-077 to D-079): p95 `ask_context` 1.7 s and the Phase 3 real exit test pass; real files ingested end to end; decision extraction with gemma4:e4b remains open (§6).
+- 2026-12-11 · Decision extraction moved to qwen3.5:9b with explicit status rules (D-080): every version extracted, supersession thresholds now the open part of the Phase 2 real exit test.
+- 2026-12-11 · Decisions are the agent's call (D-081): model extraction and automatic supersession removed, `decisions` returns a dated timeline of every version plus recorded decisions, supersession only when the recorder names it; Phase 2 exit test redefined and passing with real models.

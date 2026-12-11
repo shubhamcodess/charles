@@ -190,31 +190,33 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
     {
       title: "Decisions",
       description:
-        "What was decided, with rationale, scope, evidence and the supersession chain. By default only current (accepted) decisions; pass history for superseded and reverted ones, or asOf for what held on a date.",
+        "Dated timeline of what the project wrote about a decision: matching passages from every source and every version (an edited page keeps its older text, marked with when it was replaced), plus decisions people or agents recorded. Oldest first. It does not say which decision holds: read the entries, weigh date, source and authority, and decide. Entries flagged 'decision wording' use phrasing like 'we decided' or come from an ADR.",
       inputSchema: {
         query: z.string().optional().describe("What the decision is about, in plain words"),
         scope: z.array(z.string()).optional().describe("Services, classes, tickets or other names the decision covers"),
-        status: z.array(z.enum(["proposed", "accepted", "superseded", "reverted", "rejected"])).optional(),
-        asOf: z.string().optional().describe("ISO date: the decisions that held then"),
-        history: z.boolean().optional(),
-        limit: z.number().int().min(1).max(50).optional(),
+        asOf: z.string().optional().describe("ISO date: leave out what was written after it"),
+        limit: z.number().int().min(1).max(50).optional().describe("Most passages (default 20)"),
       },
       annotations: ro,
     },
     async (a) => timed("decisions", a, async () => {
-      const views = await ledger.find(projectId, { ...a, viewer: ctx.viewer });
-      if (!views.length) return { out: text("No decisions match. Try history: true, a broader query, or ask_context."), ids: [] };
-      const body = [SOURCE_NOTE, ""];
-      views.forEach((v, n) => {
-        const d = v.decision;
-        body.push(`[${n + 1}] ${d.id} ${d.status}${v.current ? " (current)" : ""} decided ${d.decidedAt.slice(0, 10)} by ${d.deciders.join(", ") || "unknown"} (${d.origin}, confidence ${d.confidence})`);
-        body.push(quote(d.id, `${d.statement}${d.rationale ? `\nRationale: ${d.rationale}` : ""}`));
-        if (d.scope.length) body.push(`scope: ${d.scope.join(", ")}`);
-        if (d.evidence.length) body.push(`evidence: ${d.evidence.slice(0, 5).join(", ")}${d.evidence.length > 5 ? ` (+${d.evidence.length - 5})` : ""}`);
-        if (v.chain.length > 1) body.push(`chain: ${v.chain.map((c) => `${c.id} ${c.status} ${c.decidedAt.slice(0, 10)}`).join(" -> ")}`);
+      if (!a.query?.trim() && !a.scope?.length) return { out: fail("Pass a query or a scope."), ids: [] };
+      const t = await ledger.timeline(ranker, projectId, { ...a, viewer: ctx.viewer });
+      if (!t.entries.length) return { out: text("Nothing found. Try a broader query, other names in scope, or ask_context."), ids: [] };
+      const body = [SOURCE_NOTE, "", `Timeline for "${t.query}", oldest first. You decide what holds now.`, ""];
+      t.entries.forEach((e, n) => {
+        const flags = [
+          e.type === "recorded" ? `recorded decision, ${e.status}${e.supersededBy ? `, superseded by ${e.supersededBy}` : ""}${e.supersedes?.length ? `, supersedes ${e.supersedes.join(", ")}` : ""}` : "",
+          e.replacedAt ? `older version, replaced ${e.replacedAt.slice(0, 10)}` : "",
+          e.type === "passage" && e.decisionWording ? "decision wording" : "",
+        ].filter(Boolean);
+        body.push(`[${n + 1}] ${e.at.slice(0, 10)} ${e.title} (${e.kind}, authority ${e.authority.toFixed(2)}${e.authors.length ? `, by ${e.authors.slice(0, 3).join(", ")}` : ""})${flags.length ? ` [${flags.join("; ")}]` : ""}`);
+        if (e.citation) body.push(`cite: ${e.citation}`);
+        body.push(`ids: ${e.type === "passage" ? `segment ${e.id}, artifact ${e.artifactId}` : `decision ${e.id}`}`);
+        body.push(quote(e.id, e.text));
         body.push("");
       });
-      return { out: text(body.join("\n"), { decisions: views } as unknown as Record<string, unknown>), ids: views.map((v) => v.decision.id) };
+      return { out: text(body.join("\n"), t as unknown as Record<string, unknown>), ids: t.entries.map((e) => e.id) };
     }),
   );
 
@@ -290,7 +292,7 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
     {
       title: "Record knowledge",
       description:
-        "Add knowledge (needs a write key). kind note: a note in the project channel. kind decision: a decision the user confirmed; it enters the ledger and may supersede older ones. " +
+        "Add knowledge (needs a write key). kind note: a note in the project channel. kind decision: a decision the user confirmed; it enters the ledger and replaces only the decisions named in supersedes. " +
         "kind link: connect a segment or decision (from) to code, an artifact, a segment or a decision (to). Record a decision only after the user has confirmed it.",
       inputSchema: {
         kind: z.enum(["note", "decision", "link"]),
@@ -301,6 +303,7 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
         from: z.string().optional().describe("For a link: seg_... or dec_..."),
         to: z.string().optional().describe("For a link: code-graph node id, symbol key, art_..., seg_... or dec_..."),
         confirmedBy: z.string().optional().describe("Who confirmed a decision, if not the key's owner"),
+        supersedes: z.array(z.string()).optional().describe("For a decision: dec_... ids of recorded decisions it replaces, as the user confirmed"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -318,10 +321,10 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
           const r = await ledger.record(projectId, {
             statement: a.text, author, origin: "agent",
             ...(a.rationale ? { rationale: a.rationale } : {}), ...(a.scope ? { scope: a.scope } : {}), ...(a.evidence ? { evidence: a.evidence } : {}),
-            ...(a.confirmedBy ? { deciders: [a.confirmedBy] } : {}),
+            ...(a.confirmedBy ? { deciders: [a.confirmedBy] } : {}), ...(a.supersedes?.length ? { supersedes: a.supersedes } : {}),
           });
           ranker.invalidate(projectId);
-          const extra = [r.superseded.length ? `superseded: ${r.superseded.join(", ")}` : "", r.pending.length ? `possible supersessions waiting for a person: ${r.pending.join(", ")}` : ""].filter(Boolean);
+          const extra = r.superseded.length ? [`superseded: ${r.superseded.join(", ")}`] : [];
           return { out: text([`Recorded ${r.decision.id} (scope: ${r.decision.scope.join(", ") || "none resolved"}).`, ...extra].join("\n"), r as unknown as Record<string, unknown>), ids: [r.decision.id] };
         }
         if (!ctx.channel) return { out: fail("Notes are not available on this server."), ids: [] };

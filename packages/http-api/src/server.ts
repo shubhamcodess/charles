@@ -267,28 +267,26 @@ function ledgerRoutes(deps: HttpApiDeps): Route[] {
     return p;
   };
   return [
-    route("GET", "/api/v1/decisions", "read", async ({ projectId, query, viewer }) =>
-      ledger.find(projectId, {
+    route("GET", "/api/v1/decisions", "read", async ({ projectId, query, viewer }) => {
+      if (!query.get("query") && !strs(query.get("scope")).length) throw new HttpError(400, "pass query or scope");
+      return ledger.timeline(ranker, projectId, {
         viewer,
         ...(query.get("query") ? { query: query.get("query")! } : {}),
         ...(strs(query.get("scope")).length ? { scope: strs(query.get("scope")) } : {}),
-        ...(strs(query.get("status")).length ? { status: strs(query.get("status")) as never } : {}),
         ...(query.get("asOf") ? { asOf: query.get("asOf")! } : {}),
-        history: query.get("history") === "true",
-        ...(query.get("limit") ? { limit: Math.min(50, Number(query.get("limit")) || 10) } : {}),
-      }),
-    ),
+        ...(query.get("limit") ? { limit: Math.min(50, Number(query.get("limit")) || 20) } : {}),
+      });
+    }),
     route("POST", "/api/v1/decisions", "write", async ({ projectId, keyName, body }) => {
       const b = await body();
       const r = await ledger.record(projectId, {
         statement: str(b.statement, "statement")!, author: str(b.author, "author", false) ?? keyName, origin: "human",
         ...(b.rationale ? { rationale: str(b.rationale, "rationale")! } : {}), scope: strs(b.scope), evidence: strs(b.evidence),
-        ...(b.decidedAt ? { decidedAt: str(b.decidedAt, "decidedAt")! } : {}), deciders: strs(b.deciders), alternatives: strs(b.alternatives),
+        ...(b.decidedAt ? { decidedAt: str(b.decidedAt, "decidedAt")! } : {}), deciders: strs(b.deciders), alternatives: strs(b.alternatives), supersedes: strs(b.supersedes),
       });
       ranker.invalidate(projectId);
       return r;
     }),
-    route("GET", "/api/v1/decisions/pending-supersessions", "read", async ({ projectId }) => ledger.pendingSupersessions(projectId)),
     route("GET", "/api/v1/history", "read", async ({ projectId, query, viewer }) => {
       const t = Object.fromEntries(["nodeId", "symbolKey", "repo", "path", "name"].filter((k) => query.get(k)).map((k) => [k, query.get(k)!]));
       if (!t.nodeId && !t.symbolKey && !t.path && !t.name) throw new HttpError(400, "pass nodeId, symbolKey, repo and path, or name");

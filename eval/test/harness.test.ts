@@ -34,13 +34,13 @@ describe("synthetic estate (Phase 1 exit test with fake models)", () => {
 });
 
 describe("decision chains (Phase 2 exit test with fake models)", () => {
-  it("ranks the current decision first on at least 90% of 30 chains and never shows a superseded one as current", async () => {
+  it("gives an agent every version of 30 chains in decision order, and what held on a past date", async () => {
     const r = await evaluateDecisionChains(new MemoryStore(), fakeModelSuite(256));
     expect(r.chains).toBe(30);
-    expect(r.currentFirst).toBeGreaterThanOrEqual(0.9);
-    expect(r.askCurrentFirst).toBeGreaterThanOrEqual(0.9);
-    expect(r.asOfFirst).toBeGreaterThanOrEqual(0.9);
-    expect(r.supersededAsCurrent).toBe(0);
+    expect(r.complete).toBeGreaterThanOrEqual(0.9);
+    expect(r.inOrder).toBe(1);
+    expect(r.asOfLast).toBeGreaterThanOrEqual(0.9);
+    expect(r.wordingFalse).toBe(0);
   });
 });
 

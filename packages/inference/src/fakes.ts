@@ -8,7 +8,6 @@ import type {
   DecisionModel,
   EmbedInput,
   Embedder,
-  Extractor,
   ImageDescription,
   Keyframe,
   MediaProcessor,
@@ -81,22 +80,18 @@ export class LexicalReranker implements Reranker {
   }
 }
 
-const DECISION_CUES =
-  /\b(we (have )?(decided|agreed|chose|will use|are going with|settled on)|decision(?=\s*:)|it was decided|must always|must never|should always|should never|from now on|going forward|we no longer|is deprecated|adr[- ]?\d+|status\s*:\s*accepted|agreed (to|that))\b/i;
 const NEGATION = /\b(not|no|never|without|doesn't|does not|isn't|is not|won't|cannot|can't|removed|deprecated|no longer)\b/i;
 
 /**
- * Cue-based decision model. Recognizes decision language, relevance by token overlap, and
- * supported/contradicted/insufficient by overlap plus negation mismatch.
+ * Heuristic decision model: relevance by token overlap, and supported/contradicted/insufficient by
+ * overlap plus negation mismatch.
  */
 export class HeuristicDecisionModel implements DecisionModel {
   readonly model = "fake/heuristic-decisions";
 
   async yesNo(question: string, passages: string[]): Promise<number[]> {
-    const asksDecision = /decision|rule|agreement/i.test(question);
     const q = new Set(tokenize(question));
     return passages.map((p) => {
-      if (asksDecision) return DECISION_CUES.test(p) ? 0.9 : 0.05;
       const toks = new Set(tokenize(p));
       let hit = 0;
       for (const t of q) if (toks.has(t)) hit++;
@@ -185,22 +180,6 @@ export class SidecarMedia implements MediaProcessor {
   }
 }
 
-/**
- * Rule-based extractor for decision records, used when no LLM is available. Understands the
- * schema used by the ledger (statement, rationale, scope, decidedAt, deciders, status, alternatives).
- */
-export class RuleExtractor implements Extractor {
-  readonly model = "fake/rule-extractor";
-  async extract<T>(_instruction: string, input: string): Promise<T> {
-    const sentences = input.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
-    const stmt = sentences.find((s) => DECISION_CUES.test(s)) ?? sentences[0] ?? input.trim();
-    const because = sentences.find((s) => /\b(because|since|so that|due to|reason)\b/i.test(s));
-    const scope = [...new Set((input.match(/\b[a-z]+(?:-[a-z0-9]+)+\b/g) ?? []).filter((w) => /service|api|gateway|consumer|producer|db|svc/.test(w)))];
-    const status = /\b(rejected|discarded)\b/i.test(input) ? "rejected" : /\b(proposed|draft|under discussion)\b/i.test(input) ? "proposed" : "accepted";
-    return { statement: stmt, rationale: because, scope, deciders: [], status, alternatives: [] } as T;
-  }
-}
-
 /** A complete fake suite. Dimensions default to 256 to keep tests small. */
 export function fakeModelSuite(dimensions = 256): ModelSuite {
   return {
@@ -211,7 +190,6 @@ export function fakeModelSuite(dimensions = 256): ModelSuite {
     converters: [new NativeConverter()],
     vision: new SidecarVision(),
     media: new SidecarMedia(),
-    extractor: new RuleExtractor(),
   };
 }
 

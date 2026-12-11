@@ -41,17 +41,26 @@ describe("kg command line", () => {
 
     const src = (await sh("source", "add", project, "--kind", "folder", "--name", "runbooks", "--root", `path=${docs}`, "--schedule", "daily")).out;
     const synced = await sh("sync", src);
-    expect(synced.out).toMatch(/documents 2 .*segments \+2.*decisions 1/);
+    expect(synced.out).toMatch(/documents 2 .*segments \+2/);
+    expect(synced.out).not.toContain("decisions");
     const ask = await sh("ask", project, "How long must the canary stay green before rollout?");
     expect(ask.out).toContain("Deploy runbook");
     expect((await sh("source", "list", project)).out).toContain("runbooks");
     const cfg = JSON.parse((await sh("mcp-config", project)).out) as { mcpServers: Record<string, { url: string }> };
     expect(cfg.mcpServers.knowledge!.url).toBe("http://127.0.0.1:8790/mcp");
-    // Decisions found during sync, recorded by hand, and the channel.
-    expect((await sh("decisions", project, "Friday deploys")).out).toMatch(/dec_\w+\s+accepted \(current\).*Fridays are no longer allowed/);
-    const decided = await sh("decide", project, "From now on Friday deploys are allowed again with a second reviewer.", "--author", "Asha");
+    // The timeline shows what the runbook says; decisions are recorded by hand, and the channel.
+    const before = await sh("decisions", project, "Friday deploys");
+    expect(before.out).toContain("Fridays are no longer allowed");
+    expect(before.out).not.toContain("recorded");
+    const first = await sh("decide", project, "Friday deploys are not allowed.", "--author", "Asha");
+    const firstId = first.out.split(" ")[0]!;
+    const decided = await sh("decide", project, "From now on Friday deploys are allowed again with a second reviewer.", "--author", "Asha", "--supersedes", firstId);
     expect(decided.code).toBe(0);
-    expect((await sh("decisions", project, "Friday deploys", "--history")).out).toContain("Fridays are no longer allowed");
+    expect(decided.out).toContain(`superseded: ${firstId}`);
+    const after = (await sh("decisions", project, "Friday deploys")).out;
+    expect(after).toContain("Fridays are no longer allowed");
+    expect(after).toContain("recorded superseded");
+    expect(after).toContain("recorded accepted");
     const posted = await sh("channel", "post", project, "--author", "Asha", "Canary length was agreed in the ops review.");
     expect(posted.out).toMatch(/^art_\w+: 1 segments/);
     expect((await sh("channel", "questions", project)).code).toBe(0);

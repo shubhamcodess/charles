@@ -107,12 +107,6 @@ export interface MediaProcessor {
   extractAudio(videoPath: string, outPath: string): Promise<string>;
 }
 
-/** Small-input structured extraction with a local LLM. Never used for bulk summarization. */
-export interface Extractor {
-  readonly model: string;
-  extract<T>(instruction: string, input: string, jsonSchema: Record<string, unknown>): Promise<T>;
-}
-
 /** Everything the pipeline and ranking need, bundled. */
 export interface ModelSuite {
   embedder: Embedder;
@@ -122,5 +116,4 @@ export interface ModelSuite {
   converters: DocumentConverter[];
   vision: VisionDescriber;
   media: MediaProcessor;
-  extractor: Extractor;
 }

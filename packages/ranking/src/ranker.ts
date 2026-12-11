@@ -487,8 +487,13 @@ export class Ranker {
     if (!head.length) return [];
     let pass: boolean[];
     if (this.deps.decisions) {
-      const p = await this.deps.decisions.yesNo(`Does this passage help answer the question: ${question}`, head.map((c) => c.segment.embedText));
-      pass = p.map((x, i) => x >= 0.5 || (head[i]!.rerank ?? 0) >= 0.7);
+      // A strong rerank score passes anyway, so only the rest is worth a model call.
+      pass = head.map((c) => (c.rerank ?? 0) >= 0.7);
+      const ask = head.flatMap((c, i) => (pass[i] ? [] : [i]));
+      if (ask.length) {
+        const p = await this.deps.decisions.yesNo(`Does this passage help answer the question: ${question}`, ask.map((i) => head[i]!.segment.embedText));
+        ask.forEach((i, k) => (pass[i] = (p[k] ?? 0) >= 0.5));
+      }
     } else pass = head.map((c) => (c.rerank ?? 0) >= 0.3);
     const kept = head.filter((_, i) => pass[i]);
     // Past the gated head, keep further results that score at least as well as the weakest passing one.

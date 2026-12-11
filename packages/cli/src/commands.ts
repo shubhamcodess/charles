@@ -47,8 +47,8 @@ Use
   kg mcp-config <projectId>                      MCP client config for both servers
 
 Decisions and the channel
-  kg decisions <projectId> ["<query>"] [--scope name ...] [--as-of date] [--history]
-  kg decide <projectId> "<statement>" --author <name> [--rationale text] [--scope name ...]
+  kg decisions <projectId> ["<query>"] [--scope name ...] [--as-of date]   dated timeline, oldest first
+  kg decide <projectId> "<statement>" --author <name> [--rationale text] [--scope name ...] [--supersedes dec_...]
   kg history <projectId> (--node <id> | --symbol <key> | --repo <repo> --path <path> | --name <name>)
   kg changes <projectId> [--by repo|epic|component] [--bucket week|month] [--from date] [--to date] [--only key ...] [--json]
   kg rank learn <projectId> [--apply]            propose ranking weights from feedback; --apply uses them
@@ -274,7 +274,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       const id = positionals[0];
       if (!id) throw new Error("usage: kg sync <sourceId> [--full]");
       const r = await rt.sync.syncSource(id, { ...(values.full ? { full: true } : {}) });
-      io.out(`documents ${r.documents} (unchanged ${r.unchanged}), segments +${r.segmentsAdded} =${r.segmentsKept} -${r.segmentsRetracted}, tombstoned ${r.tombstoned}, links ${r.links}, relinked ${r.relinked}, embedded ${r.embedded}, redactions ${r.redactions}${r.codeRefs ? `, code symbols +${r.codeRefs.added} -${r.codeRefs.removed}` : ""} ${r.decisions !== undefined ? `, decisions ${r.decisions}` : ""} in ${(r.ms / 1000).toFixed(1)}s`);
+      io.out(`documents ${r.documents} (unchanged ${r.unchanged}), segments +${r.segmentsAdded} =${r.segmentsKept} -${r.segmentsRetracted}, tombstoned ${r.tombstoned}, links ${r.links}, relinked ${r.relinked}, embedded ${r.embedded}, redactions ${r.redactions}${r.codeRefs ? `, code symbols +${r.codeRefs.added} -${r.codeRefs.removed}` : ""} in ${(r.ms / 1000).toFixed(1)}s`);
       return 0;
     }
     case "ask": {
@@ -313,30 +313,28 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       return 0;
     }
     case "decisions": {
-      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { scope: { type: "string", multiple: true }, "as-of": { type: "string" }, history: { type: "boolean" }, limit: { type: "string" } } });
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { scope: { type: "string", multiple: true }, "as-of": { type: "string" }, limit: { type: "string" } } });
       const [projectId, ...q] = positionals.filter(Boolean);
-      if (!projectId) throw new Error('usage: kg decisions <projectId> ["<query>"]');
-      const views = await rt.ledger.find(projectId, {
+      if (!projectId || (!q.length && !values.scope?.length)) throw new Error('usage: kg decisions <projectId> "<query>" [--scope name ...]');
+      const t = await rt.ledger.timeline(rt.ranker, projectId, {
         ...(q.length ? { query: q.join(" ") } : {}), ...(values.scope?.length ? { scope: values.scope } : {}),
-        ...(values["as-of"] ? { asOf: values["as-of"] } : {}), ...(values.history ? { history: true } : {}), ...(values.limit ? { limit: Number(values.limit) } : {}),
+        ...(values["as-of"] ? { asOf: values["as-of"] } : {}), ...(values.limit ? { limit: Number(values.limit) } : {}),
       });
-      if (!views.length) io.out("(none)");
-      for (const v of views) {
-        const d = v.decision;
-        io.out(`${d.id}  ${d.status}${v.current ? " (current)" : ""}  ${d.decidedAt.slice(0, 10)}  ${d.statement}`);
-        if (d.scope.length) io.out(`    scope: ${d.scope.join(", ")}`);
-        if (v.chain.length > 1) io.out(`    chain: ${v.chain.map((c) => `${c.id} ${c.status}`).join(" -> ")}`);
+      if (!t.entries.length) io.out("(none)");
+      for (const e of t.entries) {
+        const flags = [e.type === "recorded" ? `recorded ${e.status}` : "", e.replacedAt ? `replaced ${e.replacedAt.slice(0, 10)}` : "", e.type === "passage" && e.decisionWording ? "decision wording" : ""].filter(Boolean);
+        io.out(`${e.at.slice(0, 10)}  ${e.title} (${e.kind})${flags.length ? `  [${flags.join("; ")}]` : ""}  ${e.id}`);
+        io.out(`    ${e.text.replace(/\s+/g, " ").slice(0, 240)}`);
       }
       return 0;
     }
     case "decide": {
-      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { author: { type: "string" }, rationale: { type: "string" }, scope: { type: "string", multiple: true } } });
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { author: { type: "string" }, rationale: { type: "string" }, scope: { type: "string", multiple: true }, supersedes: { type: "string", multiple: true } } });
       const [projectId, ...st] = positionals.filter(Boolean);
-      if (!projectId || !st.length || !values.author) throw new Error('usage: kg decide <projectId> "<statement>" --author <name>');
-      const r = await rt.ledger.record(projectId, { statement: st.join(" "), author: values.author, ...(values.rationale ? { rationale: values.rationale } : {}), ...(values.scope ? { scope: values.scope } : {}) });
+      if (!projectId || !st.length || !values.author) throw new Error('usage: kg decide <projectId> "<statement>" --author <name> [--supersedes dec_...]');
+      const r = await rt.ledger.record(projectId, { statement: st.join(" "), author: values.author, ...(values.rationale ? { rationale: values.rationale } : {}), ...(values.scope ? { scope: values.scope } : {}), ...(values.supersedes ? { supersedes: values.supersedes } : {}) });
       io.out(`${r.decision.id} (scope: ${r.decision.scope.join(", ") || "none resolved"})`);
       if (r.superseded.length) io.out(`superseded: ${r.superseded.join(", ")}`);
-      if (r.pending.length) io.out(`may supersede (answer in kg channel questions): ${r.pending.join(", ")}`);
       return 0;
     }
     case "history": {

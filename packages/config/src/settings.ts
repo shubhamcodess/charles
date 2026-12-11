@@ -20,7 +20,6 @@ export interface Settings {
     embedDimensions: number;
     rerankModel: string;
     visionModel: string;
-    extractModel: string;
     /** "real" talks to the runtimes above; "fake" uses deterministic in-process stand-ins (tests, CI). */
     mode: "real" | "fake";
   };
@@ -83,7 +82,6 @@ export function loadSettings(env: Env = process.env): Settings {
       embedDimensions: num(env, "KG_EMBED_DIMENSIONS", 768),
       rerankModel: env.KG_RERANK_MODEL ?? "Qwen/Qwen3-Reranker-0.6B",
       visionModel: env.KG_VISION_MODEL ?? "gemma4:e4b",
-      extractModel: env.KG_EXTRACT_MODEL ?? "gemma4:e4b",
       mode,
     },
     // Meetings mix English and Hindi, so the transcriber detects the language unless told otherwise.

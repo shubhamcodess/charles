@@ -9,8 +9,10 @@ per-project MCP server and get **ranked, cited evidence**, never LLM summaries. 
 graph (such as Cerebro) through MCP, so an agent can go from a method to the PR, ticket, design page
 and decision behind it.
 
-- Runs entirely on your machine. Models run locally (EmbeddingGemma 2, Qwen3-Reranker, MediaPipe
-  Decision Maker, Whisper, Docling, a small vision model through Ollama).
+- Runs entirely on your machine. Models run locally (EmbeddingGemma 2, Qwen3-Reranker, an NLI
+  cross-encoder for fact checks, Whisper, Docling, a small vision model through Ollama).
+- What was decided is left to the agent: it gets a dated timeline of every version of what the
+  project wrote, plus decisions people recorded, and judges what holds.
 - First ingestion once, then only differences. A finished ingestion can be shared as a snapshot.
 - Organization → Project → Source → Artifact → Segment; one API key per project.
 
@@ -30,9 +32,9 @@ cp .env.example .env              # set KG_NEO4J_PASSWORD and KG_MASTER_KEY
 
 Docker on macOS has no Metal GPU, so models run natively:
 
-- **Ollama** for the vision and extraction model (`ollama pull gemma4:e4b`).
-- **Perception worker** (`workers/perception`, Python) for embeddings, Docling, Whisper and decision
-  models, using Apple's MPS backend.
+- **Ollama** for the vision model (`ollama pull gemma4:e4b`).
+- **Perception worker** (`workers/perception`, Python) for embeddings, reranking, the NLI verifier,
+  Docling and Whisper, using MLX and Apple's MPS backend.
 - Optionally **llama.cpp** `llama-server --rerank` for a GGUF reranker.
 
 ## Sharing with a team

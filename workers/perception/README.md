@@ -20,6 +20,9 @@ python3 -m venv .venv
 | `KG_WORKER_HOST`, `KG_WORKER_PORT` | Bind address, default `127.0.0.1:8765` |
 | `KG_WORKER_ALLOWED_ROOTS` | Folders the worker may read or write, separated by `:`. Defaults to `KG_DATA_DIR` or `~/.knowledge-layer`. Folder sources outside the data dir must be listed here. |
 | `KG_DIARIZATION_MODEL_DIR` | Local pyannote pipeline folder; diarization is off without it |
+| `KG_NLI_MODEL` | NLI cross-encoder for `verify` and the decision-candidate question (default `MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli`) |
+| `KG_RERANK_BACKEND` | `auto` (default: MLX when `mlx-lm` is installed, else transformers) or `torch` |
+| `KG_KEYFRAME_INTERVAL` | Seconds between sampled video frames on top of detected scene cuts (default 10); near-duplicates are dropped by hash |
 
 The worker refuses any path outside the allowed roots with 403 and answers 501 when the current
 backend cannot handle a format (for example PDFs in fake mode). Models load lazily on first use and

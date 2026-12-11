@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SecretBox } from "@kg/config";
 import { Admin } from "@kg/admin";
-import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, NativeConverter, RuleExtractor } from "@kg/inference";
+import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, NativeConverter } from "@kg/inference";
 import { Channel, Ledger, Verifier } from "@kg/ledger";
 import { MemoryStore } from "@kg/store";
 import { packsFrom } from "@kg/connectors";
@@ -51,7 +51,7 @@ beforeAll(async () => {
   const sync = new SyncService({ store, embedder, packs: packsFrom([]), converters: [new NativeConverter()], mirrorsDir: await mkdtemp(join(tmpdir(), "kg-m-")), secrets: admin });
   runner = new JobRunner(store).on("sync-source", (job, signal) => sync.syncSource(job.payload["sourceId"] as string, { signal, full: !!job.payload["full"] }).then(() => undefined));
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
-  const ledger = new Ledger(store, { embedder, decisions: new HeuristicDecisionModel(), extractor: new RuleExtractor() });
+  const ledger = new Ledger(store, embedder);
   const channel = new Channel({ store, ledger, embedder, converters: [new NativeConverter()], workDir: await mkdtemp(join(tmpdir(), "kg-ch-")) });
   server = createHttpApi({ store, ranker, admin, jobs: runner, ledger, channel, verifier: new Verifier({ store }), uploadsDir: await mkdtemp(join(tmpdir(), "kg-up-")) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -123,14 +123,15 @@ describe("HTTP API", () => {
     const d1 = await call("POST", "/api/v1/decisions", writeKey, { statement: "We decided refunds over 500 euros need a second approver.", author: "Asha", scope: ["refunds"], decidedAt: "2026-01-10T00:00:00.000Z" });
     expect(d1.status).toBe(200);
     expect(d1.json.decision.author).toBe("Asha");
-    const d2 = await call("POST", "/api/v1/decisions", writeKey, { statement: "From now on refunds over 500 euros need two approvers, no longer one.", scope: ["refunds"], decidedAt: "2026-03-01T00:00:00.000Z" });
+    const d2 = await call("POST", "/api/v1/decisions", writeKey, { statement: "From now on refunds over 500 euros need two approvers, no longer one.", scope: ["refunds"], decidedAt: "2026-03-01T00:00:00.000Z", supersedes: [d1.json.decision.id] });
     expect(d2.json.decision.author).toBe("writer");
-    expect(d2.json.superseded).toContain(d1.json.decision.id);
+    expect(d2.json.superseded).toEqual([d1.json.decision.id]);
     const list = await call("GET", "/api/v1/decisions?query=refund%20approvers", readKey);
-    expect(list.json[0].decision.id).toBe(d2.json.decision.id);
-    expect(list.json[0].chain.map((c: { id: string }) => c.id)).toEqual([d1.json.decision.id, d2.json.decision.id]);
+    const recorded = list.json.entries.filter((e: { type: string }) => e.type === "recorded");
+    expect(recorded.map((e: { id: string; status: string }) => [e.id, e.status])).toEqual([[d1.json.decision.id, "superseded"], [d2.json.decision.id, "accepted"]]);
     const then = await call("GET", "/api/v1/decisions?query=refund%20approvers&asOf=2026-02-01T00:00:00.000Z", readKey);
-    expect(then.json[0].decision.id).toBe(d1.json.decision.id);
+    expect(then.json.entries.filter((e: { type: string }) => e.type === "recorded").map((e: { id: string }) => e.id)).toEqual([d1.json.decision.id]);
+    expect((await call("GET", "/api/v1/decisions", readKey)).status).toBe(400);
 
     const up = await call("POST", "/api/v1/channel/files?filename=notes.md", writeKey, undefined, Buffer.from("# Approver notes\n\nThe second approver must be from finance.\n"));
     expect(up.status).toBe(200);

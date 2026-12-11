@@ -10,8 +10,8 @@ import type { Ledger } from "./ledger.js";
 
 /**
  * The interview channel: developers and maintainers post notes, decisions, attachments, links and
- * recordings; the ledger posts its own questions; confirmed answers become decisions with their
- * author. Every entry is an artifact in the project's channel source, so it is searchable and cited
+ * recordings; the channel asks about proposed decisions and gaps; confirmed answers become decisions
+ * with their author. Every entry is an artifact in the project's channel source, so it is searchable and cited
  * like anything else.
  */
 export interface ChannelPost {
@@ -38,7 +38,7 @@ export interface PostResult {
   decision?: Decision;
 }
 
-export type QuestionKind = "confirm-decision" | "supersession" | "gap";
+export type QuestionKind = "confirm-decision" | "gap";
 
 export interface Question {
   id: string;
@@ -142,9 +142,9 @@ export class Channel {
     return result;
   }
 
-  /** Open questions: low-confidence decisions, supersessions that need a person, and gaps. */
+  /** Open questions: decisions recorded as proposed, and gaps. */
   async questions(projectId: string, limit = 20, viewer?: Viewer): Promise<Question[]> {
-    const { store, ledger } = this.d;
+    const { store } = this.d;
     // Central mode: a question quoting a decision found in content the viewer may not read is not shown.
     const vis = new VisibilityCheck(store, viewer);
     const visible = async (...ds: Decision[]) => (await Promise.all(ds.map((d) => vis.decision(d)))).every(Boolean);
@@ -157,18 +157,13 @@ export class Channel {
       const where = await this.describeEvidence(d);
       out.push({ id, kind: "confirm-decision", text: `${where} says: "${d.statement}". Is this still in force?`, targets: [d.id], askedAt: d.recordedAt });
     }
-    for (const { newer, older } of await ledger.pendingSupersessions(projectId)) {
-      const id = stableId("q", newer.id, older.id, "supersede");
-      if ((await answered(id)) || !(await visible(newer, older))) continue;
-      out.push({ id, kind: "supersession", text: `On ${day(older.decidedAt)}: "${older.statement}". On ${day(newer.decidedAt)}: "${newer.statement}". Does the later one replace the earlier one?`, targets: [newer.id, older.id], askedAt: newer.recordedAt });
-    }
     out.push(...(await this.gaps(projectId, answered)));
     return out.sort((a, b) => b.askedAt.localeCompare(a.askedAt)).slice(0, limit);
   }
 
   /**
    * Answer a question. The answer is kept as a channel entry with its author. Yes/no settles a
-   * confirmation or a supersession; for a gap, the text becomes a decision on that scope.
+   * confirmation; for a gap, the text becomes a decision on that scope.
    */
   async answer(projectId: string, questionId: string, author: string, text: string, viewer?: Viewer): Promise<{ question: Question; outcome: string; decision?: Decision }> {
     const q = (await this.questions(projectId, 1000, viewer)).find((x) => x.id === questionId);
@@ -184,12 +179,6 @@ export class Channel {
     if (q.kind === "confirm-decision") {
       const r = await this.d.ledger.confirm(q.targets[0]!, yes, author);
       return { question: q, outcome: yes ? "accepted" : "rejected", ...(r ? { decision: r.decision } : {}) };
-    }
-    if (q.kind === "supersession") {
-      const [newer, older] = q.targets as [string, string];
-      if (yes) await this.d.ledger.supersede(newer, older, "human");
-      else await this.d.ledger.rejectSupersession(newer, older);
-      return { question: q, outcome: yes ? "superseded" : "kept both" };
     }
     const scope = q.targets.map((t) => t.split("|")[1]!).filter(Boolean);
     const segs = (await this.d.store.listSegmentsByArtifact((await this.d.store.findArtifact(projectId, (await this.source(projectId)).id, `answer:${q.id}`))!.id, false)).map((s) => s.id);

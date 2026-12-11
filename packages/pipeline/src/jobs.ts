@@ -4,7 +4,7 @@ import type { KnowledgeStore } from "@kg/store";
 export const PRIORITY = { interactive: 0, scheduled: 50, backfill: 100 } as const;
 
 /** Kinds that load a large model or run long media work; only one runs at a time on a laptop. */
-export const HEAVY_KINDS = new Set<JobKind>(["media", "extract-decisions", "reembed", "verify"]);
+export const HEAVY_KINDS = new Set<JobKind>(["media", "reembed", "verify"]);
 
 export type JobHandler = (job: Job, signal: AbortSignal) => Promise<void>;
 

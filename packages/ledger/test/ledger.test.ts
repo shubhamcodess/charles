@@ -30,7 +30,7 @@ async function add(source: Source, d: CanonicalDocument) {
   const run = await IngestRun.open(store, "p1");
   const r = await ingestor.ingest(run, source, d);
   await embedPending(store, m.embedder, "p1");
-  return ledger.scanSegments("p1", r.added);
+  return r;
 }
 
 beforeEach(async () => {
@@ -48,72 +48,104 @@ beforeEach(async () => {
     codeSymbol({ repo: "shop", kind: "class", fqn: "com.shop.OrderMailer", name: "OrderMailer", path: "src/OrderMailer.java", commit: "c1" }),
   ]));
   ingestor = new Ingestor(store);
-  ledger = new Ledger(store, m, { hints: [/^decision\s*:/i] });
+  ledger = new Ledger(store, m.embedder, { hints: [/^decision\s*:/i, /\bwe (have )?(decided|agreed)\b/i] });
 });
 
-describe("building the ledger", () => {
-  it("extracts a decision, resolves its scope in the lexicon and links its evidence", async () => {
-    const r = await add(wiki, doc("adr1", "adr", "ADR-1 Order events", "We decided to publish order events from OrderService to InventoryClient over Kafka because HTTP calls failed under load.", 300));
-    expect(r.decisions).toHaveLength(1);
-    const d = r.decisions[0]!;
-    expect(d.status).toBe("accepted");
-    expect(d.scope).toEqual(expect.arrayContaining(["OrderService", "InventoryClient"]));
-    expect(d.rationale).toMatch(/HTTP calls failed/);
-    expect(d.decidedAt).toBe(ago(300).slice(0, 10) + d.decidedAt.slice(10));
-    const affects = await store.linksFrom([d.id], ["AFFECTS"]);
-    expect(affects.length).toBe(2);
-    expect((await store.linksFrom([d.id], ["EVIDENCED_BY"]))[0]!.to).toBe(d.evidence[0]);
-    // Plain text with no decision language is not a candidate.
-    const none = await add(wiki, doc("faq", "page", "FAQ", "The office wifi password is printed at reception for visitors.", 10));
-    expect(none.candidates).toBe(0);
-  });
-
-  it("supersedes an older decision on the same scope, never deletes it, and ranks the current one first", async () => {
-    const first = (await add(wiki, doc("adr1", "adr", "ADR-1 Order events", "We decided to publish order events from OrderService to InventoryClient over Kafka.", 300))).decisions[0]!;
-    const second = await add(wiki, doc("adr2", "adr", "ADR-2 Order events", "We decided that OrderService no longer publishes order events to InventoryClient over Kafka; from now on it calls InventoryClient over HTTP.", 20));
-    expect(second.superseded).toBe(1);
-    const old = (await store.getDecision(first.id))!;
-    expect(old.status).toBe("superseded");
-    expect(old.supersededBy).toBe(second.decisions[0]!.id);
-    expect(old.validTo).toBe(second.decisions[0]!.decidedAt);
-    // Its evidence is demoted in retrieval.
-    const [seg] = await store.getSegments(old.evidence);
-    expect(seg!.priors?.refersToSuperseded).toBe(true);
-
-    const found = await ledger.find("p1", { query: "How does OrderService send order events to InventoryClient?" });
-    expect(found[0]!.decision.id).toBe(second.decisions[0]!.id);
-    expect(found.every((v) => v.decision.status === "accepted")).toBe(true);
-    expect(found[0]!.chain.map((c) => c.id)).toEqual([first.id, second.decisions[0]!.id]);
-    // As of a year ago, the first decision was the one in force.
-    const then = await ledger.find("p1", { query: "order events", asOf: ago(200) });
-    expect(then.map((v) => v.decision.id)).toEqual([first.id]);
-  });
-
-  it("asks instead of applying when the newer source has lower authority", async () => {
+describe("recording decisions", () => {
+  it("never extracts decisions from synced text", async () => {
     await add(wiki, doc("adr1", "adr", "ADR-1 Order events", "We decided to publish order events from OrderService to InventoryClient over Kafka.", 300));
-    const chat = await add(notes, doc("standup", "message", "Standup notes", "We agreed OrderService no longer publishes order events to InventoryClient over Kafka.", 5));
-    expect(chat.superseded).toBe(0);
-    expect(chat.pending).toBe(1);
-    const channel = new Channel({ store, ledger, workDir: await mkdtemp(join(tmpdir(), "kg-ch-")) });
-    const q = (await channel.questions("p1")).find((x) => x.kind === "supersession")!;
-    expect(q.text).toMatch(/Does the later one replace the earlier one/);
-    const res = await channel.answer("p1", q.id, "raj", "yes, Kafka was dropped in March");
-    expect(res.outcome).toBe("superseded");
-    expect((await channel.questions("p1")).some((x) => x.id === q.id)).toBe(false);
-    const [adr] = await store.listDecisions("p1", { status: ["superseded"] });
-    expect(adr!.statement).toMatch(/over Kafka/);
+    expect(await store.listDecisions("p1", {})).toEqual([]);
   });
 
-  it("marks a reverted decision and restores the one it had replaced", async () => {
-    const a = (await add(git, doc("c1", "commit", "Mail confirmations from OrderMailer", "Mail confirmations from OrderMailer\n\nFrom now on OrderMailer sends confirmation emails directly after payment.", 200))).decisions[0]!;
-    const b = (await add(git, doc("c2", "commit", "Move confirmations to the outbox", "Move confirmations to the outbox\n\nFrom now on OrderMailer no longer sends confirmation emails directly after payment; they go through the outbox instead.", 50))).decisions[0]!;
-    expect((await store.getDecision(a.id))!.status).toBe("superseded");
-    const r = await add(git, doc("c3", "commit", 'Revert "Move confirmations to the outbox"', 'Revert "Move confirmations to the outbox"\n\nThis reverts commit c2.', 10));
-    expect(r.reverted).toEqual([b.id]);
-    expect((await store.getDecision(b.id))!.status).toBe("reverted");
-    const restored = (await store.getDecision(a.id))!;
-    expect(restored.status).toBe("accepted");
-    expect(restored.supersededBy).toBeUndefined();
+  it("records a decision, resolves its scope in the lexicon and links its evidence", async () => {
+    const r = await add(wiki, doc("adr1", "adr", "ADR-1 Order events", "We decided to publish order events over Kafka.", 300));
+    const { decision: d } = await ledger.record("p1", { statement: "OrderService publishes order events to InventoryClient over Kafka.", author: "ana", rationale: "HTTP calls failed under load", evidence: r.added, decidedAt: ago(300) });
+    expect(d.status).toBe("accepted");
+    expect(d.origin).toBe("human");
+    expect(d.scope).toEqual(expect.arrayContaining(["OrderService", "InventoryClient"]));
+    expect((await store.linksFrom([d.id], ["AFFECTS"])).length).toBe(2);
+    expect((await store.linksFrom([d.id], ["EVIDENCED_BY"]))[0]!.to).toBe(r.added[0]);
+  });
+
+  it("replaces only what the recorder names, keeps the chain in decision order and lets a revert restore the step before", async () => {
+    const page = await add(wiki, doc("p0", "page", "OrderMailer design", "OrderMailer sends order emails through SES.", 200));
+    const d3 = (await ledger.record("p1", { statement: "OrderMailer sends order emails through Postmark.", author: "raj", decidedAt: ago(10) })).decision;
+    const d0 = (await ledger.record("p1", { statement: "OrderMailer sends order emails through SES.", author: "ana", decidedAt: ago(200), evidence: page.added })).decision;
+    // Unrelated decision on the same scope: not named, so not replaced.
+    const other = (await ledger.record("p1", { statement: "OrderMailer retries a failed send twice.", author: "ana", decidedAt: ago(150) })).decision;
+    expect((await store.getDecision(d0.id))!.status).toBe("accepted");
+    // Recorded out of order: the middle step arrives last and names both older and newer neighbours' predecessor.
+    await ledger.supersede(d3.id, d0.id);
+    const d1 = (await ledger.record("p1", { statement: "OrderMailer sends order emails through Mailgun.", author: "mia", decidedAt: ago(100), supersedes: [d0.id] })).decision;
+    const after = async (id: string) => (await store.getDecision(id))!;
+    expect((await after(d0.id)).supersededBy).toBe(d1.id);
+    expect((await after(d0.id)).validTo).toBe(d1.decidedAt);
+    expect((await after(d1.id)).supersededBy).toBe(d3.id);
+    expect((await after(d3.id)).status).toBe("accepted");
+    expect((await after(other.id)).status).toBe("accepted");
+    // The replaced decision's evidence is demoted in retrieval.
+    expect((await store.getSegments(page.added))[0]!.priors?.refersToSuperseded).toBe(true);
+
+    await ledger.revert(d3.id);
+    expect((await after(d3.id)).status).toBe("reverted");
+    expect((await after(d1.id)).status).toBe("accepted");
+    expect((await after(d0.id)).status).toBe("superseded");
+    await expect(ledger.record("p1", { statement: "x replaces nothing real", author: "a", supersedes: ["dec_missing"] })).rejects.toThrow(/dec_missing/);
+  });
+});
+
+describe("decisions timeline", () => {
+  it("returns every version of what was written, oldest first, with dates and decision wording, and lets the agent judge", async () => {
+    await add(wiki, doc("mail", "page", "OrderMailer provider", "We decided that OrderMailer sends order emails through SES.", 200));
+    // The same page edited later: the old text stays, marked with when it was replaced.
+    await add(wiki, doc("mail", "page", "OrderMailer provider", "We decided that OrderMailer sends order emails through Mailgun instead of SES.", 60));
+    await add(git, doc("c9", "commit", "OrderMailer: switch to Postmark", "Switch OrderMailer to Postmark for order emails.", 10, { commit: "c9" }));
+    await add(wiki, doc("faq", "page", "OrderMailer FAQ", "OrderMailer emails are logged for thirty days.", 30));
+    const rec = await ledger.record("p1", { statement: "OrderMailer sends order emails through Postmark.", author: "raj", decidedAt: ago(9) });
+    const ranker = new Ranker({ store, ...m });
+
+    const t = await ledger.timeline(ranker, "p1", { query: "Which provider does OrderMailer send order emails through?" });
+    expect(t.entries.map((e) => e.at)).toEqual([...t.entries.map((e) => e.at)].sort());
+    const texts = t.entries.map((e) => e.text);
+    const ses = t.entries.find((e) => e.text.includes("through SES."))!;
+    const mailgun = t.entries.find((e) => e.text.includes("Mailgun"))!;
+    expect(ses.replacedAt).toBe(mailgun.at);
+    expect(mailgun.replacedAt).toBeUndefined();
+    expect(ses.decisionWording && mailgun.decisionWording).toBe(true);
+    expect(t.entries.find((e) => e.kind === "commit")!.decisionWording).toBe(false);
+    expect(t.entries.find((e) => e.title === "OrderMailer FAQ")?.decisionWording ?? false).toBe(false);
+    expect(texts.indexOf(ses.text)).toBeLessThan(texts.indexOf(mailgun.text));
+    const recorded = t.entries.find((e) => e.type === "recorded")!;
+    expect(recorded.id).toBe(rec.decision.id);
+    expect(recorded.status).toBe("accepted");
+    expect(t.entries.at(-1)!.id).toBe(rec.decision.id);
+
+    // As things stood 100 days ago: only the SES text had been written.
+    const then = await ledger.timeline(ranker, "p1", { query: "OrderMailer order emails provider", asOf: ago(100) });
+    expect(then.entries.map((e) => e.text).some((x) => x.includes("Mailgun") || x.includes("Postmark"))).toBe(false);
+    await expect(ledger.timeline(ranker, "p1", {})).rejects.toThrow(/query or a scope/);
+  });
+
+  it("flags what was said in a meeting with the spoken cues, never text on screen", async () => {
+    const { loadPacks } = await import("@kg/connectors");
+    const packs = await loadPacks(join(__dirname, "..", "..", "..", "packs"));
+    const spoken = new Ledger(store, m.embedder, { hints: packs.decisionHints() });
+    const rec: Source = { ...wiki, id: "rec", kind: "folder", name: "recordings", route: "local" };
+    await store.upsertSource(rec);
+    const run = await IngestRun.open(store, "p1");
+    await ingestor.ingest(run, rec, {
+      externalId: "design-review.m4a", kind: "audio", title: "Design review", authors: [], updatedAt: ago(3),
+      blocks: [
+        { headingPath: ["Transcript", "0:00-0:40"], modality: "transcript", standalone: true, locator: { timeStart: 0, timeEnd: 40 }, text: "Asha: The payment retries are timing out under load and the queue keeps growing." },
+        { headingPath: ["Transcript", "0:40-1:30"], modality: "transcript", standalone: true, locator: { timeStart: 40, timeEnd: 90 }, text: "Ravi: Okay, let's go with Kafka for payment retries, it gives us replay." },
+        { headingPath: ["Screen", "1:35"], modality: "frame", standalone: true, locator: { timeStart: 95 }, text: "Slide: let's go with Kafka for payment retries and replay" },
+      ],
+    });
+    await embedPending(store, m.embedder, "p1");
+    const t = await spoken.timeline(new Ranker({ store, ...m }), "p1", { query: "payment retries Kafka" });
+    const segs = new Map((await store.getSegments(t.entries.map((e) => e.id))).map((x) => [x.id, x]));
+    const flagged = t.entries.filter((e) => e.decisionWording).map((e) => [segs.get(e.id)!.modality, segs.get(e.id)!.locator.timeStart]);
+    expect(flagged).toEqual([["transcript", 40]]);
   });
 });
 
@@ -137,9 +169,6 @@ describe("interview channel", () => {
     const [seg] = await store.listSegmentsByArtifact(rec.artifactId, false);
     expect(seg!.text).toMatch(/Raj: We agreed InventoryClient holds stock for ten minutes/);
     expect(seg!.locator.timeStart).toBe(2);
-    // The recording's decision language makes it a candidate for the ledger like any other text.
-    const scanned = await ledger.scanSegments("p1", [seg!.id]);
-    expect(scanned.decisions[0]!.scope).toContain("InventoryClient");
 
     const dec = await channel.post("p1", { author: "mia", text: "Stock holds are released by the sweeper every minute.", decision: true, scope: ["InventoryClient"] });
     expect(dec.decision!.author).toBe("mia");
@@ -151,7 +180,8 @@ describe("interview channel", () => {
   it("asks about proposed decisions and gaps, and turns confirmed answers into decisions", async () => {
     const dir = await mkdtemp(join(tmpdir(), "kg-ch-"));
     const channel = new Channel({ store, ledger, embedder: m.embedder, workDir: dir, gapMinArtifacts: 2 });
-    await add(wiki, doc("rfc", "page", "RFC: retries", "Proposed: we decided OrderService retries InventoryClient calls three times (draft, under discussion).", 40));
+    const rfc = await add(wiki, doc("rfc", "page", "RFC: retries", "Proposed: OrderService retries InventoryClient calls three times (draft, under discussion).", 40));
+    await ledger.record("p1", { statement: "OrderService retries InventoryClient calls three times.", author: "ana", status: "proposed", evidence: rfc.added });
     await add(wiki, doc("a", "page", "Order flow", "OrderMailer sends the confirmation email.", 30));
     await add(wiki, doc("b", "page", "Support FAQ", "Missing confirmation emails are resent by OrderMailer.", 20));
 
@@ -176,10 +206,12 @@ describe("interview channel", () => {
 });
 
 describe("history and retrieval", () => {
-  it("builds a dated timeline for code and lets current decisions reach ask_context", async () => {
-    await add(wiki, doc("adr1", "adr", "ADR-1 Order events", "We decided to publish order events from OrderService to InventoryClient over Kafka.", 300));
-    await add(wiki, doc("adr2", "adr", "ADR-2 Order events", "We decided that OrderService no longer publishes order events over Kafka; from now on it calls InventoryClient over HTTP.", 20));
+  it("builds a dated timeline for code and lets a replaced decision's evidence drop in ask_context", async () => {
+    const a1 = await add(wiki, doc("adr1", "adr", "ADR-1 Order events", "We decided to publish order events from OrderService to InventoryClient over Kafka.", 300));
+    const a2 = await add(wiki, doc("adr2", "adr", "ADR-2 Order events", "We decided that OrderService no longer publishes order events over Kafka; from now on it calls InventoryClient over HTTP.", 20));
     await add(git, doc("c9", "commit", "Call inventory over HTTP from OrderService", "Call inventory over HTTP from OrderService", 18));
+    const first = await ledger.record("p1", { statement: "OrderService publishes order events to InventoryClient over Kafka.", author: "ana", decidedAt: ago(300), evidence: a1.added });
+    await ledger.record("p1", { statement: "OrderService calls InventoryClient over HTTP.", author: "raj", decidedAt: ago(20), evidence: a2.added, supersedes: [first.decision.id] });
     const ranker = new Ranker({ store, ...m });
     const t = await history(store, ranker, "p1", { name: "OrderService" });
     expect(t.entries.map((e) => e.at)).toEqual([...t.entries.map((e) => e.at)].sort());
@@ -189,54 +221,5 @@ describe("history and retrieval", () => {
     const pack = await ranker.ask("p1", { question: "How does OrderService talk to InventoryClient?" });
     expect(pack.items[0]!.title).toBe("ADR-2 Order events");
     expect(pack.items.find((i) => i.title === "ADR-1 Order events")?.score ?? 0).toBeLessThan(pack.items[0]!.score);
-  });
-});
-
-describe("order and code changes", () => {
-  it("keeps a chain in decision order when pages arrive out of order, and a revert restores only the step before", async () => {
-    const v3 = await add(git, doc("c3", "commit", "OrderMailer: switch to Postmark", "We decided to switch OrderMailer from Mailgun to Postmark for order emails.", 10, { commit: "c3" }));
-    // A commit may replace a design page: it changed the code.
-    const v1 = await add(wiki, doc("p1", "page", "OrderMailer mail provider", "We decided to switch OrderMailer from SES to Mailgun for order emails.", 100));
-    const v0 = await add(wiki, doc("p0", "page", "OrderMailer design", "We decided that OrderMailer sends order emails through SES.", 200));
-    const [d0, d1, d3] = [v0.decisions[0]!, v1.decisions[0]!, v3.decisions[0]!];
-    const after = async (id: string) => (await store.getDecision(id))!;
-    expect((await after(d0.id)).supersededBy).toBe(d1.id);
-    expect((await after(d0.id)).validTo).toBe(d1.decidedAt);
-    expect((await after(d1.id)).supersededBy).toBe(d3.id);
-    expect((await after(d3.id)).status).toBe("accepted");
-    expect((await ledger.chain(d3.id)).map((c) => c.id)).toEqual([d0.id, d1.id, d3.id]);
-    const then = await ledger.find("p1", { query: "order email provider", asOf: ago(50) });
-    expect(then[0]!.decision.id).toBe(d1.id);
-
-    // The revert's message quotes the change; it is not read as a new decision.
-    const rv = await add(git, doc("c4", "commit", 'Revert "OrderMailer: switch to Postmark"', 'Revert "OrderMailer: switch to Postmark". We decided to switch OrderMailer from Mailgun to Postmark.', 2, { commit: "c4" }));
-    expect(rv.decisions).toHaveLength(0);
-    expect(rv.reverted).toEqual([d3.id]);
-    expect((await after(d1.id)).status).toBe("accepted");
-    expect((await after(d0.id)).status).toBe("superseded");
-    const now1 = await ledger.find("p1", { query: "order email provider" });
-    expect(now1.filter((v) => v.current).map((v) => v.decision.id)).toEqual([d1.id]);
-  });
-});
-
-describe("decisions said out loud", () => {
-  it("finds a decision in a meeting recording with the spoken cues, and never in screen text", async () => {
-    const { loadPacks } = await import("@kg/connectors");
-    const { findCandidates } = await import("../src/extract.js");
-    const packs = await loadPacks(join(__dirname, "..", "..", "..", "packs"));
-    const rec: Source = { ...wiki, id: "rec", kind: "folder", name: "recordings", route: "local" };
-    await store.upsertSource(rec);
-    const run = await IngestRun.open(store, "p1");
-    const r = await ingestor.ingest(run, rec, {
-      externalId: "design-review.m4a", kind: "audio", title: "Design review", authors: [], updatedAt: ago(3),
-      blocks: [
-        { headingPath: ["Transcript", "0:00-0:40"], modality: "transcript", standalone: true, locator: { timeStart: 0, timeEnd: 40 }, text: "Asha: The payment retries are timing out under load and the queue keeps growing." },
-        { headingPath: ["Transcript", "0:40-1:30"], modality: "transcript", standalone: true, locator: { timeStart: 40, timeEnd: 90 }, text: "Ravi: Okay, let's go with Kafka for payment retries, it gives us replay." },
-        { headingPath: ["Screen", "1:35"], modality: "frame", standalone: true, locator: { timeStart: 95 }, text: "Slide: let's go with Kafka for payment retries and replay" },
-      ],
-    });
-    const segs = await store.getSegments(r.added);
-    const found = await findCandidates(segs, m.decisions, packs.decisionHints());
-    expect(found.map((c) => [c.segment.modality, c.segment.locator.timeStart, c.hinted])).toEqual([["transcript", 40, true]]);
   });
 });

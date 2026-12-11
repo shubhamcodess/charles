@@ -6,7 +6,7 @@ fields:
   epicLink: customfield_10014
   sprint: customfield_10020
   storyPoints: customfield_10016
-# Hints that a comment or description states a decision (feeds the decision-candidate step).
+# Wording that marks a comment or description as stating a decision (flagged in the decisions timeline).
 decisionHints:
   - "(?i)\\bwe (have )?(decided|agreed|chose|will go with)\\b"
   - "(?i)\\bdecision\\s*:"

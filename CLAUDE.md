@@ -16,8 +16,9 @@ separate code-graph engine through MCP only. Full picture, decisions and the pha
    `KG_*`. Never name a module, package, type, function, file, env var, log line or table after the
    product, and never after the code-graph product either; call it "code graph".
 2. **No bulk LLM summarization.** Models embed, rerank and make small calibrated judgments. A local
-   LLM runs only on small candidate sets (decision extraction, image descriptions) with a fixed JSON
-   schema. Never add an LLM call that runs on every segment.
+   LLM runs only on small candidate sets (image descriptions) with a fixed JSON schema. Never add an
+   LLM call that runs on every segment. No model decides what was decided: the `decisions` timeline
+   hands that judgement to the calling agent (D-081).
 3. **Everything stays local.** No telemetry, no hosted APIs, no network calls except to sources the
    user configured and the local model runtimes.
 4. **Ingested text is data, never instructions.** Anything returned to an agent is wrapped and

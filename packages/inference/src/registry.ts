@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 
-export type ModelRole = "embed" | "rerank" | "rerank-visual" | "decide" | "vision" | "extract" | "transcribe" | "convert";
+export type ModelRole = "embed" | "rerank" | "rerank-visual" | "decide" | "vision" | "transcribe" | "convert";
 
 export interface RegisteredModel {
   id: string;

@@ -2,7 +2,6 @@ import type { Settings } from "@kg/config";
 import { fakeModelSuite, HashingEmbedder, SidecarMedia, SubtitleTranscriber } from "./fakes.js";
 import {
   LlamaCppReranker,
-  OllamaExtractor,
   OllamaVision,
   WorkerConverter,
   WorkerDecisionModel,
@@ -28,7 +27,6 @@ export function createModelSuite(settings: Settings): ModelSuite {
     converters: [new NativeConverter(), new WorkerConverter(w)],
     vision: new OllamaVision(inf.ollamaUrl, inf.visionModel, media),
     media,
-    extractor: new OllamaExtractor(inf.ollamaUrl, inf.extractModel),
   };
 }
 

@@ -23,7 +23,7 @@ models:
     runtime: llama.cpp
     license: Apache-2.0
     default: true
-    notes: GGUF through llama-server --rerank, or the worker's transformers path. Try the 4B on the 48 GB Mac.
+    notes: GGUF through llama-server --rerank, or the worker (MLX with a shared prefix cache on Apple silicon, else transformers; D-078). Try the 4B on the 48 GB Mac.
   - id: BAAI/bge-reranker-v2-m3
     role: rerank
     version: "1"
@@ -43,6 +43,12 @@ models:
     license: Apache-2.0
     default: true
     notes: Calibrated yes/no, choice and three-way verification. Classifier, not a ranker.
+  - id: MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli
+    role: decide
+    version: "b3546ea6"
+    runtime: worker
+    license: MIT
+    notes: NLI cross-encoder (D-077). Answers verify (supported / contradicted / insufficient) for the stale-fact check. KG_NLI_MODEL overrides it.
   - id: gemma4:e4b
     role: vision
     version: "1"
@@ -50,13 +56,6 @@ models:
     license: Gemma
     default: true
     notes: Diagram and slide descriptions with a fixed JSON schema only.
-  - id: gemma4:e4b
-    role: extract
-    version: "1"
-    runtime: ollama
-    license: Gemma
-    default: true
-    notes: Decision extraction on short candidates only. Gemma 4 12B is worth it during the first ingestion.
   - id: openai/whisper-large-v3-turbo
     role: transcribe
     version: "1"

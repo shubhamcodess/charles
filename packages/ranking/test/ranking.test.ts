@@ -119,6 +119,21 @@ describe("ask_context", () => {
     expect(pack.suggestions.length).toBeGreaterThan(0);
   });
 
+  it("asks the relevance gate only about results the reranker did not already pass", async () => {
+    const strong = (d: string) => d.includes("reserves stock");
+    const reranker = { model: "test/split", rerank: async (_q: string, docs: string[]) => docs.map((d) => (strong(d) ? 0.9 : 0.2)) };
+    const asked: string[] = [];
+    const base = new HeuristicDecisionModel();
+    const decisions = Object.assign(Object.create(base) as HeuristicDecisionModel, {
+      yesNo: async (q: string, passages: string[]) => { asked.push(...passages); return base.yesNo(q, passages); },
+    });
+    const r = new Ranker({ store, embedder, reranker, decisions });
+    const pack = await r.ask("p1", { question: "How does placeOrder reserve stock?" });
+    expect(pack.items.some((i) => i.title === "Order placement design")).toBe(true);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.some(strong)).toBe(false);
+  });
+
   it("flags evidence that mentions code for verification", async () => {
     const pack = await ranker.ask("p1", { question: "How does placeOrder reserve stock?" });
     expect(pack.items.find((i) => i.title === "Order placement design")!.needsVerification).toBe(true);

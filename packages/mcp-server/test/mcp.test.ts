@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { now } from "@kg/core";
 import { Admin } from "@kg/admin";
-import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, RuleExtractor } from "@kg/inference";
+import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker } from "@kg/inference";
 import { Channel, Ledger, Verifier } from "@kg/ledger";
 import { MemoryStore } from "@kg/store";
 import { StaticCodeGraph, codeSymbol, syncCodeRefs } from "@kg/linking";
@@ -56,7 +56,7 @@ beforeAll(async () => {
   await embedPending(store, embedder, project.id);
   shared = { store, projectId: project.id };
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
-  const ledger = new Ledger(store, { embedder, decisions: new HeuristicDecisionModel(), extractor: new RuleExtractor() });
+  const ledger = new Ledger(store, embedder, { hints: [/\bwe decided\b/i] });
   const channel = new Channel({ store, ledger, embedder, workDir: "/tmp" });
   const verifier = new Verifier({ store, codeGraphFor: async () => graph, decisions: new HeuristicDecisionModel() });
   http = createServer((req, res) => {
@@ -124,10 +124,16 @@ describe("MCP server", () => {
     expect(textOf(rec)).toContain("OrderService.placeOrder");
     const list = textOf(await c.callTool({ name: "decisions", arguments: { query: "stock reservation before payment" } }));
     expect(list).toContain(decId);
-    expect(list).toContain("(current)");
+    expect(list).toContain("recorded decision, accepted");
+    expect(list).toContain("You decide what holds now");
     expect(list).toContain("Rationale: Avoid charging");
+    expect(list).toContain("<source-content");
+    const replaced = await c.callTool({ name: "record", arguments: { kind: "decision", text: "OrderService.placeOrder reserves stock after payment is captured.", supersedes: [decId] } });
+    expect(textOf(replaced)).toContain(`superseded: ${decId}`);
+    expect(textOf(await c.callTool({ name: "decisions", arguments: { query: "stock reservation payment" } }))).toMatch(/recorded decision, superseded, superseded by dec_/);
+    expect((await c.callTool({ name: "decisions", arguments: {} })).isError).toBe(true);
     const hist = textOf(await c.callTool({ name: "history", arguments: { nodeId: "job9::method::com.shop.OrderService::placeOrder(Cart)" } }));
-    expect(hist).toContain("decision accepted");
+    expect(hist).toContain("decision superseded");
     expect(hist).toContain("Order design");
     const seg = /segment (seg_\w+)/.exec(textOf(await c.callTool({ name: "search_knowledge", arguments: { query: "Payments are captured" } })))![1]!;
     const linked = await c.callTool({ name: "record", arguments: { kind: "link", from: seg, to: "job9::method::com.shop.OrderService::placeOrder(Cart)", text: "capture follows placement" } });

@@ -1,4 +1,6 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,8 +12,8 @@ import {
   loadRegistry,
   markdownSections,
   NativeConverter,
+  OllamaVision,
   parseSubtitles,
-  RuleExtractor,
   SubtitleTranscriber,
   vectorIndexName,
 } from "../src/index.js";
@@ -29,20 +31,14 @@ describe("fakes", () => {
     const [hi, lo] = await new LexicalReranker().rerank("refund flow", ["The refund flow calls the ledger", "Deploying with helm"]);
     expect(hi!).toBeGreaterThan(lo!);
   });
-  it("decision model spots decisions and checks claims", async () => {
+  it("decision model judges relevance and checks claims", async () => {
     const d = new HeuristicDecisionModel();
-    const [p1, p2] = await d.yesNo("Does this state a decision, rule or agreement?", ["We decided to use the outbox table for all consumers.", "The weather was nice."]);
+    const [p1, p2] = await d.yesNo("Does this passage help answer: which table do consumers use?", ["All consumers use the outbox table.", "The weather was nice."]);
     expect(p1!).toBeGreaterThan(0.5);
     expect(p2!).toBeLessThan(0.5);
     expect((await d.verify("order service publishes order created", "the order service publishes order created events")).verdict).toBe("supported");
     expect((await d.verify("order service publishes order created", "the order service no longer publishes order created")).verdict).toBe("contradicted");
     expect((await d.choose("why was the refund retry originally introduced", ["how-it-works", "why-history", "who-owns"])).label).toBe("why-history");
-  });
-  it("rule extractor finds the decision sentence and rationale", async () => {
-    const r = await new RuleExtractor().extract<{ statement: string; rationale?: string; scope: string[] }>("", "Context first. We decided that payment-service must use idempotency keys. This is because retries duplicated charges.");
-    expect(r.statement).toMatch(/idempotency/);
-    expect(r.rationale).toMatch(/because/);
-    expect(r.scope).toContain("payment-service");
   });
 });
 
@@ -82,6 +78,28 @@ describe("native conversion", () => {
     const dir = mkdtempSync(join(tmpdir(), "kg-"));
     writeFileSync(join(dir, "kt.vtt"), vtt);
     expect(await new SubtitleTranscriber().transcribe(join(dir, "kt.mp4"))).toHaveLength(2);
+  });
+});
+
+describe("ollama vision", () => {
+  it("keeps the OCR text when the model's answer is cut off", async () => {
+    const server = createServer((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ message: { content: '{"kind":"slide","caption":"Rollout","labels":["Pune","Pune","Pu' } }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "kg-vision-"));
+      writeFileSync(join(dir, "slide.png"), "not really a png");
+      const media = { keyframes: async () => [], ocr: async () => "Rollout plan 1. Pune (first)", extractAudio: async (p: string) => p };
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const d = await new OllamaVision(url, "test", media as never).describe(join(dir, "slide.png"));
+      expect(d.kind).toBe("other");
+      expect(d.labels).toEqual([]);
+      expect(d.ocrText).toContain("Pune (first)");
+    } finally {
+      server.close();
+    }
   });
 });
 

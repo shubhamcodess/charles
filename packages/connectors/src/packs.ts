@@ -11,7 +11,7 @@ export interface AtlassianMcpPack {
 }
 export interface JiraPack { kind: "jira"; name: string; fields?: Record<string, string>; decisionHints?: string[] }
 export interface ConfluencePack { kind: "confluence"; name: string; decisionLabels?: string[]; decisionTitlePatterns?: string[]; designLabels?: string[]; decisionHints?: string[] }
-export interface CommitsPack { kind: "commits"; name: string; conventionalCommit?: string; revertPattern?: string; decisionHints?: string[] }
+export interface CommitsPack { kind: "commits"; name: string; conventionalCommit?: string; decisionHints?: string[] }
 /** Read-only Cypher per code relation for a paired code graph (see McpCodeGraph). */
 /** Spoken decision cues for transcripts. */
 export interface MeetingsPack { kind: "meetings"; name: string; decisionHints?: string[] }
@@ -24,7 +24,6 @@ export interface Packs {
   atlassianMcp(name: string): AtlassianToolMap | undefined;
   decisionHints(): RegExp[];
   /** The commits pack's revert pattern, when one is set. */
-  revertPattern(): RegExp | undefined;
   /** The commits pack's Conventional Commits pattern, when one is set. */
   conventionalCommit(): RegExp | undefined;
   /** Relation queries for the paired code graph, from the first code-graph pack. */
@@ -64,10 +63,6 @@ export function packsFrom(all: Pack[]): Packs {
     conventionalCommit() {
       const p = all.find((x): x is CommitsPack => x.kind === "commits" && !!x.conventionalCommit);
       return p?.conventionalCommit ? packRegex(p.conventionalCommit) : undefined;
-    },
-    revertPattern() {
-      const p = all.find((x): x is CommitsPack => x.kind === "commits" && !!x.revertPattern);
-      return p?.revertPattern ? packRegex(p.revertPattern) : undefined;
     },
   };
 }
