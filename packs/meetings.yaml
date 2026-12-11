@@ -1,0 +1,14 @@
+# Spoken decisions in meetings, interviews and recordings. Hints make a transcript moment a
+# decision candidate without the model; the decision model and the extractor still decide what it says.
+kind: meetings
+name: spoken
+decisionHints:
+  - "(?i)\\b(let'?s|we'?ll|we will|we are going to|we're going to) (go|stick) with\\b"
+  - "(?i)\\bso the decision is\\b"
+  - "(?i)\\b(we'?re|we are|everyone'?s|everyone is) agreed\\b"
+  - "(?i)\\bagreed[,.]? (then|so)\\b"
+  - "(?i)\\b(final|last) call\\b[^.]{0,40}\\b(is|will be)\\b"
+  - "(?i)\\bfrom now on\\b"
+  # Common in Hindi-English meetings, as Whisper writes it in Latin script.
+  - "(?i)\\b(yahi|yehi) (final|fix) (hai|karte hain)\\b"
+  - "(?i)\\b(chalo|theek hai)[,]? (yahi|ye) (karte hain|karenge)\\b"

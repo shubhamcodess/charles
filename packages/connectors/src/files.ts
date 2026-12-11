@@ -2,6 +2,7 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import { basename, extname, join, relative, sep } from "node:path";
 import type { ArtifactKind } from "@kg/core";
 import { htmlToMarkdown, markdownSections, type ConvertedDocument, type DocumentConverter } from "@kg/inference";
+import { diagramBlocks, parseDiagram } from "./diagrams.js";
 import type { DocumentBlock } from "./types.js";
 
 export const TEXT_EXTENSIONS = new Set(["md", "markdown", "txt", "text", "html", "htm", "adoc", "rst", "csv"]);
@@ -64,7 +65,15 @@ export function convertText(path: string, content: string): { title?: string; bl
     const parsed = markdownSections(md);
     return { title: parsed.title, blocks: blocksFromConverted(parsed) };
   }
-  if (DIAGRAM_EXTENSIONS.has(ext)) return { blocks: [{ headingPath: [], text: content, kind: "code", modality: "code" }] };
+  if (DIAGRAM_EXTENSIONS.has(ext)) {
+    // Parsed exactly into sentences; the source of text formats stays too, so a search for its syntax still finds it.
+    const name = path.split("/").pop() ?? path;
+    const model = parseDiagram(name, content);
+    const raw: DocumentBlock[] = ext === "drawio" ? [] : [{ headingPath: ["Source"], text: content, kind: "code", modality: "code" }];
+    if (!model || (!model.nodes.length && !model.edges.length)) return { blocks: raw.length ? raw : [{ headingPath: [], text: content, kind: "code", modality: "code" }] };
+    const title = model.title ?? name.replace(/\.[^.]+$/, "");
+    return { ...(model.title ? { title: model.title } : {}), blocks: [...diagramBlocks(model, title), ...raw] };
+  }
   return undefined;
 }
 

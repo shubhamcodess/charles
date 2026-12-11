@@ -1,11 +1,13 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { now, type Source } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { DocumentConverter, Embedder } from "@kg/inference";
-import { createConnector, GitConnector, silentLogger, type Connector, type ConnectorContext, type ConnectorLogger, type Packs } from "@kg/connectors";
+import { createConnector, GitConnector, silentLogger, type CanonicalDocument, type Connector, type ConnectorContext, type ConnectorLogger, type Packs } from "@kg/connectors";
 import { McpCodeGraph, McpToolCaller, SourceScanCodeGraph, syncCodeRefs, type CodeGraph } from "@kg/linking";
-import { Ingestor, IngestRun } from "./ingest.js";
+import { Ingestor, IngestRun, artifactIdFor, idScope } from "./ingest.js";
 import { embedPending } from "./embed.js";
+import { fileSha256, MediaExpander } from "./media.js";
 
 export const CODE_EXTENSIONS = new Set(["java", "kt", "kts", "scala", "ts", "tsx", "js", "jsx", "cs", "go", "py"]);
 
@@ -30,6 +32,13 @@ export interface SyncDeps {
   codeGraphFor?: (projectId: string) => Promise<CodeGraph | undefined>;
   /** Runs after embedding with the segments this sync added (the decision ledger uses it). Returns a count for the report. */
   afterIngest?: (projectId: string, segmentIds: string[], signal?: AbortSignal) => Promise<number>;
+  /** Reads images, recordings and videos. Without it, connectors skip media files. */
+  media?: MediaExpander;
+  /**
+   * Queue media work instead of doing it during the sync (the runtime queues a heavy "media" job,
+   * so a long recording never holds up text sources). Without it, media is expanded in line.
+   */
+  deferMedia?: (projectId: string, payload: { sourceId: string; doc: CanonicalDocument }) => Promise<void>;
 }
 
 export interface SyncReport {
@@ -46,6 +55,8 @@ export interface SyncReport {
   embedded: number;
   codeRefs?: { added: number; removed: number };
   decisions?: number;
+  /** Media files queued for the media job, or expanded in line. */
+  media?: { queued: number; expanded: number; unchanged: number };
   ms: number;
 }
 
@@ -71,8 +82,25 @@ export class SyncService {
       const codeRefs = await this.refreshCodeRefs(source, connector, ctx);
       const run = await IngestRun.open(store, source.projectId);
       const cursor = opts.full ? undefined : source.cursor;
+      const media = { queued: 0, expanded: 0, unchanged: 0 };
       for await (const event of connector.sync(ctx, cursor)) {
         if (opts.signal?.aborted) throw new Error("sync cancelled");
+        if (event.type === "document" && event.doc.mediaPath && this.deps.media) {
+          const state = await this.mediaState(source, event.doc);
+          if (state === "unchanged") {
+            run.stats.documents++;
+            run.stats.unchanged++;
+            media.unchanged++;
+          } else if (this.deps.deferMedia) {
+            await this.deps.deferMedia(source.projectId, { sourceId: source.id, doc: event.doc });
+            media.queued++;
+          } else {
+            const expanded = await this.deps.media.expand(event.doc, opts.signal);
+            await this.ingestor.ingest(run, source, expanded.doc);
+            media.expanded++;
+          }
+          continue;
+        }
         await this.ingestor.apply(run, source, event);
       }
       const terms = [...(codeRefs?.changedTerms ?? []), ...run.newTicketKeys];
@@ -80,9 +108,9 @@ export class SyncService {
       const latest = (await store.getSource(source.id)) ?? source;
       const { lastError: _e, ...rest } = latest;
       await store.upsertSource({ ...rest, lastSyncAt: now() });
-      const embedded = this.deps.embedder ? await embedPending(store, this.deps.embedder, source.projectId, { signal: opts.signal }) : 0;
+      const embedded = this.deps.embedder ? await embedPending(store, this.deps.embedder, source.projectId, { signal: opts.signal, ...(this.deps.media ? { dataDir: this.deps.media.d.dataDir } : {}) }) : 0;
       const decisions = this.deps.afterIngest && run.addedSegments.length ? await this.deps.afterIngest(source.projectId, run.addedSegments, opts.signal) : undefined;
-      return { sourceId, ...run.stats, relinked, embedded, ...(decisions !== undefined ? { decisions } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
+      return { sourceId, ...run.stats, relinked, embedded, ...(decisions !== undefined ? { decisions } : {}), ...(media.queued + media.expanded + media.unchanged ? { media } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
     } catch (e) {
       const latest = (await store.getSource(source.id)) ?? source;
       await store.upsertSource({ ...latest, lastError: String(e instanceof Error ? e.message : e).slice(0, 500) });
@@ -98,10 +126,39 @@ export class SyncService {
       updateSecret: source.credentialId ? (v) => secrets.updateSecret(source.credentialId!, v) : undefined,
       workDir: join(this.deps.mirrorsDir, source.id),
       converters: this.deps.converters,
+      ...(this.deps.media ? { media: { processor: this.deps.media.d.processor, transcriber: this.deps.media.d.transcriber, vision: this.deps.media.d.vision } } : {}),
       fetch: this.deps.fetch ?? fetch,
       log: this.deps.log ?? silentLogger,
       ...(signal ? { signal } : {}),
     };
+  }
+
+  /** A media file whose bytes match what is already ingested is not read again (transcription is expensive). */
+  private async mediaState(source: Source, doc: CanonicalDocument): Promise<"unchanged" | "changed"> {
+    const id = artifactIdFor(source.projectId, idScope(source.kind, source.id, source.root), doc.externalId);
+    const existing = await this.deps.store.getArtifact(id);
+    if (!existing || existing.status !== "live" || !existing.metadata?.["mediaSha"] || !doc.mediaPath) return "changed";
+    return existing.metadata["mediaSha"] === (await fileSha256(doc.mediaPath)) ? "unchanged" : "changed";
+  }
+
+  /** The media job: read one queued file and ingest it like any other document. */
+  async ingestMedia(sourceId: string, doc: CanonicalDocument, signal?: AbortSignal): Promise<SyncReport> {
+    const t0 = Date.now();
+    const { store } = this.deps;
+    if (!this.deps.media) throw new Error("no media models configured");
+    const source = await store.getSource(sourceId);
+    if (!source) throw new Error(`source not found: ${sourceId}`);
+    // The file may have changed or gone since it was queued; the next sync will see that.
+    if (!doc.mediaPath || !existsSync(doc.mediaPath)) return { sourceId, documents: 0, unchanged: 0, segmentsAdded: 0, segmentsKept: 0, segmentsRetracted: 0, tombstoned: 0, redactions: 0, links: 0, relinked: 0, embedded: 0, ms: Date.now() - t0 };
+    if ((await this.mediaState(source, doc)) === "unchanged") {
+      return { sourceId, documents: 1, unchanged: 1, segmentsAdded: 0, segmentsKept: 0, segmentsRetracted: 0, tombstoned: 0, redactions: 0, links: 0, relinked: 0, embedded: 0, media: { queued: 0, expanded: 0, unchanged: 1 }, ms: Date.now() - t0 };
+    }
+    const expanded = await this.deps.media.expand(doc, signal);
+    const run = await IngestRun.open(store, source.projectId);
+    await this.ingestor.ingest(run, source, expanded.doc);
+    const embedded = this.deps.embedder ? await embedPending(store, this.deps.embedder, source.projectId, { signal, dataDir: this.deps.media.d.dataDir }) : 0;
+    const decisions = this.deps.afterIngest && run.addedSegments.length ? await this.deps.afterIngest(source.projectId, run.addedSegments, signal) : undefined;
+    return { sourceId, ...run.stats, relinked: 0, embedded, ...(decisions !== undefined ? { decisions } : {}), media: { queued: 0, expanded: 1, unchanged: 0 }, ms: Date.now() - t0 };
   }
 
   /**

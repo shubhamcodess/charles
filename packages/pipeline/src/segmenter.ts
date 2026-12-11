@@ -20,6 +20,7 @@ export interface SegmentDraft {
   tokenCount: number;
   author?: string;
   at?: string;
+  blob?: string;
 }
 
 interface Piece {
@@ -30,6 +31,7 @@ interface Piece {
   standalone: boolean;
   author?: string;
   at?: string;
+  blob?: string;
 }
 
 const modalityOf = (b: DocumentBlock): Modality => b.modality ?? (b.kind === "table" ? "table" : b.kind === "code" ? "code" : "text");
@@ -46,7 +48,7 @@ export function segmentDocument(doc: Pick<CanonicalDocument, "title" | "blocks">
     const text = b.text.trim();
     if (!text) continue;
     const modality = modalityOf(b);
-    const base = { headingPath: b.headingPath, modality, locator: b.locator ?? {}, standalone: Boolean(b.standalone), author: b.author, at: b.at };
+    const base = { headingPath: b.headingPath, modality, locator: b.locator ?? {}, standalone: Boolean(b.standalone) || Boolean(b.blob), author: b.author, at: b.at, blob: b.blob };
     for (const t of split(text, modality, opts)) pieces.push({ ...base, text: t });
   }
   const merged = merge(pieces, opts);
@@ -56,7 +58,7 @@ export function segmentDocument(doc: Pick<CanonicalDocument, "title" | "blocks">
     return {
       ordinal: i, headingPath: p.headingPath, text: p.text, embedText, modality: p.modality, tokenCount: estimateTokens(p.text),
       locator: { ...p.locator, ...(p.headingPath.length ? { headingPath: p.headingPath } : {}) },
-      ...(p.author ? { author: p.author } : {}), ...(p.at ? { at: p.at } : {}),
+      ...(p.author ? { author: p.author } : {}), ...(p.at ? { at: p.at } : {}), ...(p.blob ? { blob: p.blob } : {}),
     };
   });
 }

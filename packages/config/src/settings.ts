@@ -24,6 +24,8 @@ export interface Settings {
     /** "real" talks to the runtimes above; "fake" uses deterministic in-process stand-ins (tests, CI). */
     mode: "real" | "fake";
   };
+  /** Images, recordings and videos. Off skips media files in folders and uploads. */
+  media: { enabled: boolean; language?: string };
   http: { host: string; port: number };
   /** Log every tool call (key id, tool, result ids) to dataDir/audit. */
   audit: boolean;
@@ -64,6 +66,8 @@ export function loadSettings(env: Env = process.env): Settings {
       extractModel: env.KG_EXTRACT_MODEL ?? "gemma4:e4b",
       mode,
     },
+    // Meetings mix English and Hindi, so the transcriber detects the language unless told otherwise.
+    media: { enabled: (env.KG_MEDIA ?? "on") !== "off", ...(env.KG_TRANSCRIBE_LANGUAGE ? { language: env.KG_TRANSCRIBE_LANGUAGE } : {}) },
     http: { host: env.KG_HTTP_HOST ?? "127.0.0.1", port: num(env, "KG_HTTP_PORT", 8790) },
     audit: (env.KG_AUDIT ?? "true") !== "false",
   };

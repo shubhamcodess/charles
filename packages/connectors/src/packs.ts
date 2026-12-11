@@ -13,9 +13,11 @@ export interface JiraPack { kind: "jira"; name: string; fields?: Record<string, 
 export interface ConfluencePack { kind: "confluence"; name: string; decisionLabels?: string[]; decisionTitlePatterns?: string[]; designLabels?: string[]; decisionHints?: string[] }
 export interface CommitsPack { kind: "commits"; name: string; conventionalCommit?: string; revertPattern?: string; decisionHints?: string[] }
 /** Read-only Cypher per code relation for a paired code graph (see McpCodeGraph). */
+/** Spoken decision cues for transcripts. */
+export interface MeetingsPack { kind: "meetings"; name: string; decisionHints?: string[] }
 export interface CodeGraphPack { kind: "code-graph"; name: string; relations?: Record<string, string> }
 
-export type Pack = AtlassianMcpPack | JiraPack | ConfluencePack | CommitsPack | CodeGraphPack;
+export type Pack = AtlassianMcpPack | JiraPack | ConfluencePack | CommitsPack | CodeGraphPack | MeetingsPack;
 
 export interface Packs {
   all: Pack[];

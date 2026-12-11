@@ -83,7 +83,8 @@ ports (interfaces), not adapters, except where it builds the wiring (cli, tests)
 
 - `pnpm eval` runs the golden questions in `eval/corpora/synthetic` and prints full vs baselines and
   ablations, then the 30 seeded decision chains (`eval/src/decisions.ts`), then the planted stale
-  facts and the snapshot round trip (`eval/src/drift.ts`). Run it before and after any ranking,
+  facts and the snapshot round trip (`eval/src/drift.ts`), then the media questions
+  (`eval/src/media.ts`). Run it before and after any ranking,
   ledger or verification change and keep `eval/test/harness.test.ts` green.
 - Verification only says `contradicted` on evidence (D-060). A new claim rule needs a true and a
   stale example in `packages/ledger/test/verify.test.ts`, and must not raise false alarms in the drift
@@ -92,6 +93,12 @@ ports (interfaces), not adapters, except where it builds the wiring (cli, tests)
   export for them. Keep that test when you add a record type.
 - `asOf` everywhere means valid time (D-051). Ledger changes keep chains linear (D-053): test arrival
   out of order whenever you touch supersession.
+- Media (D-066 to D-071): diagram files are parsed in `packages/connectors/src/diagrams.ts`; a new
+  arrow phrasing must keep "connects to" for arrows that claim nothing. Images, recordings and videos
+  are read by `MediaExpander` (`packages/pipeline/src/media.ts`) in the `media` job. Tests use the
+  sidecar fakes with `readFrom: "original"`; real models read the blob copy, because the worker only
+  opens files under the data directory. Blob paths are stored relative to the data directory and
+  resolved with `blobPath`, which refuses anything outside it.
 - HTTP routes never accept a local file path from a caller; channel files go through the upload
   route first (D-057).
 - Agents talking to the MCP server follow `skills/code-and-knowledge/SKILL.md`; update it when a tool

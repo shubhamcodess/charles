@@ -16,6 +16,8 @@ export interface DocumentBlock {
   at?: Instant;
   /** Hard boundary: never merge this block with its neighbours (comments, commits, review threads). */
   standalone?: boolean;
+  /** Blob (relative to the data directory) this block was read from: an image, or a video frame. */
+  blob?: string;
 }
 
 /** A reference from a document to something else, resolved by the pipeline. */
@@ -43,6 +45,8 @@ export interface CanonicalDocument {
   commit?: string;
   /** Media file on this machine (images, recordings), copied into the blob store by the pipeline. */
   mediaPath?: string;
+  /** Hash-addressed copy of the media file, relative to the data directory (set by the media step). */
+  blob?: string;
   /** Fields the route could not read in full; the pipeline lowers authority. */
   partialFields?: string[];
   metadata?: Record<string, unknown>;

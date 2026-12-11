@@ -1,3 +1,4 @@
+import { buildMoments, formatTime, momentText } from "@kg/pipeline";
 import { basename, extname } from "node:path";
 import { InputError, NotFoundError, newId, now, sha256, stableId, type Artifact, type Decision, type Instant, type Source } from "@kg/core";
 import type { DocumentConverter, Embedder, Transcriber } from "@kg/inference";
@@ -107,8 +108,13 @@ export class Channel {
     let kind: CanonicalDocument["kind"] = p.decision ? "decision-record" : "message";
     if (p.audio) {
       if (!this.d.transcriber) throw new InputError("no transcriber configured for recordings");
-      const pieces = await this.d.transcriber.transcribe(p.audio, {});
-      for (const x of pieces) blocks.push({ headingPath: ["Recording"], text: x.speaker ? `${x.speaker}: ${x.text}` : x.text, author: p.author, at, locator: { timeStart: x.start, timeEnd: x.end } });
+      const pieces = await this.d.transcriber.transcribe(p.audio, { diarize: true });
+      // The same 30 to 90 second moments as meeting recordings, so answers cite a point in the talk.
+      for (const mo of buildMoments(pieces)) {
+        const start = mo[0]!.start;
+        const end = mo[mo.length - 1]!.end;
+        blocks.push({ headingPath: ["Recording", `${formatTime(start)}-${formatTime(end)}`], text: momentText(mo), modality: "transcript", standalone: true, author: p.author, at, locator: { timeStart: start, timeEnd: end } });
+      }
       if (!p.text?.trim()) kind = "audio";
     }
     for (const url of p.links ?? []) {

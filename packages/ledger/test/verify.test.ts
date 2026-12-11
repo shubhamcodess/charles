@@ -128,3 +128,20 @@ describe("verification", () => {
     expect((await store.getSegments(["h"]))[0]?.verification).toBe("verified"); // the person's segment verdict still wins
   });
 });
+
+describe("arrows on diagrams", () => {
+  it("become claims that are checked like sentences in pages", async () => {
+    const { edgeSentence } = await import("@kg/connectors");
+    const idx = await CodeIndex.load(store, "p1");
+    const text = [
+      edgeSentence("OrderService", "PaymentClient", "calls charge()"),
+      edgeSentence("OrderService", "Kafka", "publishes topic orders.placed.v2"),
+      edgeSentence("OrderService", "OrdersDb", "owns"),
+    ].join("\n");
+    const claims = extractClaims({ ...seg("d1", text), kind: "diagram" }, idx);
+    expect(claims.filter((c) => c.predicate === "calls").map((c) => c.object)).toContain(sym.pay.symbolKey);
+    expect(claims.find((c) => c.predicate === "publishes-to")?.object).toBe("orders.placed.v2");
+    // "connects to" makes no relational claim.
+    expect(claims.filter((c) => c.predicate !== "exists" && c.text?.includes("OrdersDb"))).toHaveLength(0);
+  });
+});

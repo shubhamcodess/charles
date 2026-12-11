@@ -1,6 +1,7 @@
 export * from "./types.js";
 export * from "./http.js";
 export * from "./files.js";
+export * from "./diagrams.js";
 export * from "./folder.js";
 export * from "./git.js";
 export * from "./github.js";

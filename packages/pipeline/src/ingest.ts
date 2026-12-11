@@ -122,7 +122,7 @@ export class Ingestor {
     const doc = this.redact(run, raw);
     const scope = idScope(source.kind, source.id, source.root);
     const artifactId = artifactIdFor(run.projectId, scope, doc.externalId);
-    const contentHash = sha256(JSON.stringify({ t: doc.title, k: doc.kind, u: doc.url, b: doc.blocks.map((b) => [b.headingPath, b.text, b.locator ?? null]), r: doc.references ?? [], a: doc.acl ?? [] }));
+    const contentHash = sha256(JSON.stringify({ t: doc.title, k: doc.kind, u: doc.url, b: doc.blocks.map((b) => [b.headingPath, b.text, b.locator ?? null]), r: doc.references ?? [], a: doc.acl ?? [], ...(doc.blob ? { m: doc.blob } : {}) }));
     const existing = await this.store.getArtifact(artifactId);
     if (existing && existing.contentHash === contentHash && existing.status === "live") {
       run.stats.unchanged++;
@@ -136,7 +136,7 @@ export class Ingestor {
       id: artifactId, projectId: run.projectId, sourceId: source.id, kind: doc.kind, externalId: doc.externalId, title: doc.title, authors: doc.authors,
       version: (existing?.version ?? 0) + 1, contentHash, status: "live", authority, recordedAt: at,
       ...(doc.url ? { url: doc.url } : {}), ...(doc.createdAt ? { createdAt: doc.createdAt } : {}), ...(doc.updatedAt ? { updatedAt: doc.updatedAt } : {}),
-      ...(doc.acl?.length ? { acl: doc.acl } : {}), ...(doc.repo ? { repo: doc.repo } : {}),
+      ...(doc.acl?.length ? { acl: doc.acl } : {}), ...(doc.repo ? { repo: doc.repo } : {}), ...(doc.blob ? { blob: doc.blob } : {}),
       metadata: { ...(doc.metadata ?? {}), ...(partial.length ? { partialFields: partial } : {}), ...(doc.commit ? { commit: doc.commit } : {}) },
     };
     await this.store.upsertArtifact(artifact);
@@ -158,7 +158,7 @@ export class Ingestor {
         locator: { ...d.locator, ...(doc.commit && !d.locator.commit && doc.kind !== "commit" ? { commit: doc.commit } : {}) },
         contentHash: h, tokenCount: d.tokenCount, authority, status: "live", verification: old?.verification ?? "unverified",
         validFrom: old?.validFrom ?? d.at ?? validFrom, validTo: FOREVER, recordedAt: old?.recordedAt ?? at, recordEnd: FOREVER,
-        ...(old?.verifiedAt ? { verifiedAt: old.verifiedAt } : {}), ...(old?.priors ? { priors: old.priors } : {}), ...(doc.repo ? { repo: doc.repo } : {}),
+        ...(old?.verifiedAt ? { verifiedAt: old.verifiedAt } : {}), ...(old?.priors ? { priors: old.priors } : {}), ...(doc.repo ? { repo: doc.repo } : {}), ...(d.blob ? { blob: d.blob } : {}),
       };
     });
     const nextIds = new Set(next.map((s) => s.id));

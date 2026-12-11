@@ -44,7 +44,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 1 | MVP, text only | Built and green with fakes; real-model checks, link audit and latency pending (Mac) |
 | 2 | Decision ledger and interview channel | Built and green with fakes; real-model exit test pending (Mac) |
 | 3 | Verification and agentic retrieval | Built and green with fakes; real behaviour check and the code-graph relation queries pending (Mac) |
-| 4 | Images, then audio and video | Not started |
+| 4 | Images, then audio and video | Built and green with fakes; vision, Whisper with diarization, keyframes and the 10-point exit test pending (Mac) |
 | 5 | Scale and team use | Not started |
 | 6 | User interface | Blocked on design references from Shubham |
 
@@ -233,6 +233,39 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
 - **D-065 · 2026-12-11 · Verification never crosses projects.** The verifier drops segment ids of other
   projects before reading them; REST `verify` answers 404 for them.
 
+### Built in Phase 4
+
+- **D-066 · 2026-12-11 · Diagram files are parsed, not looked at.** draw.io (plain and compressed
+  pages), PlantUML and Mermaid become nodes and edges with no model. Each arrow becomes a sentence.
+  Only an arrow whose label says how the parts talk becomes a checkable claim: an HTTP method and path
+  or a call word gives "A calls B", a publish or consume word with a topic gives a topic claim.
+  Any other arrow is written "A connects to B (label)", which claims nothing, because a bare arrow can
+  mean data flow, dependency or ownership. Text formats keep their source as a code block; draw.io XML
+  is dropped.
+- **D-067 · 2026-12-11 · Media files are copied into a hash-addressed blob store**
+  (`<data>/blobs/sha256/ab/<sha>.<ext>`, stored relative to the data directory) and read by a heavy
+  `media` job, so a long recording never holds up a text sync. A file whose bytes match the ingested
+  copy is never read again. The perception worker reads the stored copy, because it only opens files
+  under the data directory. `KG_MEDIA=off` skips media; `KG_TRANSCRIBE_LANGUAGE` pins a language
+  (unset by default, so English-and-Hindi meetings are detected).
+- **D-068 · 2026-12-11 · Recordings become moments of 30 to 90 seconds**, cut at a change of speaker or
+  a pause of 2 s once 30 s long, always by 90 s; a short tail joins the moment before. One moment is
+  one segment (modality `transcript`) with its start and end, so an answer cites a point in the talk.
+  The interview channel uses the same moments.
+- **D-069 · 2026-12-11 · Pictures and video frames.** A picture gets the vision model's fixed-schema
+  description, its labels, its arrows as sentences (D-066) and its OCR text, as one `image` segment
+  linked to its blob. In a video, keyframes within 6 bits of perceptual hash of a kept frame are
+  dropped; slides, diagrams and charts get a description, screenshots only their text, photos and
+  unreadable frames nothing. Frames are `frame` segments at their time, in recording order with the
+  transcript. With the data directory known, image and frame segments are embedded with their
+  picture for embedders that take one.
+- **D-070 · 2026-12-11 · Decisions said out loud.** Transcript moments go through the same decision
+  pass as text; pictures and screen text do not. `packs/meetings.yaml` adds spoken cues ("let's go
+  with", "so the decision is", "we're agreed", and a few Hindi-English phrasings as Whisper may write
+  them; those are unconfirmed).
+- **D-071 · 2026-12-11 · Citations of recordings carry the time**, and a web link gets `#t=<seconds>`
+  so it opens at the moment.
+
 ## 4. Architecture
 
 ```
@@ -362,12 +395,14 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 4 — Images, then audio and video
 
-- [ ] Diagrams as source (draw.io, PlantUML, Mermaid) parsed exactly
-- [ ] Images: OCR + vision description (fixed schema) + image embedding; diagram labels linked to code; arrows → claims
-- [ ] Audio: VAD + Whisper + diarization → moments (30–90 s)
-- [ ] Video: keyframes on scene/slide change, pHash de-dup, OCR on screen shares, captions only for slides/diagrams, deep links to timestamps
-- [ ] Decision candidates from transcripts
+- [x] Diagrams as source (draw.io, PlantUML, Mermaid) parsed exactly (D-066)
+- [x] Images: OCR + vision description (fixed schema) + image embedding; diagram labels linked to code; arrows → claims (D-069; labels link through the lexicon like any text)
+- [x] Audio: VAD + Whisper + diarization → moments (30–90 s) (D-068; VAD and diarization run in the worker, checked on the Mac)
+- [x] Video: keyframes on scene/slide change, pHash de-dup, OCR on screen shares, captions only for slides/diagrams, deep links to timestamps (D-069, D-071)
+- [x] Decision candidates from transcripts (D-070)
+- [x] Exit check with fake models: every medium read, meeting answers cited at the right moment (§6)
 - [ ] Exit test: diagram and meeting questions within 10 points of text questions **(Mac)**
+- [ ] Whisper diarization on an English-plus-Hindi meeting, and the Hindi decision cues **(Mac)**
 
 ### Phase 5 — Scale and team use
 
@@ -425,6 +460,24 @@ written in the shapes the claim rules know, so this checks the mechanics of the 
 | stale page above the current one in `ask_context` | 30/40 without the code check, 5/40 with it |
 | retrieval scores after a snapshot round trip | identical (nDCG@10 0.860 → 0.860) |
 
+Phase 4 exit check with fake models (a generated folder of 12 services, each with a design page, a
+diagram file in Mermaid, PlantUML or draw.io, an architecture picture and a three-minute meeting, each
+holding one fact the others do not; read through the real folder sync and media step; same machine and
+date). The stand-ins read pictures from sidecar files and recordings from subtitles, so this checks
+parsing, moments, citations and ranking of media segments, not the vision or speech models:
+
+| group | nDCG@10 | recall@5 | gap to text |
+|---|---|---|---|
+| text | 1.000 | 1.000 | |
+| diagram | 1.000 | 1.000 | 0.000 |
+| picture | 1.000 | 1.000 | 0.000 |
+| meeting | 0.631 | 1.000 | 0.369 |
+
+Every meeting answer was found in the right moment and cited with its time (12/12). Meetings land
+second or third: the stand-in reranker scores the moment only a little above the design page, and the
+recording's authority (0.35 against 0.7) tips it. Not tuned against fakes; the Mac run with the real
+reranker decides whether recording authority needs to change for questions about what was agreed.
+
 ## 7. Needs a real-model run on the Mac
 
 This build environment cannot reach Hugging Face or Ollama, so these are built against fakes and
@@ -449,6 +502,11 @@ must be run once on the MacBook Pro:
   run `kg verify <project> --all` on a paired project and spot-check twenty drifted segments.
 - Phase 3 behaviour check with the real Decision Maker, including changed numbers, and its
   contradiction threshold (0.7).
+- Phase 4 with real models: Gemma vision on real architecture pictures and slides (fixed schema),
+  OCR, PySceneDetect keyframes and the 6-bit hash threshold on a screen recording, Whisper with
+  diarization on an English-plus-Hindi meeting (and whether the Hindi cues in `packs/meetings.yaml`
+  match what it writes), then `pnpm eval` for the 10-point media check. If meetings still trail, look
+  at recording authority (0.35) for questions about what was agreed.
 
 ## 8. Open questions
 
@@ -467,3 +525,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · `pnpm bench` laptop benchmark script.
 - 2026-12-11 · Phase 2: decision ledger, interview channel, history timeline; `decisions`, `history`, `conventions`, `record` MCP tools; REST and CLI for decisions and the channel; ledger runs after sync; valid-time `asOf` (D-051 to D-058); decision-chain exit test green with fakes.
 - 2026-12-11 · Phase 3: rule-based claims, verifier with per-commit cache, lazy check and retry in `ask_context`, `verify` and `feedback` MCP tools, REST and CLI verification, `@kg/snapshot` export/import with `kg snapshot` (D-059 to D-065); planted-stale-fact and snapshot exit tests green with fakes.
+- 2026-12-11 · Phase 4: diagram parsing (draw.io, PlantUML, Mermaid), blob store, `media` job with moments, keyframe de-dup and picture descriptions, spoken decision cues, timed citations with `#t=` (D-066 to D-071); media exit check green with fakes.

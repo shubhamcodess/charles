@@ -7,7 +7,8 @@ import { createModelSuite, type ModelSuite } from "@kg/inference";
 import { MemoryStore, Neo4jStore, type KnowledgeStore } from "@kg/store";
 import { loadPacks, type Packs } from "@kg/connectors";
 import { Admin } from "@kg/admin";
-import { JobRunner, SyncService, embedPending } from "@kg/pipeline";
+import { JobRunner, MediaExpander, PRIORITY, SyncService, embedPending } from "@kg/pipeline";
+import type { CanonicalDocument } from "@kg/connectors";
 import { Ranker } from "@kg/ranking";
 import { Channel, Ledger, Verifier, extractAndStoreClaims } from "@kg/ledger";
 import type { ToolContext } from "@kg/mcp-server";
@@ -70,8 +71,14 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
   const packs = await loadPacks(packsDir());
   const revertPattern = packs.revertPattern();
   const ledger = new Ledger(store, { embedder: models.embedder, decisions: models.decisions, extractor: models.extractor }, { hints: packs.decisionHints(), ...(revertPattern ? { revertPattern } : {}) });
+  const media = settings.media.enabled
+    ? new MediaExpander({ processor: models.media, transcriber: models.transcriber, vision: models.vision, dataDir: settings.dataDir, workDir: join(settings.dataDir, "media-work"), readFrom: settings.inference.mode === "fake" ? "original" : "blob", ...(settings.media.language ? { language: settings.media.language } : {}) })
+    : undefined;
+  // eslint-disable-next-line prefer-const
+  let jobs: JobRunner;
   const sync: SyncService = new SyncService({
     store, secrets: admin, packs, converters: models.converters, embedder: models.embedder, mirrorsDir: paths.mirrors,
+    ...(media ? { media, deferMedia: async (projectId: string, payload: { sourceId: string; doc: CanonicalDocument }) => void (await jobs.enqueue(projectId, "media", payload, PRIORITY.backfill)) } : {}),
     // New segments are scanned for decisions once they are embedded, and their claims about code are
     // extracted (cheap, rule-based). Checking the claims happens lazily, when a result is about to be served.
     afterIngest: async (projectId, segmentIds) => {
@@ -85,14 +92,19 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
     verify: async (projectId, segmentIds, deadline) => verifier.verifySegments(projectId, segmentIds, { deadline }),
   });
   const channel = new Channel({ store, ledger, embedder: models.embedder, transcriber: models.transcriber, converters: models.converters, workDir: paths.channel });
-  const jobs = new JobRunner(store, { log: (msg, data) => console.error(`[jobs] ${msg} ${JSON.stringify(data ?? {})}`) });
+  jobs = new JobRunner(store, { log: (msg, data) => console.error(`[jobs] ${msg} ${JSON.stringify(data ?? {})}`) });
   jobs.on("sync-source", async (job, signal) => {
     await sync.syncSource(job.payload["sourceId"] as string, { signal, full: !!job.payload["full"] });
     ranker.invalidate(job.projectId);
   });
+  // Images, recordings and videos found by a sync: transcribe, read and describe, then ingest.
+  jobs.on("media", async (job, signal) => {
+    await sync.ingestMedia(job.payload["sourceId"] as string, job.payload["doc"] as CanonicalDocument, signal);
+    ranker.invalidate(job.projectId);
+  });
   // After a snapshot import made with another embedding model: embed what has no vector for ours.
   jobs.on("reembed", async (job, signal) => {
-    await embedPending(store, models.embedder, job.projectId, { signal });
+    await embedPending(store, models.embedder, job.projectId, { signal, dataDir: settings.dataDir });
     ranker.invalidate(job.projectId);
   });
   jobs.on("verify", async (job) => {

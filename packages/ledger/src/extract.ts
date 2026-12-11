@@ -5,7 +5,9 @@ import type { Lexicon, LexiconEntry } from "@kg/linking";
 /** The yes/no question asked of every segment. Only a few percent should pass. */
 export const DECISION_QUESTION = "Does this passage state a decision, rule or agreement?";
 
-const SKIP_KINDS = new Set(["symbol-card", "image", "video"]);
+const SKIP_KINDS = new Set(["symbol-card", "image"]);
+/** Pictures and screen text rarely state a decision; what was said in a meeting often does. */
+const SKIP_MODALITIES = new Set(["image", "frame"]);
 
 export interface Candidate {
   segment: Segment;
@@ -15,7 +17,7 @@ export interface Candidate {
 
 /** Cheap pass over segments: the decision model's yes/no, or a source-pack hint (ADR template, decision macro). */
 export async function findCandidates(segments: Segment[], decisions: DecisionModel, hints: RegExp[], threshold = 0.5): Promise<Candidate[]> {
-  const pool = segments.filter((s) => !SKIP_KINDS.has(s.kind) && s.status === "live" && s.text.split(/\s+/).length >= 6);
+  const pool = segments.filter((s) => !SKIP_KINDS.has(s.kind) && !SKIP_MODALITIES.has(s.modality) && s.status === "live" && s.text.split(/\s+/).length >= 6);
   const out: Candidate[] = [];
   for (let i = 0; i < pool.length; i += 32) {
     const batch = pool.slice(i, i + 32);

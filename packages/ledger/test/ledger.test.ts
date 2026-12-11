@@ -218,3 +218,25 @@ describe("order and code changes", () => {
     expect(now1.filter((v) => v.current).map((v) => v.decision.id)).toEqual([d1.id]);
   });
 });
+
+describe("decisions said out loud", () => {
+  it("finds a decision in a meeting recording with the spoken cues, and never in screen text", async () => {
+    const { loadPacks } = await import("@kg/connectors");
+    const { findCandidates } = await import("../src/extract.js");
+    const packs = await loadPacks(join(__dirname, "..", "..", "..", "packs"));
+    const rec: Source = { ...wiki, id: "rec", kind: "folder", name: "recordings", route: "local" };
+    await store.upsertSource(rec);
+    const run = await IngestRun.open(store, "p1");
+    const r = await ingestor.ingest(run, rec, {
+      externalId: "design-review.m4a", kind: "audio", title: "Design review", authors: [], updatedAt: ago(3),
+      blocks: [
+        { headingPath: ["Transcript", "0:00-0:40"], modality: "transcript", standalone: true, locator: { timeStart: 0, timeEnd: 40 }, text: "Asha: The payment retries are timing out under load and the queue keeps growing." },
+        { headingPath: ["Transcript", "0:40-1:30"], modality: "transcript", standalone: true, locator: { timeStart: 40, timeEnd: 90 }, text: "Ravi: Okay, let's go with Kafka for payment retries, it gives us replay." },
+        { headingPath: ["Screen", "1:35"], modality: "frame", standalone: true, locator: { timeStart: 95 }, text: "Slide: let's go with Kafka for payment retries and replay" },
+      ],
+    });
+    const segs = await store.getSegments(r.added);
+    const found = await findCandidates(segs, m.decisions, packs.decisionHints());
+    expect(found.map((c) => [c.segment.modality, c.segment.locator.timeStart, c.hinted])).toEqual([["transcript", 40, true]]);
+  });
+});

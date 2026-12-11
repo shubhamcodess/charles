@@ -690,14 +690,22 @@ function citation(a: Artifact, s: Segment): string {
   const where: string[] = [];
   if (s.locator.headingPath?.length) where.push(s.locator.headingPath.join(" > "));
   if (s.locator.path) where.push(`${s.locator.path}${s.locator.lineStart ? `:${s.locator.lineStart}` : ""}`);
-  if (s.locator.timeStart !== undefined) where.push(`${fmtTime(s.locator.timeStart)}-${fmtTime(s.locator.timeEnd ?? s.locator.timeStart)}`);
+  if (s.locator.timeStart !== undefined) {
+    const t = s.locator.timeEnd !== undefined && s.locator.timeEnd !== s.locator.timeStart ? `${fmtTime(s.locator.timeStart)}-${fmtTime(s.locator.timeEnd)}` : fmtTime(s.locator.timeStart);
+    // Media headings already carry the time ("Transcript > 1:15-2:05").
+    if (!where.some((w) => w.includes(t))) where.push(t);
+  }
   if (s.locator.page) where.push(`page ${s.locator.page}`);
-  return `${a.title}${where.length ? ` (${where.join(", ")})` : ""}${a.url ? ` ${a.url}` : ""}`;
+  // A recording's link opens at the moment cited (media fragment), when the link is a plain web address.
+  const url = a.url && s.locator.timeStart !== undefined && /^https?:\/\//.test(a.url) && !a.url.includes("#") ? `${a.url}#t=${Math.floor(s.locator.timeStart)}` : a.url;
+  return `${a.title}${where.length ? ` (${where.join(", ")})` : ""}${url ? ` ${url}` : ""}`;
 }
 
 function fmtTime(sec: number): string {
-  const m = Math.floor(sec / 60);
-  return `${m}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const r = String(Math.floor(sec % 60)).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
 }
 
 const round = (x: number) => Math.round(x * 1000) / 1000;

@@ -147,3 +147,26 @@ describe("search_knowledge", () => {
     expect(onlyIssues.items.every((i) => i.kind === "issue")).toBe(true);
   });
 });
+
+describe("recordings", () => {
+  it("cites the moment and links to it", async () => {
+    const s = new MemoryStore();
+    await s.init();
+    await s.upsertOrganization({ id: "o", name: "o", createdAt: now() });
+    await s.upsertProject({ id: "p9", organizationId: "o", name: "Calls", createdAt: now() });
+    const src: Source = { id: "rec", projectId: "p9", kind: "folder", name: "recordings", route: "local", root: {}, schedule: "manual", createdAt: now() };
+    await s.upsertSource(src);
+    const run = await IngestRun.open(s, "p9");
+    await new Ingestor(s).ingest(run, src, {
+      externalId: "review.mp4", kind: "video", title: "Design review", url: "https://media.example.test/review.mp4", authors: [], updatedAt: ago(2),
+      blocks: [
+        { headingPath: ["Transcript", "0:00-0:40"], modality: "transcript", standalone: true, locator: { timeStart: 0, timeEnd: 40 }, text: "Asha: the dashboard colours need another pass before the demo." },
+        { headingPath: ["Transcript", "1:15-2:05"], modality: "transcript", standalone: true, locator: { timeStart: 75.4, timeEnd: 125 }, text: "Ravi: payment retries go through Kafka so we can replay them after an outage." },
+      ],
+    });
+    await embedPending(s, embedder, "p9");
+    const r = new Ranker({ store: s, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
+    const pack = await r.ask("p9", { question: "How are payment retries replayed after an outage?", budgetTokens: 800 });
+    expect(pack.items[0]!.citation).toBe("Design review (Transcript > 1:15-2:05) https://media.example.test/review.mp4#t=75");
+  });
+});

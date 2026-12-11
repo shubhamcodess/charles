@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeModelSuite } from "@kg/inference";
 import { MemoryStore } from "@kg/store";
-import { driftRoundTrip, evaluate, evaluateDecisionChains, evaluateDrift, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank, snapshotRoundTrip } from "../src/index.js";
+import { driftRoundTrip, evaluate, evaluateDecisionChains, evaluateDrift, evaluateMedia, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank, snapshotRoundTrip } from "../src/index.js";
 
 describe("metrics", () => {
   const rel = { a: 2, b: 1 };
@@ -61,4 +61,21 @@ describe("planted stale facts and snapshots (Phase 3 exit test with fake models)
     expect(d.after.detection).toBe(d.before.detection);
     expect(d.after.falseAlarms).toBe(d.before.falseAlarms);
   });
+});
+
+describe("diagrams, pictures and meetings (Phase 4 exit check with fake models)", () => {
+  it("reads every medium and cites meetings at the moment the answer was said", async () => {
+    const r = await evaluateMedia(new MemoryStore(), fakeModelSuite(256), { services: 8 });
+    const g = Object.fromEntries(r.groups.map((x) => [x.group, x]));
+    // Diagrams and pictures: parsed or described, then found like pages.
+    expect(g["diagram"]!.gap).toBeLessThanOrEqual(0.1);
+    expect(g["image"]!.gap).toBeLessThanOrEqual(0.1);
+    // Meetings: the right recording is in the top five and its hit covers the answer's second.
+    // How high it ranks against pages depends on the real reranker, so the 10-point check waits for the Mac.
+    expect(g["meeting"]!.recall5).toBe(1);
+    expect(r.momentHits).toBe(r.meetingQuestions);
+    expect(r.timedCitations).toBe(r.meetingQuestions);
+    expect(r.segments.image).toBe(8);
+    expect(r.segments.transcript).toBeGreaterThanOrEqual(8 * 3);
+  }, 30_000);
 });

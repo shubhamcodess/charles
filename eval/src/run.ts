@@ -1,7 +1,7 @@
 /**
  * Run the evaluation harness: `pnpm eval [corpusDir] [--out report.json] [--store neo4j]`.
  * Prints the retrieval report for the corpus, the decision-chain report (Phase 2), and the planted
- * stale-fact report with the snapshot round trip (Phase 3).
+ * stale-fact report with the snapshot round trip (Phase 3), and the media questions (Phase 4).
  * Uses KG_INFERENCE_MODE (fake or real) for models; the store is in memory unless --store neo4j.
  */
 import { mkdir, writeFile } from "node:fs/promises";
@@ -14,6 +14,7 @@ import { loadCorpus } from "./corpus.js";
 import { evaluate, formatReport } from "./harness.js";
 import { evaluateDecisionChains, formatDecisionReport } from "./decisions.js";
 import { evaluateDrift, formatDriftReport, snapshotRoundTrip } from "./drift.js";
+import { evaluateMedia, formatMediaReport } from "./media.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -44,9 +45,11 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(`\n${formatDriftReport(drift)}\n`);
     const snapshot = await snapshotRoundTrip(models, estate, golden);
     process.stdout.write(`snapshot round trip: nDCG@10 ${snapshot.before.ndcg10.toFixed(3)} -> ${snapshot.after.ndcg10.toFixed(3)}${snapshot.same ? " (same)" : " (DIFFERENT)"}\n`);
+    const media = await evaluateMedia(new MemoryStore(), models);
+    process.stdout.write(`\n${formatMediaReport(media)}\n`);
     if (out) {
       await mkdir(dirname(resolve(out)), { recursive: true });
-      await writeFile(resolve(out), JSON.stringify({ ...report, decisions, drift, snapshot }, null, 2));
+      await writeFile(resolve(out), JSON.stringify({ ...report, decisions, drift, snapshot, media }, null, 2));
     }
   } finally {
     await store.close();
