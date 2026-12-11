@@ -1,0 +1,24 @@
+Metadata-Version: 2.4
+Name: kg-perception-worker
+Version: 0.1.0
+Summary: Stateless local model worker: embeddings, reranking, decision models, transcription, document conversion, OCR and keyframes.
+License: Apache-2.0
+Requires-Python: >=3.11
+Requires-Dist: fastapi>=0.115
+Requires-Dist: uvicorn>=0.30
+Requires-Dist: pydantic>=2.7
+Provides-Extra: models
+Requires-Dist: sentence-transformers>=5.0; extra == "models"
+Requires-Dist: transformers>=4.51; extra == "models"
+Requires-Dist: torch>=2.5; extra == "models"
+Requires-Dist: docling>=2.30; extra == "models"
+Requires-Dist: faster-whisper>=1.1; extra == "models"
+Requires-Dist: rapidocr-onnxruntime>=1.4; extra == "models"
+Requires-Dist: scenedetect[opencv]>=0.6.5; extra == "models"
+Provides-Extra: apple
+Requires-Dist: mlx-whisper>=0.4; extra == "apple"
+Provides-Extra: diarize
+Requires-Dist: pyannote.audio>=3.3; extra == "diarize"
+Provides-Extra: test
+Requires-Dist: pytest>=8; extra == "test"
+Requires-Dist: httpx>=0.27; extra == "test"

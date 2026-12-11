@@ -152,6 +152,6 @@ export function issueDocument(issue: JiraIssue, comments: JiraComment[], baseUrl
     externalId: `issue:${issue.key}`, kind: "issue", title: `${issue.key}: ${f.summary}`, url: `${baseUrl.replace(/\/$/, "")}/browse/${issue.key}`, authors, blocks, references,
     createdAt: toInstant(f.created), updatedAt: toInstant(f.updated),
     ...(f.security?.name ? { acl: [`security:${f.security.name}`] } : {}), ...(partialFields?.length ? { partialFields } : {}),
-    metadata: { key: issue.key, status: f.status?.name, resolution: f.resolution?.name ?? null, type: f.issuetype?.name, components: (f.components ?? []).map((c) => c.name), epic: f.parent?.key },
+    metadata: { key: issue.key, status: f.status?.name, resolution: f.resolution?.name ?? null, type: f.issuetype?.name, components: (f.components ?? []).map((c) => c.name), epic: f.parent?.key, ...(f.resolutiondate ? { resolvedAt: toInstant(f.resolutiondate) } : {}) },
   };
 }

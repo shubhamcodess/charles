@@ -8,6 +8,12 @@ describe("settings", () => {
     expect(s.http.port).toBe(9000);
     expect(s.inference.mode).toBe("fake");
     expect(s.inference.embedDimensions).toBe(768);
+    expect(s.mode).toBe("local");
+    expect(loadSettings({ KG_MODE: "central" }).mode).toBe("central");
+    expect(() => loadSettings({ KG_MODE: "shared" })).toThrow(/KG_MODE/);
+    expect(s.vectors).toEqual({ backend: "store", url: "http://127.0.0.1:6333" });
+    expect(loadSettings({ KG_VECTOR_BACKEND: "qdrant", KG_QDRANT_URL: "http://q:6333", KG_QDRANT_API_KEY: "k" }).vectors).toEqual({ backend: "qdrant", url: "http://q:6333", apiKey: "k" });
+    expect(() => loadSettings({ KG_VECTOR_BACKEND: "lancedb" })).toThrow(/KG_VECTOR_BACKEND/);
   });
   it("rejects bad numbers", () => {
     expect(() => loadSettings({ KG_HTTP_PORT: "abc" })).toThrow(/number/);

@@ -1,4 +1,4 @@
-import { FOREVER, newId, now, parseSymbolKey, type Artifact, type ArtifactKind, type CodeRef, type Instant, type Link, type LinkType, type Segment } from "@kg/core";
+import { FOREVER, canSee, newId, now, parseSymbolKey, type Artifact, type ArtifactKind, type CodeRef, type Instant, type Link, type LinkType, type Segment, type Viewer } from "@kg/core";
 import type { DecisionModel, Embedder, Reranker } from "@kg/inference";
 import { codeRefId, loadLexicon, type Lexicon } from "@kg/linking";
 import { segmentMatches, type KnowledgeStore, type ScoredId, type SegmentFilter } from "@kg/store";
@@ -13,6 +13,8 @@ export interface RankerDeps {
   /** Relevance gate and intent routing. Without it, the gate falls back to the reranker score. */
   decisions?: DecisionModel;
   weights?: RankWeights;
+  /** Learned weights for a project (see learn.ts), used in place of `weights` when set. */
+  weightsFor?: (projectId: string) => RankWeights | undefined;
   clock?: () => number;
   /** How long a loaded lexicon is reused before reloading (ms). */
   lexiconTtlMs?: number;
@@ -41,6 +43,8 @@ export interface RankFilters {
   sourceIds?: string[];
   asOf?: Instant;
   history?: boolean;
+  /** Who is asking (central mode): content their source permissions do not allow is left out. */
+  viewer?: Viewer;
 }
 
 export interface AskInput extends RankFilters {
@@ -127,6 +131,10 @@ export class Ranker {
     this.w = deps.weights ?? DEFAULT_WEIGHTS;
   }
 
+  private weights(projectId: string): RankWeights {
+    return this.deps.weightsFor?.(projectId) ?? this.w;
+  }
+
   private now(): number {
     return this.deps.clock?.() ?? Date.now();
   }
@@ -168,7 +176,7 @@ export class Ranker {
     if (passing.length < 2) {
       // Retry once: widen with names from the graph and drop the kind and repo filters.
       const widened = widenQuery(input.question, anchors);
-      const second = await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}) }, tried);
+      const second = await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...(input.viewer ? { viewer: input.viewer } : {}) }, tried);
       const passing2 = await this.gate(withAnchorTerms(input.question, explicit), second);
       if (passing2.length > passing.length) {
         passing = passing2;
@@ -182,7 +190,7 @@ export class Ranker {
       const head = passing.slice(0, 3);
       if (head.length && head.every((c) => c.segment.verification === "drifted")) {
         const widened = widenQuery(input.question, anchors);
-        const again = await this.gate(withAnchorTerms(input.question, explicit), await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}) }, tried));
+        const again = await this.gate(withAnchorTerms(input.question, explicit), await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...(input.viewer ? { viewer: input.viewer } : {}) }, tried));
         const checked = await this.checkAgainstCode(projectId, again.filter((c) => !passing.some((p) => p.segment.id === c.segment.id)), !!history, tried);
         const holding = checked.filter((c) => c.segment.verification !== "drifted");
         tried.push(holding.length ? `retried because the top results had drifted from the code; ${holding.length} found that still hold` : "retried because the top results had drifted from the code; nothing newer found");
@@ -333,6 +341,7 @@ export class Ranker {
         if (!a) continue;
         artifacts.set(a.id, a);
       }
+      if (!canSee(a.acl, f.viewer)) continue;
       const why = [...(graph.get(s.id)?.why ?? [])];
       if (x.ranks["text"]) why.push("full-text match");
       if (x.ranks["vector"] && x.ranks["vector"] <= 10) why.push("close in meaning");
@@ -356,7 +365,7 @@ export class Ranker {
         verified: verifiedBoost(s),
         status: statusPenalty(s, !!f.history),
       };
-      c.score = combine(c.features, this.w);
+      c.score = combine(c.features, this.weights(projectId));
     }
     return unique.sort((a, b) => b.score! - a.score!);
   }
@@ -465,7 +474,7 @@ export class Ranker {
       if (r.state === "drifted") drifted++;
       if (c.features) {
         c.features = { ...c.features, verified: verifiedBoost(c.segment), status: statusPenalty(c.segment, history) };
-        c.score = combine(c.features, this.w);
+        c.score = combine(c.features, this.weights(projectId));
       }
     }
     if (results.length) tried.push(`checked ${results.length} results against the code${drifted ? `, ${drifted} had drifted` : ""}`);

@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@kg/inference": "workspace:*",
-    "@kg/connectors": "workspace:*"
+    "@kg/connectors": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2"
   }
 }

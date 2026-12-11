@@ -1,6 +1,7 @@
 import { buildMoments, formatTime, momentText } from "@kg/pipeline";
 import { basename, extname } from "node:path";
-import { InputError, NotFoundError, newId, now, sha256, stableId, type Artifact, type Decision, type Instant, type Source } from "@kg/core";
+import { InputError, NotFoundError, newId, now, sha256, stableId, type Artifact, type Decision, type Instant, type Source, type Viewer } from "@kg/core";
+import { VisibilityCheck } from "./access.js";
 import type { DocumentConverter, Embedder, Transcriber } from "@kg/inference";
 import type { KnowledgeStore } from "@kg/store";
 import { convertFile, type CanonicalDocument, type DocumentBlock, type DocumentReference } from "@kg/connectors";
@@ -142,20 +143,23 @@ export class Channel {
   }
 
   /** Open questions: low-confidence decisions, supersessions that need a person, and gaps. */
-  async questions(projectId: string, limit = 20): Promise<Question[]> {
+  async questions(projectId: string, limit = 20, viewer?: Viewer): Promise<Question[]> {
     const { store, ledger } = this.d;
+    // Central mode: a question quoting a decision found in content the viewer may not read is not shown.
+    const vis = new VisibilityCheck(store, viewer);
+    const visible = async (...ds: Decision[]) => (await Promise.all(ds.map((d) => vis.decision(d)))).every(Boolean);
     const out: Question[] = [];
     const answered = async (id: string) => !!(await store.findArtifact(projectId, (await this.source(projectId)).id, `answer:${id}`));
 
     for (const d of await store.listDecisions(projectId, { status: ["proposed"] })) {
       const id = stableId("q", d.id, "confirm");
-      if (await answered(id)) continue;
+      if ((await answered(id)) || !(await visible(d))) continue;
       const where = await this.describeEvidence(d);
       out.push({ id, kind: "confirm-decision", text: `${where} says: "${d.statement}". Is this still in force?`, targets: [d.id], askedAt: d.recordedAt });
     }
     for (const { newer, older } of await ledger.pendingSupersessions(projectId)) {
       const id = stableId("q", newer.id, older.id, "supersede");
-      if (await answered(id)) continue;
+      if ((await answered(id)) || !(await visible(newer, older))) continue;
       out.push({ id, kind: "supersession", text: `On ${day(older.decidedAt)}: "${older.statement}". On ${day(newer.decidedAt)}: "${newer.statement}". Does the later one replace the earlier one?`, targets: [newer.id, older.id], askedAt: newer.recordedAt });
     }
     out.push(...(await this.gaps(projectId, answered)));
@@ -166,8 +170,8 @@ export class Channel {
    * Answer a question. The answer is kept as a channel entry with its author. Yes/no settles a
    * confirmation or a supersession; for a gap, the text becomes a decision on that scope.
    */
-  async answer(projectId: string, questionId: string, author: string, text: string): Promise<{ question: Question; outcome: string; decision?: Decision }> {
-    const q = (await this.questions(projectId, 1000)).find((x) => x.id === questionId);
+  async answer(projectId: string, questionId: string, author: string, text: string, viewer?: Viewer): Promise<{ question: Question; outcome: string; decision?: Decision }> {
+    const q = (await this.questions(projectId, 1000, viewer)).find((x) => x.id === questionId);
     if (!q) throw new NotFoundError("open question", questionId);
     const yes = YES.test(text);
     const no = !yes && NO.test(text);

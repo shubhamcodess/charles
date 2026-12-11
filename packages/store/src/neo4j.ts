@@ -8,6 +8,7 @@ import {
   type Claim,
   type CodeRef,
   type Convention,
+  type ConventionReview,
   type Credential,
   type Decision,
   type Entity,
@@ -66,7 +67,7 @@ const SCALARS: Partial<Record<Label, string[]>> = {
   Decision: ["status", "decidedAt"],
   Claim: ["segmentId"],
   Verification: ["targetId", "at"],
-  Convention: ["repo", "kind", "confirmed"],
+  Convention: ["repo", "kind", "confirmed", "rejected"],
   Job: ["state", "priority", "heavy", "kind", "createdAt"],
   QueryLog: ["at"],
 };
@@ -479,11 +480,18 @@ export class Neo4jStore implements KnowledgeStore {
   }
   async replaceConventions(projectId: string, repo: string | undefined, kind: Convention["kind"], conventions: Convention[]) {
     await this.run(
-      `MATCH (n:Convention {projectId: $p, kind: $k}) WHERE ((n.repo IS NULL AND $r IS NULL) OR n.repo = $r) AND n.confirmed = false DETACH DELETE n`,
+      `MATCH (n:Convention {projectId: $p, kind: $k}) WHERE ((n.repo IS NULL AND $r IS NULL) OR n.repo = $r) AND n.confirmed = false AND coalesce(n.rejected, false) = false DETACH DELETE n`,
       { p: projectId, k: kind, r: repo ?? null },
     );
-    const confirmed = new Set((await this.getMany<Convention>("Convention", "n.projectId = $p AND n.confirmed = true", { p: projectId })).map((c) => c.id));
-    await this.upsert("Convention", conventions.filter((c) => !confirmed.has(c.id)));
+    const reviewed = new Set((await this.getMany<Convention>("Convention", "n.projectId = $p AND (n.confirmed = true OR n.rejected = true)", { p: projectId })).map((c) => c.id));
+    await this.upsert("Convention", conventions.filter((c) => !reviewed.has(c.id)));
+  }
+  async reviewConvention(id: string, review: ConventionReview) {
+    const c = await this.getOne<Convention>("Convention", id);
+    if (!c) return undefined;
+    const next = { ...c, ...review };
+    await this.upsert("Convention", [next]);
+    return next;
   }
   listConventions(projectId: string, repo?: string) {
     return this.getMany<Convention>("Convention", "n.projectId = $p AND ($r IS NULL OR n.repo = $r)", { p: projectId, r: repo ?? null });

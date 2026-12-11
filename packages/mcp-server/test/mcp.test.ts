@@ -54,6 +54,7 @@ beforeAll(async () => {
   });
   const embedder = new HashingEmbedder(64);
   await embedPending(store, embedder, project.id);
+  shared = { store, projectId: project.id };
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
   const ledger = new Ledger(store, { embedder, decisions: new HeuristicDecisionModel(), extractor: new RuleExtractor() });
   const channel = new Channel({ store, ledger, embedder, workDir: "/tmp" });
@@ -68,6 +69,8 @@ beforeAll(async () => {
 
 afterAll(() => new Promise<void>((r) => http.close(() => r())));
 
+let shared: { store: MemoryStore; projectId: string };
+
 describe("MCP server", () => {
   it("rejects a missing or wrong key", async () => {
     await expect(connect("kgp_nope")).rejects.toThrow();
@@ -76,7 +79,7 @@ describe("MCP server", () => {
   it("lists the tools", async () => {
     const c = await connect(key);
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["ask_context", "context_for_code", "conventions", "decisions", "feedback", "history", "ingest_status", "knowledge_overview", "read_artifact", "record", "search_knowledge", "verify"]);
+    expect(names).toEqual(["ask_context", "changes", "context_for_code", "conventions", "decisions", "feedback", "history", "ingest_status", "knowledge_overview", "read_artifact", "record", "search_knowledge", "verify"]);
     await c.close();
   });
 
@@ -158,5 +161,24 @@ describe("MCP server", () => {
     expect(textOf(await w.callTool({ name: "feedback", arguments: { queryId: queryId!, helpful: [seg] } }))).toContain("1 helpful");
     expect((await w.callTool({ name: "feedback", arguments: { queryId: "q_missing" } })).isError).toBe(true);
     await w.close();
+  });
+  it("labels counted, candidate and confirmed conventions and hides rejected ones", async () => {
+    const { store, projectId } = shared;
+    const base = { projectId, repo: "shop", support: 9, total: 10, examples: [], confirmed: false } as const;
+    await store.replaceConventions(projectId, "shop", "commit", [{ ...base, id: "cnv_a", kind: "commit", rule: "Keep commit titles under 72 characters" }]);
+    await store.replaceConventions(projectId, "shop", "review", [
+      { ...base, id: "cnv_b", kind: "review", rule: 'Reviewers ask: "Log the order id."' },
+      { ...base, id: "cnv_c", kind: "review", rule: 'Reviewers ask: "Use constructor injection."', confirmed: true },
+      { ...base, id: "cnv_d", kind: "review", rule: 'Reviewers ask: "Add a comment."', rejected: true },
+    ]);
+    const c = await connect(key);
+    const out = textOf(await c.callTool({ name: "conventions", arguments: { repo: "shop" } }));
+    expect(out).toContain("[commit, shop, counted]");
+    expect(out).toMatch(/Log the order id.*candidate/);
+    expect(out).toMatch(/constructor injection.*confirmed/);
+    expect(out).not.toContain("Add a comment");
+    const ch = await c.callTool({ name: "changes", arguments: { by: "repo", bucket: "month" } });
+    expect(textOf(ch)).toContain("Changes by repo, per month");
+    await c.close();
   });
 });

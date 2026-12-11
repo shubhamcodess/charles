@@ -3,13 +3,13 @@ import { mkdir } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, join, resolve, sep } from "node:path";
 import { pipeline as streamPipeline } from "node:stream/promises";
-import { ConfigError, ForbiddenError, InputError, NotFoundError, type AccessRoute, type Credential, type KeyScope, type SourceKind } from "@kg/core";
+import { ConfigError, ForbiddenError, InputError, NotFoundError, type Viewer, type AccessRoute, type Credential, type KeyScope, type SourceKind } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { Ranker } from "@kg/ranking";
 import type { Admin } from "@kg/admin";
 import { handleMcpHttp, ingestStatus, knowledgeOverview, readArtifact, type ToolContext } from "@kg/mcp-server";
 import { PRIORITY, type JobRunner } from "@kg/pipeline";
-import { history, recordLink, type Channel, type Ledger, type Verifier } from "@kg/ledger";
+import { VisibilityCheck, changeTimeline, history, recordLink, reviewConvention, type ChangeBucketSize, type ChangeGrouping, type Channel, type Ledger, type Verifier } from "@kg/ledger";
 
 export interface HttpApiDeps {
   store: KnowledgeStore;
@@ -24,6 +24,8 @@ export interface HttpApiDeps {
   maxUploadBytes?: number;
   audit?: ToolContext["audit"];
   version?: string;
+  /** Re-mines conventions for a project; without it, POST /conventions/mine answers 501. */
+  mineConventions?: (projectId: string) => Promise<unknown>;
 }
 
 class HttpError extends Error {
@@ -35,7 +37,7 @@ class HttpError extends Error {
   }
 }
 
-type Handler = (c: { req: IncomingMessage; res: ServerResponse; projectId: string; keyName: string; params: Record<string, string>; query: URLSearchParams; body: () => Promise<Record<string, unknown>> }) => Promise<unknown>;
+type Handler = (c: { req: IncomingMessage; res: ServerResponse; projectId: string; keyName: string; viewer: Viewer | undefined; params: Record<string, string>; query: URLSearchParams; body: () => Promise<Record<string, unknown>> }) => Promise<unknown>;
 interface Route {
   method: string;
   pattern: RegExp;
@@ -94,29 +96,30 @@ export function createHttpApi(deps: HttpApiDeps): Server {
   };
 
   const routes: Route[] = [
-    route("GET", "/api/v1/overview", "read", async ({ projectId }) => knowledgeOverview(store, projectId, deps.channel)),
+    route("GET", "/api/v1/overview", "read", async ({ projectId, viewer }) => knowledgeOverview(store, projectId, deps.channel, viewer)),
     route("GET", "/api/v1/status", "read", async ({ projectId }) => ingestStatus(store, projectId)),
-    route("POST", "/api/v1/ask", "read", async ({ projectId, body }) => {
+    // The viewer always comes from the key, never from the request body.
+    route("POST", "/api/v1/ask", "read", async ({ projectId, body, viewer }) => {
       const b = await body();
-      return ranker.ask(projectId, { ...(b as object), question: str(b.question, "question")! });
+      return ranker.ask(projectId, { ...(b as object), question: str(b.question, "question")!, viewer });
     }),
-    route("POST", "/api/v1/search", "read", async ({ projectId, body }) => {
+    route("POST", "/api/v1/search", "read", async ({ projectId, body, viewer }) => {
       const b = await body();
-      return ranker.search(projectId, str(b.query, "query")!, b as object);
+      return ranker.search(projectId, str(b.query, "query")!, { ...(b as object), viewer });
     }),
-    route("POST", "/api/v1/context-for-code", "read", async ({ projectId, body }) => {
+    route("POST", "/api/v1/context-for-code", "read", async ({ projectId, body, viewer }) => {
       const b = await body();
       if (!b.nodeId && !b.symbolKey && !b.path) throw new HttpError(400, "pass nodeId, symbolKey, or repo and path");
-      return ranker.forCode(projectId, b as { nodeId?: string; symbolKey?: string; repo?: string; path?: string }, b as object);
+      return ranker.forCode(projectId, b as { nodeId?: string; symbolKey?: string; repo?: string; path?: string }, { ...(b as object), viewer });
     }),
-    route("GET", "/api/v1/artifacts/:id", "read", async ({ projectId, params, query }) => {
+    route("GET", "/api/v1/artifacts/:id", "read", async ({ projectId, params, query, viewer }) => {
       const r = await readArtifact(store, projectId, {
         id: params.id!,
         ...(query.get("heading") ? { heading: query.get("heading")! } : {}),
         ...(query.get("offset") ? { offset: Number(query.get("offset")) } : {}),
         ...(query.get("maxTokens") ? { maxTokens: Number(query.get("maxTokens")) } : {}),
         includeHistory: query.get("history") === "true",
-      });
+      }, viewer);
       if (!r) throw new HttpError(404, `no artifact ${params.id}`);
       return r;
     }),
@@ -192,7 +195,7 @@ export function createHttpApi(deps: HttpApiDeps): Server {
       const m = r.pattern.exec(url.pathname)!;
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1]!)]));
       let parsed: Record<string, unknown> | undefined;
-      const out = await r.handler({ req, res, projectId: auth.projectId, keyName: auth.key.name, params, query: url.searchParams, body: async () => (parsed ??= await readJson(req)) });
+      const out = await r.handler({ req, res, projectId: auth.projectId, keyName: auth.key.name, viewer: auth.viewer, params, query: url.searchParams, body: async () => (parsed ??= await readJson(req)) });
       send(res, 200, out);
     })().catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : e instanceof ForbiddenError ? 401 : e instanceof NotFoundError ? 404 : e instanceof ConfigError || e instanceof InputError ? 400 : 500;
@@ -214,7 +217,7 @@ function verifyRoutes(deps: HttpApiDeps): Route[] {
   const VERDICTS = ["supported", "contradicted", "insufficient"];
   return [
     // Run the checks for a segment or a claim.
-    route("POST", "/api/v1/verify", "read", async ({ projectId, body }) => {
+    route("POST", "/api/v1/verify", "read", async ({ projectId, body, viewer }) => {
       const b = await body();
       const id = str(b.id, "id")!;
       let segmentId = id;
@@ -223,13 +226,17 @@ function verifyRoutes(deps: HttpApiDeps): Route[] {
         if (!c) throw new NotFoundError("claim", id);
         segmentId = c.segmentId;
       }
+      if (!(await new VisibilityCheck(store, viewer).visibleSegments([segmentId])).has(segmentId)) throw new NotFoundError("segment", segmentId);
       const [r] = await verifier.verifySegments(projectId, [segmentId]);
       if (!r) throw new NotFoundError("segment", segmentId);
       return r;
     }),
     // Record a person's or an agent's verdict.
-    route("POST", "/api/v1/verdicts", "write", async ({ projectId, keyName, body }) => {
+    route("POST", "/api/v1/verdicts", "write", async ({ projectId, keyName, body, viewer }) => {
       const b = await body();
+      const target = String(b.id ?? "");
+      const seg = target.startsWith("clm_") ? (await store.listClaims(projectId)).find((c) => c.id === target)?.segmentId : target;
+      if (seg && !(await new VisibilityCheck(store, viewer).visibleSegments([seg])).has(seg)) throw new NotFoundError("segment or claim", target);
       const verdict = str(b.verdict, "verdict")!;
       if (!VERDICTS.includes(verdict)) throw new InputError(`verdict must be one of ${VERDICTS.join(", ")}`);
       const by = b.by === "human" ? "human" : "agent";
@@ -260,8 +267,9 @@ function ledgerRoutes(deps: HttpApiDeps): Route[] {
     return p;
   };
   return [
-    route("GET", "/api/v1/decisions", "read", async ({ projectId, query }) =>
+    route("GET", "/api/v1/decisions", "read", async ({ projectId, query, viewer }) =>
       ledger.find(projectId, {
+        viewer,
         ...(query.get("query") ? { query: query.get("query")! } : {}),
         ...(strs(query.get("scope")).length ? { scope: strs(query.get("scope")) } : {}),
         ...(strs(query.get("status")).length ? { status: strs(query.get("status")) as never } : {}),
@@ -281,12 +289,37 @@ function ledgerRoutes(deps: HttpApiDeps): Route[] {
       return r;
     }),
     route("GET", "/api/v1/decisions/pending-supersessions", "read", async ({ projectId }) => ledger.pendingSupersessions(projectId)),
-    route("GET", "/api/v1/history", "read", async ({ projectId, query }) => {
+    route("GET", "/api/v1/history", "read", async ({ projectId, query, viewer }) => {
       const t = Object.fromEntries(["nodeId", "symbolKey", "repo", "path", "name"].filter((k) => query.get(k)).map((k) => [k, query.get(k)!]));
       if (!t.nodeId && !t.symbolKey && !t.path && !t.name) throw new HttpError(400, "pass nodeId, symbolKey, repo and path, or name");
-      return history(store, ranker, projectId, t, { ...(query.get("asOf") ? { asOf: query.get("asOf")! } : {}), ...(query.get("limit") ? { limit: Number(query.get("limit")) } : {}) });
+      return history(store, ranker, projectId, t, { ...(query.get("asOf") ? { asOf: query.get("asOf")! } : {}), ...(query.get("limit") ? { limit: Number(query.get("limit")) } : {}), viewer });
+    }),
+    route("GET", "/api/v1/changes", "read", async ({ projectId, query, viewer }) => {
+      const by = query.get("by") ?? "repo";
+      const bucket = query.get("bucket") ?? "week";
+      if (!["repo", "epic", "component"].includes(by)) throw new HttpError(400, "by must be repo, epic or component");
+      if (!["week", "month"].includes(bucket)) throw new HttpError(400, "bucket must be week or month");
+      for (const k of ["from", "to"]) if (query.get(k) && Number.isNaN(Date.parse(query.get(k)!))) throw new HttpError(400, `${k} is not a date`);
+      return changeTimeline(store, projectId, {
+        viewer,
+        by: by as ChangeGrouping, bucket: bucket as ChangeBucketSize,
+        ...(query.get("from") ? { from: query.get("from")! } : {}), ...(query.get("to") ? { to: query.get("to")! } : {}),
+        ...(strs(query.get("only")).length ? { only: strs(query.get("only")) } : {}), ...(query.get("limit") ? { limit: Math.min(50, Number(query.get("limit")) || 12) } : {}),
+      });
     }),
     route("GET", "/api/v1/conventions", "read", async ({ projectId, query }) => store.listConventions(projectId, query.get("repo") ?? undefined)),
+    route("POST", "/api/v1/conventions/mine", "write", async ({ projectId }) => {
+      const r = await need(deps.mineConventions, "convention mining")(projectId);
+      ranker.invalidate(projectId);
+      return r;
+    }),
+    // Only a person confirms or rejects a convention, so this is REST and CLI only, never an MCP tool.
+    route("POST", "/api/v1/conventions/:id/review", "write", async ({ projectId, keyName, params, body }) => {
+      const b = await body();
+      const verdict = str(b.verdict, "verdict")!;
+      if (verdict !== "confirm" && verdict !== "reject") throw new HttpError(400, "verdict must be confirm or reject");
+      return reviewConvention(store, projectId, params.id!, verdict, str(b.author, "author", false) ?? keyName, b.rule ? str(b.rule, "rule")! : undefined);
+    }),
     route("POST", "/api/v1/links", "write", async ({ projectId, keyName, body }) => {
       const b = await body();
       const r = await recordLink(store, ranker, projectId, { from: str(b.from, "from")!, to: str(b.to, "to")!, author: str(b.author, "author", false) ?? keyName, ...(b.note ? { note: str(b.note, "note")! } : {}) });
@@ -321,10 +354,10 @@ function ledgerRoutes(deps: HttpApiDeps): Route[] {
       ranker.invalidate(projectId);
       return r;
     }),
-    route("GET", "/api/v1/channel/questions", "read", async ({ projectId, query }) => need(channel, "the channel").questions(projectId, Number(query.get("limit")) || 20)),
-    route("POST", "/api/v1/channel/questions/:id/answer", "write", async ({ projectId, keyName, params, body }) => {
+    route("GET", "/api/v1/channel/questions", "read", async ({ projectId, query, viewer }) => need(channel, "the channel").questions(projectId, Number(query.get("limit")) || 20, viewer)),
+    route("POST", "/api/v1/channel/questions/:id/answer", "write", async ({ projectId, keyName, params, body, viewer }) => {
       const b = await body();
-      const r = await need(channel, "the channel").answer(projectId, params.id!, str(b.author, "author", false) ?? keyName, str(b.text, "text")!);
+      const r = await need(channel, "the channel").answer(projectId, params.id!, str(b.author, "author", false) ?? keyName, str(b.text, "text")!, viewer);
       ranker.invalidate(projectId);
       return r;
     }),

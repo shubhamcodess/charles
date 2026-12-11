@@ -1,6 +1,6 @@
 import {
-  ConfigError, ForbiddenError, NotFoundError, newId, now,
-  type AccessRoute, type ApiKey, type CodeGraphPairing, type Credential, type KeyScope, type Organization, type Project,
+  ConfigError, ForbiddenError, InputError, NotFoundError, isPrincipal, newId, now,
+  type AccessRoute, type ApiKey, type Viewer, type CodeGraphPairing, type Credential, type KeyScope, type Organization, type Project,
   type Source, type SourceKind,
 } from "@kg/core";
 import { SecretBox, generateApiKey, hashApiKey } from "@kg/config";
@@ -20,6 +20,8 @@ export const ROUTES: Record<SourceKind, AccessRoute[]> = {
 export interface AuthContext {
   key: ApiKey;
   projectId: string;
+  /** Set in central mode: what this caller may read. */
+  viewer?: Viewer;
 }
 
 /**
@@ -31,6 +33,7 @@ export class Admin {
   constructor(
     private readonly store: KnowledgeStore,
     private readonly secrets?: SecretBox,
+    private readonly opts: { enforcePermissions?: boolean } = {},
   ) {}
 
   // organizations and projects -------------------------------------------------------------
@@ -152,10 +155,12 @@ export class Admin {
   // API keys -------------------------------------------------------------------------------
 
   /** Creates a project key. The returned `key` is shown once; only its hash is stored. */
-  async createApiKey(projectId: string, name: string, scopes: KeyScope[] = ["read"]): Promise<{ key: string; record: ApiKey }> {
+  async createApiKey(projectId: string, name: string, scopes: KeyScope[] = ["read"], principals: string[] = []): Promise<{ key: string; record: ApiKey }> {
     await this.project(projectId);
+    const bad = principals.filter((p) => !isPrincipal(p));
+    if (bad.length) throw new InputError(`not a principal: ${bad.join(", ")} (use user:<id>, group:<name>, security:<level>, role:<name> or *)`);
     const g = generateApiKey();
-    const record: ApiKey = { id: newId("key"), projectId, name, hash: g.hash, prefix: g.prefix, scopes: [...new Set(scopes)], createdAt: now() };
+    const record: ApiKey = { id: newId("key"), projectId, name, hash: g.hash, prefix: g.prefix, scopes: [...new Set(scopes)], ...(principals.length ? { principals: [...new Set(principals)] } : {}), createdAt: now() };
     await this.store.putApiKey(record);
     return { key: g.key, record };
   }
@@ -173,7 +178,7 @@ export class Admin {
     if (!key || key.revoked) throw new ForbiddenError("invalid API key");
     if (!hasScope(key.scopes, needed)) throw new ForbiddenError(`key lacks the ${needed} scope`);
     await this.store.touchApiKey(key.id, now());
-    return { key, projectId: key.projectId };
+    return { key, projectId: key.projectId, ...(this.opts.enforcePermissions ? { viewer: { principals: key.principals ?? [] } } : {}) };
   }
 }
 

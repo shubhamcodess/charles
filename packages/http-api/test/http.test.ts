@@ -22,6 +22,8 @@ let writeKey: string;
 let otherKey: string;
 let runner: JobRunner;
 let docs: string;
+let kgStore: MemoryStore;
+let shopId: string;
 
 const call = async (method: string, path: string, key: string | undefined, body?: unknown, raw?: Buffer) => {
   const res = await fetch(base + path, {
@@ -38,6 +40,8 @@ beforeAll(async () => {
   const admin = new Admin(store, new SecretBox(SecretBox.generateKey()));
   const org = await admin.createOrganization("Org");
   const p = await admin.createProject(org.id, "Shop");
+  kgStore = store;
+  shopId = p.id;
   const other = await admin.createProject(org.id, "Other");
   adminKey = (await admin.createApiKey(p.id, "owner", ["admin"])).key;
   readKey = (await admin.createApiKey(p.id, "agent", ["read"])).key;
@@ -145,5 +149,21 @@ describe("HTTP API", () => {
     expect((await call("GET", "/api/v1/history", readKey)).status).toBe(400);
     expect((await call("GET", "/api/v1/conventions", readKey)).json).toEqual([]);
     expect((await call("POST", "/api/v1/links", writeKey, { from: "nope", to: "x" })).status).toBe(400);
+  });
+  it("lets a person confirm or reject a mined convention", async () => {
+    await kgStore.replaceConventions(shopId, "shop", "review", [{ id: "cnv_r1", projectId: shopId, repo: "shop", kind: "review", rule: 'Reviewers ask: "Log the order id."', support: 3, total: 3, examples: [], confirmed: false }]);
+    expect((await call("POST", "/api/v1/conventions/cnv_r1/review", readKey, { verdict: "confirm" })).status).toBe(401);
+    expect((await call("POST", "/api/v1/conventions/cnv_r1/review", writeKey, { verdict: "maybe" })).status).toBe(400);
+    expect((await call("POST", "/api/v1/conventions/cnv_nope/review", writeKey, { verdict: "confirm" })).status).toBe(404);
+    expect((await call("POST", "/api/v1/conventions/cnv_r1/review", otherKey, { verdict: "confirm" })).status).toBe(404);
+    const ok = await call("POST", "/api/v1/conventions/cnv_r1/review", writeKey, { verdict: "confirm", author: "ana", rule: "Log the order id in every payment log line." });
+    expect(ok.status).toBe(200);
+    expect(ok.json).toMatchObject({ confirmed: true, reviewedBy: "ana", rule: "Log the order id in every payment log line." });
+    expect((await call("POST", "/api/v1/conventions/mine", writeKey)).status).toBe(501);
+    expect((await call("GET", "/api/v1/changes?by=team", readKey)).status).toBe(400);
+    expect((await call("GET", "/api/v1/changes?from=yesterday", readKey)).status).toBe(400);
+    const ch = await call("GET", "/api/v1/changes?by=epic&bucket=month", readKey);
+    expect(ch.status).toBe(200);
+    expect(ch.json).toMatchObject({ by: "epic", bucket: "month" });
   });
 });

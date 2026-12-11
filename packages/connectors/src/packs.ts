@@ -25,6 +25,8 @@ export interface Packs {
   decisionHints(): RegExp[];
   /** The commits pack's revert pattern, when one is set. */
   revertPattern(): RegExp | undefined;
+  /** The commits pack's Conventional Commits pattern, when one is set. */
+  conventionalCommit(): RegExp | undefined;
   /** Relation queries for the paired code graph, from the first code-graph pack. */
   codeGraphRelations(): Record<string, string>;
 }
@@ -58,6 +60,10 @@ export function packsFrom(all: Pack[]): Packs {
     },
     codeGraphRelations() {
       return all.find((x): x is CodeGraphPack => x.kind === "code-graph")?.relations ?? {};
+    },
+    conventionalCommit() {
+      const p = all.find((x): x is CommitsPack => x.kind === "commits" && !!x.conventionalCommit);
+      return p?.conventionalCommit ? packRegex(p.conventionalCommit) : undefined;
     },
     revertPattern() {
       const p = all.find((x): x is CommitsPack => x.kind === "commits" && !!x.revertPattern);

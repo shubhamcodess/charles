@@ -45,7 +45,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 2 | Decision ledger and interview channel | Built and green with fakes; real-model exit test pending (Mac) |
 | 3 | Verification and agentic retrieval | Built and green with fakes; real behaviour check and the code-graph relation queries pending (Mac) |
 | 4 | Images, then audio and video | Built and green with fakes; vision, Whisper with diarization, keyframes and the 10-point exit test pending (Mac) |
-| 5 | Scale and team use | Not started |
+| 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
 | 6 | User interface | Blocked on design references from Shubham |
 
 ## 3. Decision ledger
@@ -266,6 +266,68 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
 - **D-071 · 2026-12-11 · Citations of recordings carry the time**, and a web link gets `#t=<seconds>`
   so it opens at the moment.
 
+### Built in Phase 5
+
+- **D-072 · 2026-12-11 · Conventions are mined, never written by a model.** Commit rules are counted
+  per repository from at least 10 commits (merges and reverts left out): conventional prefix and scope,
+  ticket key, title length, imperative mood, case, no full stop, body, sign-off, tests with code.
+  A rule is kept only when most commits follow it (60 %, or 80 to 90 % for the stricter ones) and is
+  shown with its count and examples. Review rules come from clustering the opening comment of review
+  threads (cosine 0.8 to the cluster centre, at least 3 distinct pull requests); the wording is the
+  most typical comment, quoted. They stay candidates until a person confirms or rejects them with
+  `kg conventions confirm|reject` or `POST /api/v1/conventions/:id/review`, never through MCP.
+  Reviewed rules survive re-mining, and a new cluster close to a reviewed rule is not offered again.
+  Mining runs as a `conventions` job after a git or GitHub sync that added segments, or on
+  `kg conventions mine`. The MCP `conventions` tool labels rules counted, candidate or confirmed and
+  hides rejected ones.
+
+- **D-073 · 2026-12-11 · The change timeline counts, it does not summarise.** Commits (merges left
+  out), pull requests opened and merged, and tickets created and resolved are counted per repository,
+  epic or component, per week (Monday start, UTC) or month, over a window (26 weeks or 12 months by
+  default). Commits and PRs reach an epic or component only through the tickets they reference, by
+  source link or by ticket key in their text; work naming no ticket is counted as "(no ticket)", not
+  guessed. "Per service" means per repository until the code graph's service map is joined in. Served
+  as the MCP tool `changes`, `GET /api/v1/changes` and `kg changes`. Jira now keeps the resolution date.
+
+- **D-074 · 2026-12-11 · Ranking weights are learned from feedback, proposed, and applied by hand.**
+  Every query already logs the features of what it returned. Feedback gives preference pairs: helpful
+  over unhelpful, and helpful over unjudged results shown above it at half weight. A pairwise logistic
+  regression pulled toward the current weights proposes new ones, rescaled to the same total so the
+  relevance gate keeps its meaning. The move per weight is capped at 0.15 and shrinks with little data
+  (confidence n/(n+200)); nothing is proposed below 30 pairs from 10 queries; the penalty for
+  contradicted or drifted content never weakens; one query in five is held out and the proposal is
+  recommended only if it orders those pairs at least as well. `kg rank learn <project>` shows the
+  proposal, `--apply` writes it to `<data>/ranking/<project>.json` (the server picks it up within
+  seconds), `kg rank reset` goes back to the defaults. Weights are per project and per installation,
+  not part of snapshots.
+
+- **D-075 · 2026-12-11 · Central server mode applies source permissions per key.** `KG_MODE=local`
+  (default) is one person on their own machine: no filtering, and `kg serve` refuses a non-loopback
+  `KG_HTTP_HOST`. `KG_MODE=central` is a shared server: each API key carries principals
+  (`kg key create --principal user:<id> --principal group:<name>`; also `security:<level>`, `role:`, or
+  `*` for everything), and an artifact with an ACL from its source (Confluence page restrictions, Jira
+  security level) is visible only to a key that holds one of its principals. A key with no principals
+  sees only unrestricted content. The viewer always comes from the key, never from the request. It is
+  applied in ranking (every recall path and retry), reading, verification, history, the change
+  timeline, the overview (no total segment count), decisions (one found only in content the viewer
+  cannot read is hidden; recorded ones stay visible, with unreadable evidence removed) and channel
+  questions. Not readable answers exactly like not found. Known gaps, recorded: lexicon terms (ticket
+  keys and names) are shared across the project, and conventions are mined from repositories, which
+  carry no ACL. Principals are written by hand for now; mapping them from Atlassian or GitHub
+  accounts automatically is open.
+
+- **D-076 · 2026-12-11 · Vectors can move to Qdrant; the graph stays the source of truth.**
+  `VectorStorePort` (upsert, search, existing, delete) is wrapped around the graph store by
+  `withVectorStore`, so nothing above the store changes. `KG_VECTOR_BACKEND=qdrant` writes embeddings to
+  Qdrant over REST (one collection per model and dimension, cosine, keyword indexes on project, source,
+  artifact, kind, modality and repo; `docker compose --profile qdrant up -d`, loopback only, key from
+  `KG_QDRANT_API_KEY`). Search over-fetches three times and the graph then applies current, as-of,
+  history and every other filter, so validity and permissions are never decided in Qdrant. Purging a
+  source or deleting a project deletes its points. Known limits: embeddings written before the switch
+  are not in Qdrant until re-embedded (the next `kg sync` embeds the missing ones), snapshots carry no
+  vectors from Qdrant so an import re-embeds, and LanceDB is not done because it needs a native
+  dependency; the port makes it a single adapter later.
+
 ## 4. Architecture
 
 ```
@@ -406,11 +468,11 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 5 — Scale and team use
 
-- [ ] Convention mining from commits (counted) and reviews (clustered, confirmed by a person)
-- [ ] Business change timeline (epics and components over time, PR volume per service)
-- [ ] Learning-to-rank from logged judgments
-- [ ] Central server mode; per-user source permissions (ACL filtering)
-- [ ] `VectorStorePort` for Qdrant/LanceDB beyond ~10M segments
+- [x] Convention mining from commits (counted) and reviews (clustered, confirmed by a person) (D-072)
+- [x] Business change timeline (epics and components over time, PR volume per service) (D-073)
+- [x] Learning-to-rank from logged judgments (D-074)
+- [x] Central server mode; per-user source permissions (ACL filtering) (D-075)
+- [x] `VectorStorePort` for Qdrant beyond ~10M segments (D-076); LanceDB adapter left for later
 
 ### Phase 6 — User interface (waits for design references)
 
@@ -507,6 +569,11 @@ must be run once on the MacBook Pro:
   diarization on an English-plus-Hindi meeting (and whether the Hindi cues in `packs/meetings.yaml`
   match what it writes), then `pnpm eval` for the 10-point media check. If meetings still trail, look
   at recording authority (0.35) for questions about what was agreed.
+- Phase 5: `kg conventions mine` on a real repository with review history, and confirm or reject the
+  candidates by hand; `kg rank learn` once real `feedback` has built up (at least 30 pairs over 10
+  queries) and compare the eval before and after `--apply`; Qdrant with real embeddings on a large
+  project (`KG_VECTOR_BACKEND=qdrant`) for latency and recall against the graph store; central mode
+  with keys whose principals match real Confluence restrictions and Jira security levels.
 
 ## 8. Open questions
 
@@ -526,3 +593,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Phase 2: decision ledger, interview channel, history timeline; `decisions`, `history`, `conventions`, `record` MCP tools; REST and CLI for decisions and the channel; ledger runs after sync; valid-time `asOf` (D-051 to D-058); decision-chain exit test green with fakes.
 - 2026-12-11 · Phase 3: rule-based claims, verifier with per-commit cache, lazy check and retry in `ask_context`, `verify` and `feedback` MCP tools, REST and CLI verification, `@kg/snapshot` export/import with `kg snapshot` (D-059 to D-065); planted-stale-fact and snapshot exit tests green with fakes.
 - 2026-12-11 · Phase 4: diagram parsing (draw.io, PlantUML, Mermaid), blob store, `media` job with moments, keyframe de-dup and picture descriptions, spoken decision cues, timed citations with `#t=` (D-066 to D-071); media exit check green with fakes.
+- 2026-12-11 · Phase 5: convention mining with review by a person, business change timeline, learned ranking weights per project, central server mode with per-key source permissions, vector store port with a Qdrant adapter (D-072 to D-076); built and green with fakes. Stopped before Phase 6.

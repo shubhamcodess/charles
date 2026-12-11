@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
-import { FOREVER, newId, type Artifact, type Decision, type Job, type Link, type Segment } from "@kg/core";
+import { FOREVER, newId, type Artifact, type Convention, type Decision, type Job, type Link, type Segment } from "@kg/core";
 import type { KnowledgeStore, SnapshotRecord } from "../src/index.js";
 
 const T0 = "2025-01-01T00:00:00.000Z";
@@ -120,6 +120,19 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect(await store.claimJob({ heavyAllowed: true })).toBeUndefined();
       await store.finishJob("j-heavy", "failed", "boom");
       expect((await store.listJobs(projectId, ["failed"]))[0]?.error).toBe("boom");
+    });
+
+    it("keeps reviewed conventions when mining replaces candidates", async () => {
+      const c = (id: string, rule: string): Convention => ({ id, projectId, repo: "shop", rule, kind: "review", support: 3, total: 3, examples: [], confirmed: false });
+      await store.replaceConventions(projectId, "shop", "review", [c("cv1", "Log with the order id"), c("cv2", "Avoid field injection"), c("cv3", "Name tests after behaviour")]);
+      expect((await store.reviewConvention("cv1", { confirmed: true, reviewedBy: "ana", reviewedAt: T0 }))?.confirmed).toBe(true);
+      await store.reviewConvention("cv2", { confirmed: false, rejected: true, reviewedBy: "ana", reviewedAt: T0 });
+      expect(await store.reviewConvention("missing", { confirmed: true })).toBeUndefined();
+      await store.replaceConventions(projectId, "shop", "review", [c("cv1", "changed"), c("cv2", "again"), c("cv4", "Use constructor injection")]);
+      const all = Object.fromEntries((await store.listConventions(projectId, "shop")).map((x) => [x.id, x]));
+      expect(Object.keys(all).sort()).toEqual(["cv1", "cv2", "cv4"]);
+      expect(all["cv1"]).toMatchObject({ rule: "Log with the order id", confirmed: true, reviewedBy: "ana" });
+      expect(all["cv2"]).toMatchObject({ rule: "Avoid field injection", rejected: true });
     });
 
     it("exports a snapshot without credentials", async () => {

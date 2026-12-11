@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@kg/store";
 import { run, openRuntime } from "../src/index.js";
+import { isLoopback } from "../src/commands.js";
+import { WeightsFiles } from "../src/weights.js";
+import { DEFAULT_WEIGHTS } from "@kg/ranking";
 
 describe("kg command line", () => {
   it("sets up a project, syncs a folder and answers", async () => {
@@ -54,6 +57,17 @@ describe("kg command line", () => {
     expect((await sh("channel", "questions", project)).code).toBe(0);
     await expect(sh("channel", "answer", project, "q_nope", "--author", "Asha", "yes")).rejects.toThrow(/not found/);
     expect(JSON.parse((await sh("overview", project)).out).decisions.current).toBeGreaterThanOrEqual(1);
+    // Learning to rank: one query with no feedback proposes nothing and applies nothing.
+    expect((await sh("rank", "learn", project)).out).toContain("not enough feedback");
+    expect((await sh("rank", "learn", project, "--apply")).code).toBe(1);
+    expect((await sh("rank", "show", project)).out).toContain("default weights");
+    // Conventions: none mined from a folder; a stored review candidate can be confirmed by a person.
+    expect((await sh("conventions", "mine", project)).out).toContain("No repositories");
+    await store.replaceConventions(project, "shop", "review", [{ id: "cnv_t1", projectId: project, repo: "shop", kind: "review", rule: 'Reviewers ask: "Log the order id."', support: 3, total: 3, examples: [], confirmed: false }]);
+    expect((await sh("conventions", "list", project)).out).toContain("cnv_t1  shop  review candidate  3/3");
+    await expect(sh("conventions", "confirm", project, "cnv_t1")).rejects.toThrow(/--author/);
+    expect((await sh("conventions", "confirm", project, "cnv_t1", "--author", "Asha")).out).toContain("cnv_t1 confirmed");
+    expect((await sh("conventions", "list", project, "--repo", "shop")).out).toContain("review confirmed");
     // Verification without a code graph: nothing to check, said plainly.
     const seg = /segment (seg_\w+)/.exec(ask.out)?.[1] ?? /(seg_\w+)/.exec(ask.out)![1]!;
     expect((await sh("verify", project, seg)).out).toContain(`${seg}  unverifiable`);
@@ -74,5 +88,28 @@ describe("kg command line", () => {
     expect((await store2.listSources(project)).every((s) => !s.credentialId)).toBe(true);
     expect((await store2.listJobs(project)).some((j) => j.kind === "reembed")).toBe(true);
     expect((await sh("nonsense")).code).toBe(2);
+  });
+
+  it("keeps learned weights per project and ignores a damaged file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kg-w-"));
+    const files = new WeightsFiles(dir, 0);
+    expect(files.weights("prj_a")).toBeUndefined();
+    const proposed = { ...DEFAULT_WEIGHTS, authority: 0.2 };
+    await files.apply("prj_a", { queries: 12, pairs: 40, heldOut: { pairs: 8, before: 0.5, after: 0.75 }, current: DEFAULT_WEIGHTS, proposed, recommended: true, reason: "ok" });
+    expect(files.weights("prj_a")?.authority).toBe(0.2);
+    expect(files.weights("prj_b")).toBeUndefined();
+    await writeFile(join(dir, "prj_a.json"), '{"weights":{"rerank":"lots"}}');
+    expect(files.weights("prj_a")).toBeUndefined();
+    await files.reset("prj_a");
+    expect(files.weights("prj_a")).toBeUndefined();
+    expect(() => files.weights("../etc")).toThrow(/bad project id/);
+  });
+
+  it("serves other machines only in central mode", async () => {
+    expect(isLoopback("127.0.0.1") && isLoopback("localhost") && isLoopback("::1")).toBe(true);
+    expect(isLoopback("0.0.0.0") || isLoopback("192.168.1.4")).toBe(false);
+    const env = { KG_DATA_DIR: await mkdtemp(join(tmpdir(), "kg-cli-srv-")), KG_INFERENCE_MODE: "fake", KG_EMBED_DIMENSIONS: "32", KG_AUDIT: "false", KG_HTTP_HOST: "0.0.0.0", KG_HTTP_PORT: "0" };
+    const store = new MemoryStore();
+    await expect(run(["serve"], { out: () => {}, err: () => {}, env, runtime: (s) => openRuntime(s, { store }) })).rejects.toThrow(/KG_MODE=central/);
   });
 });

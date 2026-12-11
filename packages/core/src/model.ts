@@ -324,8 +324,15 @@ export interface Convention {
   examples: string[];
   firstSeen?: Instant;
   lastSeen?: Instant;
+  /** A person said it is a rule. Mining never removes a confirmed convention. */
   confirmed: boolean;
+  /** A person said it is not a rule. Mining keeps it so the same candidate is not offered again. */
+  rejected?: boolean;
+  reviewedBy?: string;
+  reviewedAt?: Instant;
 }
+
+export type ConventionReview = Pick<Convention, "confirmed"> & Partial<Pick<Convention, "rejected" | "reviewedBy" | "reviewedAt" | "rule">>;
 
 // ---------------------------------------------------------------------------
 // Access and operations
@@ -341,13 +348,15 @@ export interface ApiKey {
   hash: string;
   prefix: string;
   scopes: KeyScope[];
+  /** Who this key speaks for, matched against artifact ACLs in central mode (see access.ts). */
+  principals?: string[];
   createdAt: Instant;
   lastUsedAt?: Instant;
   revoked?: boolean;
 }
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
-export type JobKind = "sync-source" | "embed" | "media" | "extract-decisions" | "verify" | "relink" | "reembed";
+export type JobKind = "sync-source" | "embed" | "media" | "extract-decisions" | "verify" | "relink" | "reembed" | "conventions";
 
 export interface Job {
   id: string;

@@ -5,6 +5,7 @@ import type {
   Claim,
   CodeRef,
   Convention,
+  ConventionReview,
   Credential,
   Decision,
   DecisionStatus,
@@ -149,8 +150,11 @@ export interface KnowledgeStore {
   listClaims(projectId: string, segmentIds?: string[]): Promise<Claim[]>;
   putVerification(v: Verification): Promise<void>;
   latestVerification(targetId: string): Promise<Verification | undefined>;
+  /** Replace mined candidates; confirmed and rejected conventions are kept. */
   replaceConventions(projectId: string, repo: string | undefined, kind: Convention["kind"], conventions: Convention[]): Promise<void>;
   listConventions(projectId: string, repo?: string): Promise<Convention[]>;
+  /** Record a person's review of a convention (confirm, reject, reword). Returns the updated one. */
+  reviewConvention(id: string, review: ConventionReview): Promise<Convention | undefined>;
 
   // jobs
   enqueueJob(job: Job): Promise<void>;

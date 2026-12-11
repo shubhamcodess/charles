@@ -100,6 +100,17 @@ describe("ask_context", () => {
     expect(logs.some((l) => l.id === pack.queryId && l.resultIds.length === pack.items.length)).toBe(true);
   });
 
+  it("scores with a project's learned weights when it has them", async () => {
+    const q = { question: "How does placeOrder reserve stock?", budgetTokens: 1500 };
+    const base = await ranker.ask("p1", q);
+    const onlyAuthority = { rerank: 0, fusion: 0, freshness: 0, authority: 1, proximity: 0, popularity: 0, verified: 0, statusPenalty: 0.5 };
+    const learned = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel(), weightsFor: (p) => (p === "p1" ? onlyAuthority : undefined) });
+    const pack = await learned.search("p1", q.question, { limit: 5 });
+    const scores = pack.items.map((i) => i.score);
+    for (let i = 0; i < pack.items.length; i++) expect(scores[i]).toBeCloseTo(pack.items[i]!.features.authority, 6);
+    expect(base.items.length).toBeGreaterThan(0);
+  });
+
   it("says insufficient instead of padding with weak hits", async () => {
     const pack = await ranker.ask("p1", { question: "quantum lasagna telemetry calibration" });
     expect(pack.status).toBe("insufficient");

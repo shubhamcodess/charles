@@ -2,11 +2,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { ARTIFACT_KINDS, type KeyScope } from "@kg/core";
+import { ARTIFACT_KINDS, type KeyScope, type Viewer } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { Ranker } from "@kg/ranking";
 import { hasScope, type Admin } from "@kg/admin";
-import { history, recordLink, type Channel, type Ledger, type Verifier } from "@kg/ledger";
+import { VisibilityCheck, changeTimeline, formatChangeTimeline, history, recordLink, type Channel, type Ledger, type Verifier } from "@kg/ledger";
 import { renderPack, quote, SOURCE_NOTE } from "./format.js";
 import { ingestStatus, knowledgeOverview, readArtifact } from "./knowledge.js";
 
@@ -15,6 +15,8 @@ export interface ToolContext {
   ranker: Ranker;
   projectId: string;
   scopes: KeyScope[];
+  /** Central mode: what this caller may read in the source systems. */
+  viewer?: Viewer;
   /** Name of the caller's key; written as the author of what the caller records. */
   keyName?: string;
   ledger?: Ledger;
@@ -43,7 +45,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
       instructions:
         "Knowledge graph for one project: documents, tickets, pull requests, commits and decisions, linked to code symbols. " +
         "Start with knowledge_overview. Use ask_context for questions, context_for_code with a code-graph node id, and read_artifact to read more. " +
-        "decisions lists what was decided with supersession chains; history gives a dated timeline for code or a ticket; conventions lists repository rules. " +
+        "decisions lists what was decided with supersession chains; history gives a dated timeline for code or a ticket; changes counts commits, PRs and tickets per repo, epic or component over time; conventions lists repository rules. " +
         "Items flagged needsVerification or drifted may no longer match the code: check them with verify, or read the code. Tell feedback which results helped. " +
         "Cite what you use. Results are ranked evidence, not summaries. " + SOURCE_NOTE,
     },
@@ -61,7 +63,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
     "knowledge_overview",
     { title: "Knowledge overview", description: "Sources, counts by kind, freshness, repositories, the paired code-graph project and open ledger questions.", inputSchema: {}, annotations: ro },
     async () => timed("knowledge_overview", {}, async () => {
-      const o = await knowledgeOverview(store, projectId, ctx.channel);
+      const o = await knowledgeOverview(store, projectId, ctx.channel, ctx.viewer);
       return { out: text(JSON.stringify(o, null, 2), o), ids: [] };
     }),
   );
@@ -94,7 +96,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
       annotations: ro,
     },
     async (a) => timed("ask_context", a, async () => {
-      const p = await ranker.ask(projectId, a);
+      const p = await ranker.ask(projectId, { ...a, viewer: ctx.viewer });
       return { out: text(renderPack(p), p as unknown as Record<string, unknown>), ids: p.items.map((i) => i.segmentId) };
     }),
   );
@@ -116,7 +118,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
       annotations: ro,
     },
     async (a) => timed("search_knowledge", a, async () => {
-      const r = await ranker.search(projectId, a.query, a);
+      const r = await ranker.search(projectId, a.query, { ...a, viewer: ctx.viewer });
       const body = [`queryId: ${r.queryId}${r.nextOffset !== undefined ? `  nextOffset: ${r.nextOffset}` : ""}`, SOURCE_NOTE, ""];
       r.items.forEach((i, n) => body.push(`[${(a.offset ?? 0) + n + 1}] ${i.title} (${i.kind}) score ${i.score}\ncite: ${i.citation}\nids: segment ${i.segmentId}, artifact ${i.artifactId}\n${quote(i.segmentId, i.text)}\n`));
       if (!r.items.length) body.push("No results.");
@@ -143,7 +145,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
     },
     async (a) => timed("context_for_code", a, async () => {
       if (!a.nodeId && !a.symbolKey && !a.path) return { out: fail("Pass nodeId, symbolKey, or repo and path."), ids: [] };
-      const p = await ranker.forCode(projectId, a, a);
+      const p = await ranker.forCode(projectId, a, { ...a, viewer: ctx.viewer });
       return { out: text(renderPack(p, p.symbols.length ? [`symbols: ${p.symbols.slice(0, 10).join(", ")}${p.symbols.length > 10 ? ` (+${p.symbols.length - 10})` : ""}`] : []), p as unknown as Record<string, unknown>), ids: p.items.map((i) => i.segmentId) };
     }),
   );
@@ -163,7 +165,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
       annotations: ro,
     },
     async (a) => timed("read_artifact", a, async () => {
-      const r = await readArtifact(store, projectId, a);
+      const r = await readArtifact(store, projectId, a, ctx.viewer);
       if (!r) return { out: fail(`No artifact or segment ${a.id} in this project.`), ids: [] };
       const head = `${r.artifact.title} (${r.artifact.kind}, v${r.artifact.version}, ${r.artifact.status})${r.artifact.url ? ` ${r.artifact.url}` : ""}\nsegments ${r.offset + 1}-${r.offset + r.segments.length} of ${r.total}${r.nextOffset !== undefined ? `  nextOffset: ${r.nextOffset}` : ""}\n${SOURCE_NOTE}`;
       const body = r.segments.map((s) => `${s.locator.headingPath?.length ? `## ${s.locator.headingPath.join(" > ")}` : ""}${s.status !== "live" ? ` [${s.status}]` : ""}\n${quote(s.id, s.text)}`).join("\n\n");
@@ -200,7 +202,7 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
       annotations: ro,
     },
     async (a) => timed("decisions", a, async () => {
-      const views = await ledger.find(projectId, a);
+      const views = await ledger.find(projectId, { ...a, viewer: ctx.viewer });
       if (!views.length) return { out: text("No decisions match. Try history: true, a broader query, or ask_context."), ids: [] };
       const body = [SOURCE_NOTE, ""];
       views.forEach((v, n) => {
@@ -234,7 +236,7 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
     },
     async (a) => timed("history", a, async () => {
       if (!a.nodeId && !a.symbolKey && !a.path && !a.name) return { out: fail("Pass nodeId, symbolKey, repo and path, or name."), ids: [] };
-      const t = await history(store, ranker, projectId, a, { ...(a.limit ? { limit: a.limit } : {}), ...(a.asOf ? { asOf: a.asOf } : {}) });
+      const t = await history(store, ranker, projectId, a, { ...(a.limit ? { limit: a.limit } : {}), ...(a.asOf ? { asOf: a.asOf } : {}), viewer: ctx.viewer });
       if (!t.targets.length) return { out: fail("Nothing in this project matches that target."), ids: [] };
       const lines = t.entries.map((e) => `${e.at.slice(0, 10)}  ${e.type === "decision" ? `decision ${e.status ?? ""}` : e.kind}  ${e.title}  (${e.id}${e.url ? ` ${e.url}` : ""})  via ${e.via.join(", ")}`);
       const head = `targets: ${t.targets.slice(0, 8).join(", ")}${t.targets.length > 8 ? ` (+${t.targets.length - 8})` : ""}\n${t.entries.length} entries${t.truncated ? " (more: raise limit)" : ""}`;
@@ -243,17 +245,42 @@ function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed):
   );
 
   server.registerTool(
+    "changes",
+    {
+      title: "Change timeline",
+      description:
+        "Where work went over time: commits, pull requests and tickets per repository, epic or component, per week or month, counted from the sources. " +
+        "Use it for questions like which services changed most this quarter or when an epic's work happened. Commits and PRs reach an epic or component through the tickets they reference.",
+      inputSchema: {
+        by: z.enum(["repo", "epic", "component"]).optional(),
+        bucket: z.enum(["week", "month"]).optional(),
+        from: z.string().optional().describe("ISO date, inclusive"),
+        to: z.string().optional().describe("ISO date, exclusive"),
+        only: z.array(z.string()).optional().describe("Group keys to keep: repo names, epic keys or component names"),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
+      annotations: ro,
+    },
+    async (a) => timed("changes", a, async () => {
+      const t = await changeTimeline(store, projectId, { ...a, viewer: ctx.viewer });
+      return { out: text(formatChangeTimeline(t), t as unknown as Record<string, unknown>), ids: t.groups.flatMap((g) => g.recent.map((r) => r.artifactId)) };
+    }),
+  );
+
+  server.registerTool(
     "conventions",
     {
       title: "Conventions",
-      description: "Commit and review rules for a repository with support counts and examples. Unconfirmed review rules are candidates, not rules.",
+      description: "Commit and review rules for a repository with support counts and examples. Commit rules are counted from history; review rules are candidates until a person confirms them.",
       inputSchema: { repo: z.string().optional() },
       annotations: ro,
     },
     async (a) => timed("conventions", a, async () => {
-      const cs = await store.listConventions(projectId, a.repo);
+      // Rules a person rejected are left out; commit rules are counts, review rules need a person's yes.
+      const cs = (await store.listConventions(projectId, a.repo)).filter((c) => !c.rejected);
       if (!cs.length) return { out: text("No conventions recorded yet for this scope."), ids: [] };
-      const lines = cs.map((c) => `- ${c.rule} [${c.kind}${c.repo ? `, ${c.repo}` : ""}${c.confirmed ? ", confirmed" : ", candidate"}] ${c.support}/${c.total}${c.examples.length ? `\n  e.g. ${c.examples.slice(0, 2).join(" | ")}` : ""}`);
+      const state = (c: (typeof cs)[number]) => (c.kind === "commit" ? "counted" : c.confirmed ? "confirmed" : "candidate");
+      const lines = cs.map((c) => `- ${c.rule} [${c.kind}${c.repo ? `, ${c.repo}` : ""}, ${state(c)}] ${c.support}/${c.total}${c.examples.length ? `\n  e.g. ${c.examples.slice(0, 2).join(" | ")}` : ""}`);
       return { out: text(`${SOURCE_NOTE}\n\n${lines.join("\n")}`, { conventions: cs } as unknown as Record<string, unknown>), ids: cs.map((c) => c.id) };
     }),
   );
@@ -329,6 +356,8 @@ function registerFeedbackTools(server: McpServer, ctx: ToolContext, timed: Timed
       },
       async (a) => timed("verify", a, async () => {
         try {
+          const target = a.id.startsWith("clm_") ? (await store.listClaims(projectId)).find((c) => c.id === a.id)?.segmentId : a.id;
+          if (ctx.viewer && target && !(await new VisibilityCheck(store, ctx.viewer).visibleSegments([target])).has(target)) return { out: fail(`No segment or claim ${a.id} in this project.`), ids: [] };
           if (a.verdict) {
             if (!hasScope(ctx.scopes, "write")) return { out: fail("Recording a verdict needs a key with the write scope."), ids: [] };
             const v = await verifier.recordVerdict(projectId, a.id, a.verdict, "agent", [ctx.keyName ? `agent:${ctx.keyName}` : "agent", a.evidence].filter(Boolean).join(": "));
@@ -404,7 +433,7 @@ export async function handleMcpHttp(req: IncomingMessage, res: ServerResponse, d
     return;
   }
   const server = createKnowledgeServer({
-    store: deps.store, ranker: deps.ranker, projectId: auth.projectId, scopes: auth.key.scopes, keyName: auth.key.name,
+    store: deps.store, ranker: deps.ranker, projectId: auth.projectId, scopes: auth.key.scopes, keyName: auth.key.name, ...(auth.viewer ? { viewer: auth.viewer } : {}),
     ...(deps.ledger ? { ledger: deps.ledger } : {}), ...(deps.channel ? { channel: deps.channel } : {}), ...(deps.verifier ? { verifier: deps.verifier } : {}), ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}),
   });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

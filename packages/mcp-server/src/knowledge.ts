@@ -1,12 +1,12 @@
-import type { Artifact, ArtifactKind, Segment } from "@kg/core";
+import { canSee, type Artifact, type ArtifactKind, type Segment, type Viewer } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { Channel } from "@kg/ledger";
 
 /** Project summary for an agent's first call. */
-export async function knowledgeOverview(store: KnowledgeStore, projectId: string, channel?: Channel) {
+export async function knowledgeOverview(store: KnowledgeStore, projectId: string, channel?: Channel, viewer?: Viewer) {
   const project = await store.getProject(projectId);
   const sources = await store.listSources(projectId);
-  const artifacts = await store.listArtifacts(projectId);
+  const artifacts = (await store.listArtifacts(projectId)).filter((a) => canSee(a.acl, viewer));
   const byKind: Partial<Record<ArtifactKind, { count: number; newest?: string }>> = {};
   for (const a of artifacts) {
     const e = (byKind[a.kind] ??= { count: 0 });
@@ -16,13 +16,14 @@ export async function knowledgeOverview(store: KnowledgeStore, projectId: string
   }
   const repos = [...new Set(artifacts.map((a) => a.repo).filter((r): r is string => !!r))].sort();
   // Open questions: what the channel would ask a person (proposed decisions, pending supersessions, gaps).
-  const questions = channel ? await channel.questions(projectId, 100) : undefined;
+  const questions = channel ? await channel.questions(projectId, 100, viewer) : undefined;
   const proposed = questions ? [] : await store.listDecisions(projectId, { status: ["proposed"], limit: 1000 });
   const decisions = await store.listDecisions(projectId, { status: ["accepted"], limit: 10000 });
   return {
     project: { id: projectId, name: project?.name, description: project?.description },
     codeGraph: project?.codeGraph ? { paired: true, url: project.codeGraph.url, remoteProjectId: project.codeGraph.remoteProjectId } : { paired: false },
-    segments: await store.countSegments(projectId),
+    // A total would count content the viewer may not read, so central-mode callers do not get one.
+    ...(viewer ? {} : { segments: await store.countSegments(projectId) }),
     artifactsByKind: byKind,
     repositories: repos,
     sources: sources.map((s) => ({ id: s.id, kind: s.kind, name: s.name, route: s.route, lastSyncAt: s.lastSyncAt, ...(s.lastError ? { lastError: s.lastError } : {}) })),
@@ -67,7 +68,7 @@ export interface ReadArtifactResult {
  * Exact text of an artifact, paged by segment. `id` may be an artifact or a segment id; a segment id
  * starts the page one segment before it, so the agent sees its neighbour. `heading` jumps to a section.
  */
-export async function readArtifact(store: KnowledgeStore, projectId: string, input: { id: string; heading?: string; offset?: number; maxTokens?: number; includeHistory?: boolean }): Promise<ReadArtifactResult | undefined> {
+export async function readArtifact(store: KnowledgeStore, projectId: string, input: { id: string; heading?: string; offset?: number; maxTokens?: number; includeHistory?: boolean }, viewer?: Viewer): Promise<ReadArtifactResult | undefined> {
   let artifactId = input.id;
   let startSegment: string | undefined;
   if (input.id.startsWith("seg_")) {
@@ -77,7 +78,8 @@ export async function readArtifact(store: KnowledgeStore, projectId: string, inp
     startSegment = s.id;
   }
   const a = await store.getArtifact(artifactId);
-  if (!a || a.projectId !== projectId) return undefined;
+  // Not readable looks the same as not there.
+  if (!a || a.projectId !== projectId || !canSee(a.acl, viewer)) return undefined;
   const segs = (await store.listSegmentsByArtifact(a.id, !!input.includeHistory)).sort((x, y) => x.ordinal - y.ordinal || x.recordedAt.localeCompare(y.recordedAt));
   let offset = input.offset ?? 0;
   if (input.offset === undefined) {

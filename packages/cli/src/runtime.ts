@@ -4,14 +4,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataPaths, ensureDataDirs, SecretBox, type Settings } from "@kg/config";
 import { createModelSuite, type ModelSuite } from "@kg/inference";
-import { MemoryStore, Neo4jStore, type KnowledgeStore } from "@kg/store";
+import { MemoryStore, Neo4jStore, QdrantVectorStore, withVectorStore, type KnowledgeStore } from "@kg/store";
 import { loadPacks, type Packs } from "@kg/connectors";
 import { Admin } from "@kg/admin";
 import { JobRunner, MediaExpander, PRIORITY, SyncService, embedPending } from "@kg/pipeline";
 import type { CanonicalDocument } from "@kg/connectors";
 import { Ranker } from "@kg/ranking";
-import { Channel, Ledger, Verifier, extractAndStoreClaims } from "@kg/ledger";
+import { Channel, Ledger, Verifier, extractAndStoreClaims, mineConventions, type MiningReport } from "@kg/ledger";
 import type { ToolContext } from "@kg/mcp-server";
+import { WeightsFiles } from "./weights.js";
 
 export interface Runtime {
   settings: Settings;
@@ -26,6 +27,10 @@ export interface Runtime {
   verifier: Verifier;
   jobs: JobRunner;
   paths: ReturnType<typeof dataPaths>;
+  /** Re-mines commit and review conventions for a project (also run as a job after repository syncs). */
+  mineConventions(projectId: string): Promise<MiningReport>;
+  /** Learned ranking weights per project (kg rank learn --apply). */
+  weights: WeightsFiles;
   audit?: ToolContext["audit"];
   close(): Promise<void>;
 }
@@ -59,14 +64,19 @@ export function packsDir(): string {
 
 export async function openRuntime(settings: Settings, opts: { store?: KnowledgeStore; models?: ModelSuite } = {}): Promise<Runtime> {
   const paths = ensureDataDirs(settings.dataDir);
-  const store =
+  const graph =
     opts.store ??
     (process.env.KG_STORE === "memory"
       ? new MemoryStore()
       : new Neo4jStore({ uri: settings.neo4j.uri, user: settings.neo4j.user, password: settings.neo4j.password, database: settings.neo4j.database }));
-  await store.init();
+  await graph.init();
+  // Past ~10M segments vectors move to a dedicated database; the graph keeps everything else.
+  const store =
+    settings.vectors.backend === "qdrant"
+      ? withVectorStore(graph, new QdrantVectorStore({ url: settings.vectors.url, ...(settings.vectors.apiKey ? { apiKey: settings.vectors.apiKey } : {}) }))
+      : graph;
   const masterKey = await resolveMasterKey(settings);
-  const admin = new Admin(store, masterKey ? new SecretBox(masterKey) : undefined);
+  const admin = new Admin(store, masterKey ? new SecretBox(masterKey) : undefined, { enforcePermissions: settings.mode === "central" });
   const models = opts.models ?? createModelSuite(settings);
   const packs = await loadPacks(packsDir());
   const revertPattern = packs.revertPattern();
@@ -87,15 +97,25 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
     },
   });
   const verifier = new Verifier({ store, codeGraphFor: (projectId) => sync.codeGraph(projectId), decisions: models.decisions });
+  const weights = new WeightsFiles(paths.ranking);
   const ranker = new Ranker({
-    store, embedder: models.embedder, reranker: models.reranker, decisions: models.decisions,
+    store, embedder: models.embedder, reranker: models.reranker, decisions: models.decisions, weightsFor: (projectId) => weights.weights(projectId),
     verify: async (projectId, segmentIds, deadline) => verifier.verifySegments(projectId, segmentIds, { deadline }),
   });
   const channel = new Channel({ store, ledger, embedder: models.embedder, transcriber: models.transcriber, converters: models.converters, workDir: paths.channel });
   jobs = new JobRunner(store, { log: (msg, data) => console.error(`[jobs] ${msg} ${JSON.stringify(data ?? {})}`) });
+  const conventionalCommit = packs.conventionalCommit();
+  const mine = (projectId: string) => mineConventions(store, projectId, models.embedder, conventionalCommit ? { conventionalCommit } : {});
   jobs.on("sync-source", async (job, signal) => {
-    await sync.syncSource(job.payload["sourceId"] as string, { signal, full: !!job.payload["full"] });
+    const sourceId = job.payload["sourceId"] as string;
+    const report = await sync.syncSource(sourceId, { signal, full: !!job.payload["full"] });
     ranker.invalidate(job.projectId);
+    // New commits or review threads can change what the repository's conventions are.
+    const kind = (await store.getSource(sourceId))?.kind;
+    if (report.segmentsAdded && (kind === "git" || kind === "github")) await jobs.enqueue(job.projectId, "conventions", {}, PRIORITY.backfill);
+  });
+  jobs.on("conventions", async (job) => {
+    await mine(job.projectId);
   });
   // Images, recordings and videos found by a sync: transcribe, read and describe, then ingest.
   jobs.on("media", async (job, signal) => {
@@ -118,7 +138,7 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
       }
     : undefined;
   return {
-    settings, store, admin, models, packs, sync, ranker, ledger, channel, verifier, jobs, paths,
+    settings, store, admin, models, packs, sync, ranker, ledger, channel, verifier, jobs, paths, mineConventions: mine, weights,
     ...(audit ? { audit } : {}),
     async close() {
       await jobs.stop();

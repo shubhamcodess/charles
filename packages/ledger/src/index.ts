@@ -5,3 +5,6 @@ export * from "./timeline.js";
 export * from "./record.js";
 export * from "./claims.js";
 export * from "./verify.js";
+export * from "./conventions.js";
+export * from "./changes.js";
+export * from "./access.js";

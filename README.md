@@ -35,6 +35,14 @@ Docker on macOS has no Metal GPU, so models run natively:
   models, using Apple's MPS backend.
 - Optionally **llama.cpp** `llama-server --rerank` for a GGUF reranker.
 
+## Sharing with a team
+
+By default (`KG_MODE=local`) the server listens only on this machine. For a shared server, set
+`KG_MODE=central`, put TLS in front, and give each API key the principals it may see
+(`kg key create … --principal user:<id> --principal group:<name>`); content restricted at the source
+is then shown only to keys that hold a matching principal. For very large projects, vectors can move
+to Qdrant: `docker compose --profile qdrant up -d qdrant` and `KG_VECTOR_BACKEND=qdrant`.
+
 ## Licence
 
 Apache 2.0. See [`LICENSE`](LICENSE).

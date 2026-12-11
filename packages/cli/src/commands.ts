@@ -7,7 +7,8 @@ import { signInWithBrowser } from "@kg/connectors";
 import { dueSources, PRIORITY, scheduleInterval } from "@kg/pipeline";
 import { ingestStatus, knowledgeOverview, renderPack } from "@kg/mcp-server";
 import { createHttpApi } from "@kg/http-api";
-import { history } from "@kg/ledger";
+import { DEFAULT_WEIGHTS, formatLearnReport, learnWeights } from "@kg/ranking";
+import { changeTimeline, formatChangeTimeline, history, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
 import { exportSnapshot, importSnapshot } from "@kg/snapshot";
 import { join } from "node:path";
 import { openRuntime, writeMasterKey, type Runtime } from "./runtime.js";
@@ -29,7 +30,7 @@ Setup
   kg org create <name> | kg org list
   kg project create --org <orgId> <name> | kg project list [--org <orgId>]
   kg project pair <projectId> --url <code-graph MCP url> [--remote <id>]   (key read from stdin or --key-env)
-  kg key create <projectId> [--name agent] [--scope read|write|admin]
+  kg key create <projectId> [--name agent] [--scope read|write|admin] [--principal user:<id>|group:<name>|security:<level> ...]
   kg key list <projectId> | kg key revoke <projectId> <keyId>
 
 Sources
@@ -49,6 +50,12 @@ Decisions and the channel
   kg decisions <projectId> ["<query>"] [--scope name ...] [--as-of date] [--history]
   kg decide <projectId> "<statement>" --author <name> [--rationale text] [--scope name ...]
   kg history <projectId> (--node <id> | --symbol <key> | --repo <repo> --path <path> | --name <name>)
+  kg changes <projectId> [--by repo|epic|component] [--bucket week|month] [--from date] [--to date] [--only key ...] [--json]
+  kg rank learn <projectId> [--apply]            propose ranking weights from feedback; --apply uses them
+  kg rank show <projectId> | kg rank reset <projectId>
+  kg conventions mine <projectId>                count commit rules and cluster review comments
+  kg conventions list <projectId> [--repo <repo>]
+  kg conventions confirm|reject <projectId> <cnv_...> --author <name> [--rule "<better wording>"]
   kg channel post <projectId> --author <name> ["<text>"] [--link url ...] [--file path ...] [--audio path] [--decision]
   kg channel questions <projectId>
   kg channel answer <projectId> <questionId> --author <name> "<answer>"
@@ -80,6 +87,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     io.out("Store ready (schema and indexes created).");
     await rt.close();
     return 0;
+  }
+  // One person's laptop keeps everything on loopback; a shared server must apply source permissions.
+  if (cmd === "serve" && settings.mode === "local" && !isLoopback(settings.http.host)) {
+    throw new Error(`KG_HTTP_HOST=${settings.http.host} is reachable from other machines; set KG_MODE=central so every key sees only what its principals may read, and put TLS in front.`);
   }
   const rt = await (io.runtime ?? openRuntime)(settings);
   try {
@@ -156,19 +167,20 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       break;
     }
     case "key": {
-      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { name: { type: "string" }, scope: { type: "string", multiple: true } } });
+      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { name: { type: "string" }, scope: { type: "string", multiple: true }, principal: { type: "string", multiple: true } } });
       const projectId = positionals[0];
       if (!projectId) throw new Error("usage: kg key <create|list|revoke> <projectId>");
       if (sub === "create") {
         const scopes = (values.scope ?? ["read"]) as KeyScope[];
         for (const s of scopes) if (!SCOPES.includes(s)) throw new Error(`scope must be one of ${SCOPES.join(", ")}`);
-        const { key, record } = await admin.createApiKey(projectId, values.name ?? "agent", scopes);
+        const { key, record } = await admin.createApiKey(projectId, values.name ?? "agent", scopes, values.principal ?? []);
         io.out(key);
         io.err(`Key ${record.id} (${scopes.join(",")}). It is shown once; store it in your MCP client config.`);
+        if (rt.settings.mode === "central" && !record.principals?.length) io.err("Central mode: this key has no principals, so it sees only content without source permissions. Add --principal user:<id> or group:<name>.");
         return 0;
       }
       if (sub === "list") {
-        table((await store.listApiKeys(projectId)).map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, scopes: k.scopes.join(","), lastUsed: k.lastUsedAt, revoked: k.revoked ? "revoked" : "" })));
+        table((await store.listApiKeys(projectId)).map((k) => ({ id: k.id, name: k.name, prefix: k.prefix, scopes: k.scopes.join(","), principals: (k.principals ?? []).join(","), lastUsed: k.lastUsedAt, revoked: k.revoked ? "revoked" : "" })));
         return 0;
       }
       if (sub === "revoke") {
@@ -339,6 +351,79 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       for (const e of t.entries) io.out(`${e.at.slice(0, 10)}  ${e.type === "decision" ? `decision ${e.status ?? ""}` : e.kind}  ${e.title}${e.url ? `  ${e.url}` : ""}`);
       return 0;
     }
+    case "changes": {
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { by: { type: "string" }, bucket: { type: "string" }, from: { type: "string" }, to: { type: "string" }, only: { type: "string", multiple: true }, limit: { type: "string" }, json: { type: "boolean" } } });
+      const projectId = positionals.filter(Boolean)[0];
+      if (!projectId) throw new Error("usage: kg changes <projectId> [--by repo|epic|component] [--bucket week|month]");
+      if (values.by && !["repo", "epic", "component"].includes(values.by)) throw new Error("--by must be repo, epic or component");
+      if (values.bucket && !["week", "month"].includes(values.bucket)) throw new Error("--bucket must be week or month");
+      const t = await changeTimeline(store, projectId, {
+        ...(values.by ? { by: values.by as ChangeGrouping } : {}), ...(values.bucket ? { bucket: values.bucket as ChangeBucketSize } : {}),
+        ...(values.from ? { from: values.from } : {}), ...(values.to ? { to: values.to } : {}), ...(values.only?.length ? { only: values.only } : {}), ...(values.limit ? { limit: Number(values.limit) } : {}),
+      });
+      io.out(values.json ? JSON.stringify(t, null, 2) : formatChangeTimeline(t));
+      return 0;
+    }
+    case "rank": {
+      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { apply: { type: "boolean" }, limit: { type: "string" } } });
+      const projectId = positionals[0];
+      if (!projectId || !["learn", "show", "reset"].includes(sub ?? "")) throw new Error("usage: kg rank learn|show|reset <projectId> [--apply]");
+      if (sub === "show") {
+        const a = rt.weights.get(projectId);
+        io.out(a ? `learned weights applied ${a.appliedAt} from ${a.pairs} pairs (${a.queries} queries)` : "default weights");
+        io.out(JSON.stringify(a?.weights ?? DEFAULT_WEIGHTS, null, 2));
+        return 0;
+      }
+      if (sub === "reset") {
+        await rt.weights.reset(projectId);
+        rt.ranker.invalidate(projectId);
+        io.out("back to the default weights");
+        return 0;
+      }
+      const current = rt.weights.weights(projectId) ?? DEFAULT_WEIGHTS;
+      const r = learnWeights(await store.listQueryLogs(projectId, Number(values.limit) || 5000), current);
+      io.out(formatLearnReport(r));
+      if (values.apply) {
+        if (!r.recommended) {
+          io.err("Not applied: the proposal was not recommended.");
+          return 1;
+        }
+        await rt.weights.apply(projectId, r);
+        rt.ranker.invalidate(projectId);
+        io.out("applied; undo with kg rank reset " + projectId);
+      } else if (r.recommended) io.out("Run again with --apply to use these weights.");
+      return 0;
+    }
+    case "conventions": {
+      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { repo: { type: "string" }, author: { type: "string" }, rule: { type: "string" } } });
+      const projectId = positionals[0];
+      if (!projectId) throw new Error("usage: kg conventions mine|list|confirm|reject <projectId> ...");
+      if (sub === "mine") {
+        const r = await rt.mineConventions(projectId);
+        if (!r.repos.length) io.out("No repositories with commits or review threads yet.");
+        for (const x of r.repos) io.out(`${x.repo}: ${x.commitRules} commit rules from ${x.commits} commits, ${x.reviewCandidates} review candidates from ${x.reviewComments} comments`);
+        rt.ranker.invalidate(projectId);
+        return 0;
+      }
+      if (sub === "list") {
+        const cs = await store.listConventions(projectId, values.repo);
+        if (!cs.length) io.out("(none)");
+        for (const c of cs) {
+          const state = c.kind === "commit" ? "counted" : c.confirmed ? "confirmed" : c.rejected ? "rejected" : "candidate";
+          io.out(`${c.id}  ${c.repo ?? "-"}  ${c.kind} ${state}  ${c.support}/${c.total}  ${c.rule}`);
+        }
+        return 0;
+      }
+      if (sub === "confirm" || sub === "reject") {
+        const id = positionals[1];
+        if (!id || !values.author) throw new Error(`usage: kg conventions ${sub} <projectId> <cnv_...> --author <name>`);
+        const c = await reviewConvention(store, projectId, id, sub, values.author, values.rule);
+        rt.ranker.invalidate(projectId);
+        io.out(`${c.id} ${sub === "confirm" ? "confirmed" : "rejected"}: ${c.rule}`);
+        return 0;
+      }
+      throw new Error("usage: kg conventions mine|list|confirm|reject <projectId> ...");
+    }
     case "snapshot": {
       const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: "string" }, org: { type: "string" }, replace: { type: "boolean" } } });
       if (sub === "export") {
@@ -429,7 +514,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       break;
     }
     case "serve": {
-      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, ledger: rt.ledger, channel: rt.channel, verifier: rt.verifier, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
+      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, mineConventions: rt.mineConventions, ledger: rt.ledger, channel: rt.channel, verifier: rt.verifier, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
       const { host, port } = rt.settings.http;
       await new Promise<void>((r) => http.listen(port, host, r));
       rt.jobs.startPolling();
@@ -438,7 +523,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       };
       await schedule().catch((e) => io.err(`[schedule] ${String(e)}`));
       const timer = setInterval(() => void schedule().catch((e) => io.err(`[schedule] ${String(e)}`)), 60_000);
-      io.out(`Listening on http://${host}:${port} (MCP at /mcp, REST at /api/v1). Data: ${rt.settings.dataDir}. Models: ${rt.settings.inference.mode}.`);
+      io.out(`Listening on http://${host}:${port} (MCP at /mcp, REST at /api/v1). Mode: ${rt.settings.mode}. Data: ${rt.settings.dataDir}. Models: ${rt.settings.inference.mode}.`);
       await new Promise<void>((resolve) => {
         const stop = () => {
           clearInterval(timer);
@@ -479,4 +564,8 @@ export function readSecretLine(prompt = "Secret: "): Promise<string> {
       resolve(line);
     });
   });
+}
+
+export function isLoopback(host: string): boolean {
+  return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
 }

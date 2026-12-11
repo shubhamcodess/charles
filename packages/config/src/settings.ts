@@ -27,6 +27,14 @@ export interface Settings {
   /** Images, recordings and videos. Off skips media files in folders and uploads. */
   media: { enabled: boolean; language?: string };
   http: { host: string; port: number };
+  /**
+   * "local": one person on their own machine; source permissions are not applied and the server only
+   * listens on a loopback address. "central": a shared server; every API key sees only what its
+   * principals may read in the source systems.
+   */
+  mode: "local" | "central";
+  /** Where vectors live: next to the graph (default), or a Qdrant server for very large projects. */
+  vectors: { backend: "store" | "qdrant"; url: string; apiKey?: string };
   /** Log every tool call (key id, tool, result ids) to dataDir/audit. */
   audit: boolean;
 }
@@ -39,6 +47,18 @@ function num(env: Env, name: string, fallback: number): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) throw new ConfigError(`${name} must be a number, got "${raw}"`);
   return n;
+}
+
+function vectorBackend(env: Env): Settings["vectors"] {
+  const backend = env.KG_VECTOR_BACKEND ?? "store";
+  if (backend !== "store" && backend !== "qdrant") throw new ConfigError(`KG_VECTOR_BACKEND must be store or qdrant, got "${backend}"`);
+  return { backend, url: env.KG_QDRANT_URL ?? "http://127.0.0.1:6333", ...(env.KG_QDRANT_API_KEY ? { apiKey: env.KG_QDRANT_API_KEY } : {}) };
+}
+
+function serverMode(raw: string | undefined): Settings["mode"] {
+  const m = raw ?? "local";
+  if (m !== "local" && m !== "central") throw new ConfigError(`KG_MODE must be local or central, got "${m}"`);
+  return m;
 }
 
 /** Settings from environment variables (prefix KG_). Every value has a laptop-friendly default. */
@@ -69,6 +89,8 @@ export function loadSettings(env: Env = process.env): Settings {
     // Meetings mix English and Hindi, so the transcriber detects the language unless told otherwise.
     media: { enabled: (env.KG_MEDIA ?? "on") !== "off", ...(env.KG_TRANSCRIBE_LANGUAGE ? { language: env.KG_TRANSCRIBE_LANGUAGE } : {}) },
     http: { host: env.KG_HTTP_HOST ?? "127.0.0.1", port: num(env, "KG_HTTP_PORT", 8790) },
+    mode: serverMode(env.KG_MODE),
+    vectors: vectorBackend(env),
     audit: (env.KG_AUDIT ?? "true") !== "false",
   };
 }
@@ -83,6 +105,7 @@ export function dataPaths(dataDir: string) {
     snapshots: join(dataDir, "snapshots"),
     audit: join(dataDir, "audit"),
     logs: join(dataDir, "logs"),
+    ranking: join(dataDir, "ranking"),
   };
 }
 

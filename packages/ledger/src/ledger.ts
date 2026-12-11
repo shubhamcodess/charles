@@ -1,4 +1,5 @@
-import { FOREVER, NotFoundError, now, sha256, stableId, type Decision, type DecisionOrigin, type DecisionStatus, type Instant, type Link, type Segment } from "@kg/core";
+import { FOREVER, NotFoundError, now, sha256, stableId, type Decision, type DecisionOrigin, type DecisionStatus, type Instant, type Link, type Segment, type Viewer } from "@kg/core";
+import { VisibilityCheck } from "./access.js";
 import type { DecisionModel, Embedder, Extractor } from "@kg/inference";
 import { cosine, type KnowledgeStore } from "@kg/store";
 import { loadLexicon, type LexiconEntry } from "@kg/linking";
@@ -70,6 +71,8 @@ export interface FindInput {
   /** Include superseded, reverted and rejected decisions. */
   history?: boolean;
   limit?: number;
+  /** Central mode: leave out decisions found only in content the viewer may not read. */
+  viewer?: Viewer;
 }
 
 const REPLACE_CUES = /\b(instead of|no longer|replac\w*|supersed\w*|switch(ed|ing)? (\S+ ){0,3}(from|to)|mov(e|ed|ing) (\S+ ){0,3}(from|away|to)|migrat\w*|deprecat\w*|stop(ped)? using|from now on)\b/i;
@@ -284,7 +287,10 @@ export class Ledger {
     const pool = input.history || input.status ? all : input.asOf ? all.filter((d) => d.status !== "proposed" && d.status !== "rejected") : all.filter((d) => d.status === "accepted");
     const q = input.query?.trim() ? (await this.models.embedder.embed([{ text: input.query }], "query"))[0] : undefined;
     const views: DecisionView[] = [];
-    for (const d of pool) {
+    const vis = new VisibilityCheck(this.store, input.viewer);
+    for (const raw of pool) {
+      const d = await vis.decision(raw);
+      if (!d) continue;
       const current = input.asOf ? d.status !== "rejected" && d.status !== "proposed" : d.status === "accepted" && d.validTo === FOREVER;
       const sim = q ? cosine(q, await this.vector(d, "query-side")) : 0;
       const score = (q ? sim : 0.5) + (current ? 0.15 : 0) + d.confidence * 0.05;
@@ -292,7 +298,14 @@ export class Ledger {
     }
     views.sort((a, b) => b.score - a.score || b.decision.decidedAt.localeCompare(a.decision.decidedAt));
     const top = views.slice(0, input.limit ?? 10);
-    for (const v of top) v.chain = await this.chain(v.decision.id);
+    for (const v of top) {
+      const chain = await this.chain(v.decision.id);
+      v.chain = [];
+      for (const c of chain) {
+        const full = c.id === v.decision.id ? v.decision : await this.store.getDecision(c.id);
+        if (full && (await vis.decision(full))) v.chain.push(c);
+      }
+    }
     return top;
   }
 

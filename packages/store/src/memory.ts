@@ -6,6 +6,7 @@ import {
   type Claim,
   type CodeRef,
   type Convention,
+  type ConventionReview,
   type Credential,
   type Decision,
   type Entity,
@@ -303,8 +304,18 @@ export class MemoryStore implements KnowledgeStore {
     return v && clone(v);
   }
   async replaceConventions(projectId: string, repo: string | undefined, kind: Convention["kind"], conventions: Convention[]) {
-    for (const [id, c] of this.conventions) if (c.projectId === projectId && c.repo === repo && c.kind === kind && !c.confirmed) this.conventions.delete(id);
-    for (const c of conventions) if (!this.conventions.get(c.id)?.confirmed) this.conventions.set(c.id, clone(c));
+    for (const [id, c] of this.conventions) if (c.projectId === projectId && c.repo === repo && c.kind === kind && !c.confirmed && !c.rejected) this.conventions.delete(id);
+    for (const c of conventions) {
+      const prev = this.conventions.get(c.id);
+      if (!prev?.confirmed && !prev?.rejected) this.conventions.set(c.id, clone(c));
+    }
+  }
+  async reviewConvention(id: string, review: ConventionReview) {
+    const c = this.conventions.get(id);
+    if (!c) return undefined;
+    const next = { ...c, ...review };
+    this.conventions.set(id, clone(next));
+    return clone(next);
   }
   async listConventions(projectId: string, repo?: string) {
     return [...this.conventions.values()].filter((c) => c.projectId === projectId && (!repo || c.repo === repo)).map(clone);

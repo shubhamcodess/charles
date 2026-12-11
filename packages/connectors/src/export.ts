@@ -155,7 +155,7 @@ function jiraCsv(text: string, baseUrl: string): CanonicalDocument[] {
       key,
       fields: {
         summary: get(r, "Summary") ?? key, description: get(r, "Description"), issuetype: optName(get(r, "Issue Type")), status: optName(get(r, "Status")),
-        resolution: optName(get(r, "Resolution")) ?? null, priority: optName(get(r, "Priority")), created: toInstant(get(r, "Created")), updated: toInstant(get(r, "Updated")),
+        resolution: optName(get(r, "Resolution")) ?? null, priority: optName(get(r, "Priority")), created: toInstant(get(r, "Created")), updated: toInstant(get(r, "Updated")), resolutiondate: toInstant(get(r, "Resolved")) ?? null,
         reporter: { displayName: get(r, "Reporter") }, assignee: { displayName: get(r, "Assignee") },
         labels: head.map((h, i) => (h.trim() === "Labels" ? r[i]?.trim() : "")).filter((x): x is string => Boolean(x)),
         components: head.map((h, i) => (h.trim() === "Component/s" ? r[i]?.trim() : "")).filter((x): x is string => Boolean(x)).map((name) => ({ name })),
@@ -189,7 +189,7 @@ function jiraXml(xml: string, baseUrl: string): CanonicalDocument[] {
       fields: {
         summary: tag(item, "summary") ?? key, description: htmlToMarkdown(tag(item, "description") ?? "").markdown, issuetype: optName(tag(item, "type")),
         status: optName(tag(item, "status")), resolution: optName(tag(item, "resolution")) ?? null, priority: optName(tag(item, "priority")),
-        created: toInstant(tag(item, "created")), updated: toInstant(tag(item, "updated")), reporter: { displayName: tag(item, "reporter") }, assignee: { displayName: tag(item, "assignee") },
+        created: toInstant(tag(item, "created")), updated: toInstant(tag(item, "updated")), resolutiondate: toInstant(tag(item, "resolved")) ?? null, reporter: { displayName: tag(item, "reporter") }, assignee: { displayName: tag(item, "assignee") },
         labels: [...item.matchAll(/<label>([^<]+)<\/label>/g)].map((l) => l[1]!), components: [...item.matchAll(/<component>([^<]+)<\/component>/g)].map((c) => ({ name: c[1]! })),
         ...(tag(item, "parent") ? { parent: { key: tag(item, "parent")! } } : {}),
       },

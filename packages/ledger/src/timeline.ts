@@ -1,4 +1,5 @@
-import type { Artifact, Decision, Instant } from "@kg/core";
+import { canSee, type Artifact, type Decision, type Instant, type Viewer } from "@kg/core";
+import { VisibilityCheck } from "./access.js";
 import type { KnowledgeStore } from "@kg/store";
 import { loadLexicon } from "@kg/linking";
 import { entityIdFor } from "@kg/pipeline";
@@ -35,7 +36,8 @@ const TYPES = ["MENTIONS", "CHANGES", "REVIEWS", "REFERENCES_TICKET", "DESCRIBES
 const VERB: Record<string, string> = { MENTIONS: "mentions", CHANGES: "changes", REVIEWS: "reviews", REFERENCES_TICKET: "references", DESCRIBES: "describes", AFFECTS: "decision about" };
 
 /** Dated timeline of commits, PRs, tickets, pages and decisions connected to code, a ticket or a name. */
-export async function history(store: KnowledgeStore, ranker: Ranker, projectId: string, t: HistoryTarget, opts: { limit?: number; asOf?: Instant } = {}): Promise<Timeline> {
+export async function history(store: KnowledgeStore, ranker: Ranker, projectId: string, t: HistoryTarget, opts: { limit?: number; asOf?: Instant; viewer?: Viewer } = {}): Promise<Timeline> {
+  const vis = new VisibilityCheck(store, opts.viewer);
   const targets = new Map<string, string>();
   if (t.nodeId || t.symbolKey || t.path) {
     for (const r of await ranker.resolveCode(projectId, t)) targets.set(r.id, r.fqn.split(".").pop() + (r.kind === "method" ? `.${r.symbolKey.split("::")[3]?.replace(/\(.*$/, "") ?? ""}` : ""));
@@ -66,14 +68,14 @@ export async function history(store: KnowledgeStore, ranker: Ranker, projectId: 
   const entries: TimelineEntry[] = [];
   for (const id of artifactIds) {
     const a: Artifact | undefined = await store.getArtifact(id);
-    if (!a || a.status === "deleted") continue;
+    if (!a || a.status === "deleted" || !canSee(a.acl, opts.viewer)) continue;
     const at = a.updatedAt ?? a.createdAt ?? a.recordedAt;
     if (opts.asOf && at > opts.asOf) continue;
     entries.push({ at, type: "artifact", id, kind: a.kind, title: a.title, ...(a.url ? { url: a.url } : {}), via: [...via.get(id)!] });
   }
   for (const id of decisionIds) {
     const d: Decision | undefined = await store.getDecision(id);
-    if (!d || (opts.asOf && d.decidedAt > opts.asOf)) continue;
+    if (!d || (opts.asOf && d.decidedAt > opts.asOf) || !(await vis.decision(d))) continue;
     entries.push({ at: d.decidedAt, type: "decision", id, kind: "decision", title: d.statement, status: d.status, via: [...via.get(id)!] });
   }
   entries.sort((a, b) => a.at.localeCompare(b.at));

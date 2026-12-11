@@ -40,6 +40,8 @@ A newer source does not beat a higher one. A meeting note saying "we switched to
 | A result lists missing symbols | The document names code that no longer exists. Treat it as history, not as how things work |
 | `ask_context` returns `insufficient` | Retry once with names you found in the code graph as `anchors`. If still empty, say so and ask the user; do not guess |
 | You need the full text around a hit | `read_artifact` with the segment id from the result; it pages around that segment |
+| "What has been changing?" / where work went over a period | Knowledge `changes` grouped by `repo`, `epic` or `component`, by week or month. It counts commits, PRs and tickets; it does not judge them |
+| Following the repository's rules | Knowledge `conventions`. Rules marked `counted` or `confirmed` hold; `candidate` rules come from review comments and no person has confirmed them yet, so treat them as hints, not rules |
 | Sources look stale or missing | `ingest_status` shows each source's last sync and errors |
 
 ## How to ask
