@@ -39,7 +39,7 @@ pnpm eval                    # evaluation harness
 docker compose up -d neo4j   # own Neo4j on bolt://localhost:7688
 ```
 
-Python worker (`workers/perception`): `python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'`,
+Python worker (`workers/perception`): `python3 -m venv .venv && .venv/bin/pip install -e '.[models,test]'`,
 `.venv/bin/pytest`. Real model backends install with the `models` extra on the Mac only.
 
 ## Layout
