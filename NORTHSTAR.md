@@ -43,7 +43,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 0 | Spikes and the yardstick | Harness, synthetic golden set and M4 Pro benchmark done; Kafka corpus and the newer Neo4j vector index pending |
 | 1 | MVP, text only | Real-model exit tests pass on the Mac (retrieval, p95 `ask_context` 1.7 s); link audit pending |
 | 2 | Decision ledger and interview channel | Redefined by D-081 (timeline for agents, no model decides); real exit test passes |
-| 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); code-graph relation queries pending |
+| 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
 | 6 | User interface | Blocked on design references from Shubham |
@@ -225,8 +225,8 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   Drifted results stay in the pack, flagged.
 - **D-063 · 2026-12-11 · Code-graph relations come from a pack.** `packs/code-graph.yaml` holds the
   Cypher for `calls`, `reads-config` and `exposes-route`, run through the code graph's read-only query
-  tool. The relationship names are a guess at its schema and are **not confirmed**; a relation the
-  pack does not define is reported as unverifiable. Check on the Mac (§7).
+  tool. A relation the pack does not define is reported as unverifiable. The queries were a guess
+  until D-084 checked them against the code graph's source.
 - **D-064 · 2026-12-11 · Snapshots.** A folder with `manifest.json`, gzipped JSON lines and blobs.
   Never in it: credentials, API keys, the code-graph key, query logs. Source cursors stay, so the
   importer syncs only diffs with their own credentials. Import keeps vectors only from the local
@@ -420,6 +420,21 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   the skill and the tool description now say that most decisions carry no such wording and every
   entry must be read. "going forward" joins the hints because the first real-model run left those
   template pages unflagged.
+- **D-084 · 2026-12-11 · Code-graph relation queries checked against the code graph's source.**
+  Read from its writer and its `query_graph` service at 22d7d79: every node is `:CodeNode` plus a kind
+  label, unique on `nodeId`; classes reach methods by `HAS_METHOD` (there is no `DECLARES`); `CALLS`
+  joins methods; config reads are `READS_CONFIG` from a class or method and, for `@Value` fields,
+  `HAS_FIELD` → `HAS_ANNOTATION` → `REFERENCES_CONFIG`, all ending at `ConfigPropertyNode.propertyKey`
+  (there is no `USES_PROPERTY`); topics are `PUBLISHES_TO` / `CONSUMES_FROM` → `TopicNode.name`; routes
+  are `EntryPointNode {kind: 'HTTP', name: 'VERB /path'}` with `ENTRY_POINT` to the handler and
+  `HAS_ENTRY_POINT` from the class (there is no `EndpointNode`, `EXPOSES` or `HANDLES`). The old
+  `reads-config` and `exposes-route` queries also lacked `$jobIds`, which `query_graph` refuses, so
+  they could never have run. The pack now has all five relations, written without `CALL` (refused
+  too), and a test runs them through `McpCodeGraph` on a Neo4j graph written the way the code graph
+  writes one, with `query_graph`'s own rules and a second project's scan that must not leak in. A
+  route mapped without a verb is stored as `ANY /path`; the verifier counts it as serving every verb.
+  Still open: running against a live code-graph server with `query_graph` enabled (it is off by
+  default), and whether its topic and route names keep unresolved placeholders.
 
 ## 4. Architecture
 
@@ -542,7 +557,8 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 - [x] Claim extraction from relational statements about code entities (rule-based, D-059)
 - [x] Structural checks against the paired code graph (exists, calls, publishes, config, routes)
-- [ ] Relation queries confirmed against the real code-graph schema (`packs/code-graph.yaml`) **(Mac)**
+- [x] Relation queries checked against the code graph's source and run on a graph of the same shape (`packs/code-graph.yaml`, D-084)
+- [ ] Relation queries run against a live code-graph server, `kg verify --all` on a paired project **(Mac)**
 - [x] Behavioural pre-check (three-way) with code read from the code graph
 - [x] Verification cache per claim and commit; feeds priors; staleness signals
 - [x] `verify` and `feedback` MCP tools; agent write-back
@@ -759,9 +775,10 @@ must be run once on the MacBook Pro:
   free-prose histories are in the exit test (D-083); run `pnpm eval` with real models and record the
   prose column, above all whether real embeddings still find every version when the question shares
   few words with the text.
-- Code-graph relation queries in `packs/code-graph.yaml`: read the real schema with the code graph's
-  schema tool, fix the relationship and property names, add `publishes-to` and `consumes-from`, then
-  run `kg verify <project> --all` on a paired project and spot-check twenty drifted segments.
+- Code-graph relation queries in `packs/code-graph.yaml` were fixed from the code graph's source
+  (D-084). Left: turn on `cerebro.mcp.query-graph.enabled` on a local code-graph server, pair a
+  project, run `kg verify <project> --all` and spot-check twenty drifted segments; note whether topic
+  and route names arrive with `${...}` placeholders unresolved.
 - Phase 3 behaviour check with the real Decision Maker, including changed numbers, and its
   contradiction threshold (0.7).
 - Phase 4 with real models: Gemma vision on real architecture pictures and slides (fixed schema),
@@ -800,3 +817,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Decisions are the agent's call (D-081): model extraction and automatic supersession removed, `decisions` returns a dated timeline of every version plus recorded decisions, supersession only when the recorder names it; Phase 2 exit test redefined and passing with real models.
 - 2026-12-11 · Failed or interrupted media jobs are queued again by a normal sync, with an attempt limit and backoff (D-082).
 - 2026-12-11 · Ten free-prose decision histories in the Phase 2 exit test, scored apart from the templates; edited pages in the eval estate; skill and tool say the decision-wording flag is a hint (D-083).
+- 2026-12-11 · Code-graph relation queries checked against the code graph's source and rewritten, `publishes-to` and `consumes-from` added, tested on a Neo4j graph of the same shape; `ANY` routes match every verb (D-084).

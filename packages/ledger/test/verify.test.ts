@@ -20,6 +20,7 @@ const facts: CodeFact[] = [
   { subject: sym.svc.symbolKey, predicate: "reads-config", object: "orders.retry.max-attempts" },
   { subject: sym.ctl.symbolKey, predicate: "exposes-route", object: "POST /orders" },
   { subject: sym.ctl.symbolKey, predicate: "exposes-route", object: "GET /orders/{id}" },
+  { subject: sym.ctl.symbolKey, predicate: "exposes-route", object: "ANY /orders/export" },
 ];
 const sources = { [sym.retry.symbolKey]: "class RetryPolicy { static final int MAX_ATTEMPTS = 5; retries the payment call 5 times with backoff }" };
 
@@ -97,6 +98,11 @@ describe("verification", () => {
       expect(r.state, id).toBe("drifted");
       expect(r.claims.find((c) => c.verdict === "contradicted")?.evidence, id).toBeTruthy();
     }
+  });
+
+  it("takes a route mapped without a verb as serving every verb (D-084)", async () => {
+    expect((await verify("any", "OrderController handles GET /orders/export.")).state).toBe("verified");
+    expect((await verify("any2", "OrderController handles GET /orders/import.")).state).toBe("drifted");
   });
 
   it("checks behaviour against the source with the three-way check and treats unknown code as unverifiable", async () => {

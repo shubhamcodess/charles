@@ -39,6 +39,13 @@ const RELATIONS: Record<string, CodeRelation> = {
   "exposes-route": "exposes-route",
 };
 
+/** A route mapped without a verb is stored as "ANY /path" by the code graph (D-084); it serves every verb. */
+function anyVerbMatches(route: string, want: string): boolean {
+  if (!route.startsWith("ANY ")) return false;
+  const i = want.indexOf(" ");
+  return i > 0 && route.slice(4) === want.slice(i + 1);
+}
+
 /** Verdicts from people and agents outrank the code-graph and model checks at the same commit. */
 const RANK: Record<Verification["method"], number> = { human: 3, agent: 2, "code-graph": 1, model: 1 };
 
@@ -165,7 +172,10 @@ export class Verifier {
       const objects = (await ctx.graph.related([claim.subject], relation)).map((o) => normalizeName(claim.predicate, o));
       if (!objects.length) return { verdict: "insufficient", method: "code-graph", evidence: `no ${relation} relation found for the subject` };
       const want = claim.object;
-      const hit = relation === "calls" ? objects.some((o) => o === want || parentSymbolKeySafe(o) === want) : objects.includes(want);
+      const hit =
+        relation === "calls" ? objects.some((o) => o === want || parentSymbolKeySafe(o) === want)
+        : relation === "exposes-route" ? objects.some((o) => o === want || anyVerbMatches(o, want))
+        : objects.includes(want);
       return hit
         ? { verdict: "supported", method: "code-graph", evidence: `${relation} ${want}` }
         : { verdict: "contradicted", method: "code-graph", evidence: `${relation}: ${objects.slice(0, 5).join(", ")}` };

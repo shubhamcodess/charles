@@ -21,5 +21,9 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "fflate": "^0.8.4",
     "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@kg/linking": "workspace:*",
+    "neo4j-driver": "^6.3.2"
   }
 }

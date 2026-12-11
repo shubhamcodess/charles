@@ -137,6 +137,13 @@ importers:
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
+    devDependencies:
+      '@kg/linking':
+        specifier: workspace:*
+        version: link:../linking
+      neo4j-driver:
+        specifier: ^6.3.2
+        version: 6.3.2
 
   packages/core: {}
 
