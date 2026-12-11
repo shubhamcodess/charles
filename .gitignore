@@ -11,3 +11,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+# Imported public corpora: rebuilt by `pnpm import:kafka`; only the hand-written golden.json is kept.
+eval/corpora/kafka/*
+!eval/corpora/kafka/golden.json

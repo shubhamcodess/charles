@@ -6,3 +6,5 @@ export * from "./decisions.js";
 export * from "./decisions-prose.js";
 export * from "./drift.js";
 export * from "./media.js";
+export * from "./public-corpus.js";
+export * from "./kafka.js";

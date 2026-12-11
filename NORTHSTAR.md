@@ -40,7 +40,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 
 | Phase | Name | State |
 |---|---|---|
-| 0 | Spikes and the yardstick | Harness, synthetic golden set and M4 Pro benchmark done; Kafka corpus and the newer Neo4j vector index pending |
+| 0 | Spikes and the yardstick | Harness, synthetic golden set and M4 Pro benchmark done; Kafka importer built (D-085), full import, hand-written questions and the newer Neo4j vector index pending |
 | 1 | MVP, text only | Real-model exit tests pass on the Mac (retrieval, p95 `ask_context` 1.7 s); link audit pending |
 | 2 | Decision ledger and interview channel | Redefined by D-081 (timeline for agents, no model decides); real exit test passes |
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
@@ -435,6 +435,24 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   route mapped without a verb is stored as `ANY /path`; the verifier counts it as serving every verb.
   Still open: running against a live code-graph server with `query_graph` enabled (it is off by
   default), and whether its topic and route names keep unresolved placeholders.
+- **D-085 · 2026-12-11 · The Kafka corpus is read through the product's own connectors.**
+  `pnpm import:kafka` builds `eval/corpora/kafka/estate.json` with the git, Confluence, Jira and
+  GitHub connectors, read anonymously, so the corpus is ingested the way a customer's would be and
+  the harness scores it unchanged. Sources: commits since `--since` and documentation files from the
+  repository, classes (and with `--methods`, methods) from its Java and Scala source by the source
+  scanner; every page in the KAFKA space whose title starts with a KIP number (a new `root.cql`
+  narrows a Confluence scope, ANDed, never widening it); KAFKA issues updated since the cut-off;
+  pull requests and their review threads updated since the cut-off. Ids are readable for the
+  golden set: `KIP-500`, `KAFKA-12345`, `PR-12345`, `commit:<sha12>`, `file:<path>`. Each document
+  keeps its absolute time (`at`, which `buildEstate` now prefers over `daysAgo`), URL and authors.
+  Limits per source, 250 ms between calls to one host, a source that fails is reported in
+  `import.json` and the others still land; diffs over 200 KB are dropped. Pull requests need
+  `KG_GITHUB_TOKEN` (anonymous GitHub allows 60 calls an hour) and are skipped without it. The
+  estate and report stay out of git; only the hand-written `golden.json` is kept, and a new import
+  never overwrites it. The cloud build cannot reach cwiki.apache.org, issues.apache.org or GitHub's
+  API, so those connectors were tested on hand-made responses in each API's shape; the code part
+  ran on a 400-commit clone of apache/kafka: 534 documents and 8,693 classes in under a minute,
+  ingested by the harness with fakes without errors.
 
 ## 4. Architecture
 
@@ -497,7 +515,8 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 - [x] Evaluation harness: corpus loader, golden-question format, metrics (recall@k, nDCG@10, MRR, freshness violations, tokens, latency), ablations
 - [x] Seed golden set on a synthetic estate (checked into `eval/`), runnable in CI with fakes
-- [ ] Public corpus importer for Apache Kafka (code, KIPs, Jira, PRs) **(network to those sites)**
+- [x] Public corpus importer for Apache Kafka (code, KIPs, Jira, PRs): `pnpm import:kafka` (D-085); tested on hand-made samples, code part run on the real repository
+- [ ] Full Kafka import with KIPs, Jira and pull requests **(network to cwiki.apache.org, issues.apache.org and GitHub's API; a GitHub token)**
 - [ ] 50–100 hand-written Kafka questions with labelled answers **(human)**
 - [x] Benchmark script (`pnpm bench`): embed speed (run once with `KG_EMBED_DIMENSIONS=768` and once with `256`), reranker latency on 50 pairs, decision latency, Docling pages/min (`--pdf`), Whisper speed (`--audio`), ingest and vector query time for N segments (`--store neo4j --segments 100000`)
 - [x] Run the benchmark on the M4 Pro and record numbers in §6 **(Mac)**
@@ -818,3 +837,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Failed or interrupted media jobs are queued again by a normal sync, with an attempt limit and backoff (D-082).
 - 2026-12-11 · Ten free-prose decision histories in the Phase 2 exit test, scored apart from the templates; edited pages in the eval estate; skill and tool say the decision-wording flag is a hint (D-083).
 - 2026-12-11 · Code-graph relation queries checked against the code graph's source and rewritten, `publishes-to` and `consumes-from` added, tested on a Neo4j graph of the same shape; `ANY` routes match every verb (D-084).
+- 2026-12-11 · Kafka public corpus importer through the product's connectors, `pnpm import:kafka`; Confluence scopes take extra CQL; estate documents keep absolute times (D-085).

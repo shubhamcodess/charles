@@ -21,7 +21,8 @@
     "eval": "tsx --conditions=kg-source eval/src/run.ts",
     "clean": "rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo",
     "test:worker": "cd workers/perception && python3 -m pytest -q",
-    "bench": "tsx --conditions=kg-source eval/src/bench.ts"
+    "bench": "tsx --conditions=kg-source eval/src/bench.ts",
+    "import:kafka": "tsx --conditions=kg-source eval/src/import-kafka.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

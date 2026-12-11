@@ -41,6 +41,7 @@ pnpm build                   # tsc -b over every package (also the typecheck)
 pnpm cli -- <args>           # run the kg CLI from source (tsx, no build needed)
 pnpm eval                    # evaluation harness (golden questions, baselines, ablations)
 pnpm bench                   # laptop benchmark (see NORTHSTAR §5 Phase 0)
+pnpm import:kafka            # build eval/corpora/kafka from Kafka's code, KIPs, Jira and PRs (D-085)
 docker compose up -d neo4j   # own Neo4j on bolt://localhost:7688
 docker compose --profile qdrant up -d qdrant   # optional vector store (KG_VECTOR_BACKEND=qdrant)
 pnpm cli -- conventions mine|list|confirm|reject <project> ...   # mined rules; review rules need a person

@@ -31,7 +31,7 @@ const EXPAND = "body.storage,version,history,ancestors,space,metadata.labels,res
 
 /**
  * Confluence over REST with a token (Cloud: email + API token; Data Center: personal access token).
- * root: { baseUrl, space?, pageId?, label?, deployment? }. Pages are found with CQL (space, ancestor
+ * root: { baseUrl, space?, pageId?, label?, cql? (extra filter), deployment? }. Pages are found with CQL (space, ancestor
  * or label), newest first, and re-read when `lastmodified` moved. Each sync also lists page ids so
  * deleted or moved-away pages become tombstones.
  */
@@ -87,6 +87,8 @@ export function confluenceScopeCql(root: Record<string, string>): string {
   if (root.space) parts.push(`space = "${root.space}"`);
   if (root.label) parts.push(`label = "${root.label}"`);
   if (parts.length === 0) throw new Error("confluence source needs root.space, root.pageId or root.label");
+  // Narrows the scope further, e.g. `title ~ "KIP"`; never widens it (it is ANDed with the parts above).
+  if (root.cql) parts.push(`(${root.cql})`);
   return `type = page and ${parts.join(" and ")}`;
 }
 

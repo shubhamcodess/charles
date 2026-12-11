@@ -21,6 +21,10 @@ export interface EstateDocument {
   diff?: string;
   /** A later revision of another document: same page, re-ingested with new text (its old text becomes history). */
   editOf?: string;
+  /** Absolute time of this version; wins over `daysAgo` (imported corpora are fixed in time). */
+  at?: string;
+  url?: string;
+  authors?: string[];
 }
 
 export interface Estate {
@@ -94,9 +98,10 @@ export async function buildEstate(
   for (const d of estate.documents) {
     const source = sources.get(d.source);
     if (!source) throw new Error(`document ${d.id} names unknown source ${d.source}`);
-    const when = new Date(at - d.daysAgo * DAY).toISOString();
+    const when = d.at ?? new Date(at - d.daysAgo * DAY).toISOString();
     const doc: CanonicalDocument = {
-      externalId: `${d.kind}:${d.editOf ?? d.id}`, kind: d.kind, title: d.title, authors: ["eval"], createdAt: when, updatedAt: when,
+      externalId: `${d.kind}:${d.editOf ?? d.id}`, kind: d.kind, title: d.title, authors: d.authors?.length ? d.authors : ["eval"], createdAt: when, updatedAt: when,
+      ...(d.url ? { url: d.url } : {}),
       blocks: d.sections.map((s) => ({ headingPath: d.kind === "commit" ? [d.title] : [d.title, s.heading], text: s.text })),
       ...(d.key ? { metadata: { key: d.key } } : {}),
       ...(d.commit ? { commit: d.commit, repo } : {}),
