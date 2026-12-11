@@ -234,7 +234,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] Seed golden set on a synthetic estate (checked into `eval/`), runnable in CI with fakes
 - [ ] Public corpus importer for Apache Kafka (code, KIPs, Jira, PRs) **(network to those sites)**
 - [ ] 50–100 hand-written Kafka questions with labelled answers **(human)**
-- [ ] Benchmark script: embed speed at 768/256, reranker latency on 50 pairs, Docling pages/min, Neo4j vector build for 100K segments
+- [x] Benchmark script (`pnpm bench`): embed speed (run once with `KG_EMBED_DIMENSIONS=768` and once with `256`), reranker latency on 50 pairs, decision latency, Docling pages/min (`--pdf`), Whisper speed (`--audio`), ingest and vector query time for N segments (`--store neo4j --segments 100000`)
 - [ ] Run the benchmark on the M4 Pro and record numbers in §6 **(Mac)**
 - [ ] Confirm rescored binary vector index on a newer Neo4j image **(Mac)**
 - [ ] Sign in to an Atlassian MCP server and list its real tools **(Mac, needs an Atlassian account)**
@@ -364,3 +364,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Ranking: query understanding, hybrid recall with RRF, graph expansion, rerank, priors, gate and retry, packing with citations.
 - 2026-12-11 · MCP server (six read-only tools), REST API, `kg` CLI, Python perception worker.
 - 2026-12-11 · Combined skill v1, evaluation harness with a synthetic golden set; structural spread and anchor-aware reranking (D-043, D-044). Phase 1 built and green with fakes.
+- 2026-12-11 · `pnpm bench` laptop benchmark script.

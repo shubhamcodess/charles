@@ -35,7 +35,8 @@ pnpm test                    # all unit tests (memory store, fake models); must 
 KG_TEST_NEO4J_URI=bolt://localhost:7687 KG_TEST_NEO4J_PASSWORD=testpassword pnpm test   # + Neo4j contract
 pnpm build                   # tsc -b over every package (also the typecheck)
 pnpm cli -- <args>           # run the kg CLI from source (tsx, no build needed)
-pnpm eval                    # evaluation harness
+pnpm eval                    # evaluation harness (golden questions, baselines, ablations)
+pnpm bench                   # laptop benchmark (see NORTHSTAR §5 Phase 0)
 docker compose up -d neo4j   # own Neo4j on bolt://localhost:7688
 ```
 
