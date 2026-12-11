@@ -393,6 +393,20 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   replacement, so on the 30 chains the current version's evidence is first 73 % of the time (100 %
   before); the timeline is the tool for "what was decided". (Shubham)
 
+### Cloud follow-ups to the real-model runs
+
+- **D-082 · 2026-12-11 · A normal sync queues failed media jobs again.** A connector's cursor moves
+  past a file whose media job then fails, so before this only `kg sync --full` read it again. After
+  the connector events, a normal sync looks at the source's media jobs and puts the newest one per
+  file back in the queue when it failed or was cut off by a shutdown, keeping its id and attempt
+  count and moving the error to `payload.lastError`. Limits (`MEDIA_RETRY`, overridable per
+  `SyncService`): 3 claims per job, and a failed job waits 5 minutes, doubled per attempt after the
+  first; a job cancelled by a shutdown is retried at once and costs no attempt. Skipped: a file this
+  sync already sent, a file that is gone, a file whose bytes are already ingested, and any file whose
+  newest job is queued or running. Past the limit the job stays failed (visible with its attempts in
+  `ingest_status`) until a full sync sends the file again as a new job. A job left `running` by a
+  killed process is not covered and stays open.
+
 ## 4. Architecture
 
 ```
@@ -637,8 +651,8 @@ fact, each answered with the right file first and the fact in the top passage (9
 at 0 s and the slides at 5 s and 15 s; 0.7 to 2.5 s per answer while the server was busy. Docling read
 the deck's bullets and table and the PDF's headings and table; gemma4 described the diagram and OCR
 read every label. Before D-079 the video lost both slides and one media job failed on an image
-embedding; a failed media job is not retried and its file is not sent again by a normal sync (only
-`kg sync --full`), which is open.
+embedding; a failed media job was not retried and its file was not sent again by a normal sync (only
+`kg sync --full`); a normal sync now queues it again (D-082).
 
 The fake-model run on the same Mac reproduces the plumbing tables below exactly.
 
@@ -755,3 +769,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · NLI verifier and decision gate, MLX reranker with a shared prefix, gate skip, real media fixtures, keyframe sampling, Ollama output caps and tolerant parsing (D-077 to D-079): p95 `ask_context` 1.7 s and the Phase 3 real exit test pass; real files ingested end to end; decision extraction with gemma4:e4b remains open (§6).
 - 2026-12-11 · Decision extraction moved to qwen3.5:9b with explicit status rules (D-080): every version extracted, supersession thresholds now the open part of the Phase 2 real exit test.
 - 2026-12-11 · Decisions are the agent's call (D-081): model extraction and automatic supersession removed, `decisions` returns a dated timeline of every version plus recorded decisions, supersession only when the recorder names it; Phase 2 exit test redefined and passing with real models.
+- 2026-12-11 · Failed or interrupted media jobs are queued again by a normal sync, with an attempt limit and backoff (D-082).

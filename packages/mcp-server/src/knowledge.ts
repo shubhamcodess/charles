@@ -43,7 +43,7 @@ export async function ingestStatus(store: KnowledgeStore, projectId: string) {
       cursor: s.cursor ? summariseCursor(s.cursor) : null,
       partialFields: s.partialFields ?? [],
     })),
-    jobs: jobs.slice(-50).map((j) => ({ id: j.id, kind: j.kind, state: j.state, sourceId: j.payload["sourceId"], createdAt: j.createdAt, startedAt: j.startedAt, finishedAt: j.finishedAt, error: j.error })),
+    jobs: jobs.slice(-50).map((j) => ({ id: j.id, kind: j.kind, state: j.state, attempts: j.attempts, sourceId: j.payload["sourceId"], createdAt: j.createdAt, startedAt: j.startedAt, finishedAt: j.finishedAt, error: j.error })),
   };
 }
 

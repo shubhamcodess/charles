@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { now, type Source } from "@kg/core";
+import { now, type Job, type Source } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { DocumentConverter, Embedder } from "@kg/inference";
 import { createConnector, GitConnector, silentLogger, type CanonicalDocument, type Connector, type ConnectorContext, type ConnectorLogger, type Packs } from "@kg/connectors";
@@ -39,7 +39,21 @@ export interface SyncDeps {
    * so a long recording never holds up text sources). Without it, media is expanded in line.
    */
   deferMedia?: (projectId: string, payload: { sourceId: string; doc: CanonicalDocument }) => Promise<void>;
+  /** Limits for putting failed media jobs back in the queue on a normal sync (D-082). */
+  mediaRetry?: Partial<MediaRetryPolicy>;
 }
+
+/**
+ * When a media job that failed (or was cut off by a shutdown) is queued again by a normal sync.
+ * A failed job waits `backoffMs`, doubled for every attempt after the first, and is given up after
+ * `maxAttempts` claims; `kg sync --full` sends the file again as a new job with a fresh count.
+ */
+export interface MediaRetryPolicy {
+  maxAttempts: number;
+  backoffMs: number;
+}
+
+export const MEDIA_RETRY: MediaRetryPolicy = { maxAttempts: 3, backoffMs: 5 * 60_000 };
 
 export interface SyncReport {
   sourceId: string;
@@ -54,8 +68,8 @@ export interface SyncReport {
   relinked: number;
   embedded: number;
   codeRefs?: { added: number; removed: number };
-  /** Media files queued for the media job, or expanded in line. */
-  media?: { queued: number; expanded: number; unchanged: number };
+  /** Media files queued for the media job, or expanded in line; `retried` counts failed media jobs queued again. */
+  media?: { queued: number; expanded: number; unchanged: number; retried?: number };
   ms: number;
 }
 
@@ -81,10 +95,12 @@ export class SyncService {
       const codeRefs = await this.refreshCodeRefs(source, connector, ctx);
       const run = await IngestRun.open(store, source.projectId);
       const cursor = opts.full ? undefined : source.cursor;
-      const media = { queued: 0, expanded: 0, unchanged: 0 };
+      const media: NonNullable<SyncReport["media"]> = { queued: 0, expanded: 0, unchanged: 0 };
+      const mediaSeen = new Set<string>();
       for await (const event of connector.sync(ctx, cursor)) {
         if (opts.signal?.aborted) throw new Error("sync cancelled");
         if (event.type === "document" && event.doc.mediaPath && this.deps.media) {
+          mediaSeen.add(event.doc.externalId);
           const state = await this.mediaState(source, event.doc);
           if (state === "unchanged") {
             run.stats.documents++;
@@ -102,6 +118,12 @@ export class SyncService {
         }
         await this.ingestor.apply(run, source, event);
       }
+      // The cursor has moved past files whose media job failed, so only this step reads them again.
+      // A full sync sends every file anyway.
+      if (!opts.full && this.deps.media && this.deps.deferMedia) {
+        const retried = await this.retryFailedMedia(source, mediaSeen);
+        if (retried) media.retried = retried;
+      }
       const terms = [...(codeRefs?.changedTerms ?? []), ...run.newTicketKeys];
       const relinked = terms.length ? await this.ingestor.relink(run, terms) : 0;
       const latest = (await store.getSource(source.id)) ?? source;
@@ -109,7 +131,7 @@ export class SyncService {
       await store.upsertSource({ ...rest, lastSyncAt: now() });
       const embedded = this.deps.embedder ? await embedPending(store, this.deps.embedder, source.projectId, { signal: opts.signal, ...(this.deps.media ? { dataDir: this.deps.media.d.dataDir } : {}) }) : 0;
       if (this.deps.afterIngest && run.addedSegments.length) await this.deps.afterIngest(source.projectId, run.addedSegments, opts.signal);
-      return { sourceId, ...run.stats, relinked, embedded, ...(media.queued + media.expanded + media.unchanged ? { media } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
+      return { sourceId, ...run.stats, relinked, embedded, ...(media.queued + media.expanded + media.unchanged + (media.retried ?? 0) ? { media } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
     } catch (e) {
       const latest = (await store.getSource(source.id)) ?? source;
       await store.upsertSource({ ...latest, lastError: String(e instanceof Error ? e.message : e).slice(0, 500) });
@@ -138,6 +160,43 @@ export class SyncService {
     const existing = await this.deps.store.getArtifact(id);
     if (!existing || existing.status !== "live" || !existing.metadata?.["mediaSha"] || !doc.mediaPath) return "changed";
     return existing.metadata["mediaSha"] === (await fileSha256(doc.mediaPath)) ? "unchanged" : "changed";
+  }
+
+  /**
+   * Put this source's failed or interrupted media jobs back in the queue. Only the newest job per
+   * file counts, so a file queued again since (it changed, or a full sync sent it) is left to that
+   * job. Files that are gone, already ingested, out of attempts or still backing off are skipped.
+   * The job keeps its id and attempt count; the last error moves to `payload.lastError`.
+   */
+  private async retryFailedMedia(source: Source, seen: Set<string>): Promise<number> {
+    const { store } = this.deps;
+    const policy = { ...MEDIA_RETRY, ...this.deps.mediaRetry };
+    const latest = new Map<string, Job>();
+    for (const j of await store.listJobs(source.projectId, ["queued", "running", "failed", "cancelled"])) {
+      if (j.kind !== "media" || j.payload["sourceId"] !== source.id) continue;
+      const doc = j.payload["doc"] as CanonicalDocument | undefined;
+      if (!doc?.externalId) continue;
+      const cur = latest.get(doc.externalId);
+      if (!cur || cur.createdAt < j.createdAt || (cur.createdAt === j.createdAt && cur.id < j.id)) latest.set(doc.externalId, j);
+    }
+    const at = Date.now();
+    let retried = 0;
+    for (const [externalId, job] of latest) {
+      if (seen.has(externalId) || (job.state !== "failed" && job.state !== "cancelled")) continue;
+      const doc = job.payload["doc"] as CanonicalDocument;
+      // A shutdown is not the file's fault: it is retried at once and costs no attempt.
+      const interrupted = job.state === "cancelled";
+      const attempts = interrupted ? Math.max(0, job.attempts - 1) : job.attempts;
+      if (attempts >= policy.maxAttempts) continue;
+      const wait = interrupted ? 0 : policy.backoffMs * 2 ** Math.max(0, attempts - 1);
+      if (job.finishedAt && at - Date.parse(job.finishedAt) < wait) continue;
+      if (!doc.mediaPath || !existsSync(doc.mediaPath)) continue;
+      if ((await this.mediaState(source, doc)) === "unchanged") continue;
+      const { error, finishedAt: _f, startedAt: _s, ...rest } = job;
+      await store.enqueueJob({ ...rest, state: "queued", attempts, payload: { ...job.payload, ...(error ? { lastError: error } : {}) } });
+      retried++;
+    }
+    return retried;
   }
 
   /** The media job: read one queued file and ingest it like any other document. */

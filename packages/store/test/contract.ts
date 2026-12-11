@@ -122,6 +122,19 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect((await store.listJobs(projectId, ["failed"]))[0]?.error).toBe("boom");
     });
 
+    it("queues a finished job again when it is enqueued under the same id", async () => {
+      await store.enqueueJob({ id: "j-media", projectId, kind: "media", priority: 100, heavy: true, state: "queued", payload: { n: 1 }, createdAt: T0, attempts: 0 });
+      const claimed = (await store.claimJob({ heavyAllowed: true, kinds: ["media"] }))!;
+      await store.finishJob(claimed.id, "failed", "worker down");
+      const failed = (await store.listJobs(projectId, ["failed"])).find((j) => j.id === "j-media")!;
+      const { error: _e, finishedAt: _f, startedAt: _s, ...rest } = failed;
+      await store.enqueueJob({ ...rest, state: "queued", payload: { n: 1, lastError: "worker down" } });
+      expect((await store.listJobs(projectId, ["failed"])).some((j) => j.id === "j-media")).toBe(false);
+      const again = (await store.claimJob({ heavyAllowed: true, kinds: ["media"] }))!;
+      expect(again).toMatchObject({ id: "j-media", attempts: 2, payload: { n: 1, lastError: "worker down" } });
+      expect(again.error).toBeUndefined();
+    });
+
     it("keeps reviewed conventions when mining replaces candidates", async () => {
       const c = (id: string, rule: string): Convention => ({ id, projectId, repo: "shop", rule, kind: "review", support: 3, total: 3, examples: [], confirmed: false });
       await store.replaceConventions(projectId, "shop", "review", [c("cv1", "Log with the order id"), c("cv2", "Avoid field injection"), c("cv3", "Name tests after behaviour")]);

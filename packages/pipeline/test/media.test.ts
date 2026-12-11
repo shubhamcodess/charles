@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { now, type Segment } from "@kg/core";
 import { HashingEmbedder, NativeConverter, SidecarMedia, SidecarVision, SubtitleTranscriber, type TranscriptPiece, type Transcriber } from "@kg/inference";
 import { MemoryStore } from "@kg/store";
 import { packsFrom, type CanonicalDocument } from "@kg/connectors";
-import { MediaExpander, SyncService, blobPath, buildMoments, dedupeKeyframes, hamming, momentText } from "../src/index.js";
+import { JobRunner, MediaExpander, PRIORITY, SyncService, blobPath, buildMoments, dedupeKeyframes, hamming, momentText, type MediaRetryPolicy } from "../src/index.js";
 
 const tmp = (p: string) => mkdtemp(join(tmpdir(), p));
 const piece = (start: number, end: number, text: string, speaker?: string): TranscriptPiece => ({ start, end, text, ...(speaker ? { speaker } : {}) });
@@ -21,6 +21,20 @@ class CountingTranscriber implements Transcriber {
   private inner = new SubtitleTranscriber();
   async transcribe(path: string) {
     this.calls++;
+    return this.inner.transcribe(path);
+  }
+}
+
+/** Fails for files whose name contains `failOn` until `failures` calls have failed. */
+class FlakyTranscriber implements Transcriber {
+  readonly model = "flaky";
+  private inner = new SubtitleTranscriber();
+  constructor(private failOn: string, public failures: number) {}
+  async transcribe(path: string) {
+    if (path.includes(this.failOn) && this.failures > 0) {
+      this.failures--;
+      throw new Error("worker unavailable");
+    }
     return this.inner.transcribe(path);
   }
 }
@@ -159,4 +173,111 @@ describe("media sync", () => {
     expect(twice.media).toEqual({ queued: 0, expanded: 0, unchanged: 1 });
   });
 
+});
+
+/** A sync service whose media goes through a real job runner, as in `kg serve`. */
+async function withJobs(transcriber: Transcriber, mediaRetry: Partial<MediaRetryPolicy>) {
+  const { dataDir, folder } = await fixture();
+  const store = new MemoryStore();
+  await store.init();
+  await store.upsertOrganization({ id: "o1", name: "Org", createdAt: now() });
+  await store.upsertProject({ id: "p1", organizationId: "o1", name: "Orders", createdAt: now() });
+  await store.upsertSource({ id: "s1", kind: "folder", name: "Recordings", root: { path: folder }, schedule: "manual", projectId: "p1", createdAt: now() });
+  const media = new MediaExpander({ processor: new SidecarMedia(), transcriber, vision: new SidecarVision(), dataDir, workDir: join(dataDir, "media-work"), readFrom: "original" });
+  const jobs = new JobRunner(store);
+  const svc = new SyncService({
+    store, embedder: new HashingEmbedder(64), packs: packsFrom([]), converters: [new NativeConverter()], mirrorsDir: join(dataDir, "mirrors"),
+    secrets: { revealSecret: async () => "", updateSecret: async () => {} }, media, mediaRetry,
+    deferMedia: async (projectId, payload) => void (await jobs.enqueue(projectId, "media", payload, PRIORITY.backfill)),
+  });
+  jobs.on("media", async (job, signal) => void (await svc.ingestMedia(job.payload["sourceId"] as string, job.payload["doc"] as CanonicalDocument, signal)));
+  const mediaJobs = async () => (await store.listJobs("p1")).filter((j) => j.kind === "media");
+  const audioJob = async () => (await mediaJobs()).find((j) => (j.payload["doc"] as CanonicalDocument).externalId === "design-review.m4a")!;
+  const kinds = async () => (await store.listArtifacts("p1")).map((a) => a.kind).filter((k) => ["image", "audio", "video"].includes(k)).sort();
+  return { store, svc, jobs, folder, mediaJobs, audioJob, kinds };
+}
+
+describe("media retry (D-082)", () => {
+  it("queues a failed media job again on a normal sync, and the file is read", async () => {
+    const t = await withJobs(new FlakyTranscriber("design-review", 1), { backoffMs: 0 });
+    expect((await t.svc.syncSource("s1")).media).toEqual({ queued: 3, expanded: 0, unchanged: 0 });
+    await t.jobs.drain();
+    expect(await t.kinds()).toEqual(["image", "video"]);
+    expect(await t.audioJob()).toMatchObject({ state: "failed", attempts: 1, error: "worker unavailable" });
+
+    // The folder cursor already holds the recording's hash, so only the retry brings it back.
+    const second = await t.svc.syncSource("s1");
+    expect(second.documents).toBe(0);
+    expect(second.media).toEqual({ queued: 0, expanded: 0, unchanged: 0, retried: 1 });
+    expect(await t.audioJob()).toMatchObject({ state: "queued", attempts: 1, payload: { lastError: "worker unavailable" } });
+    expect(await t.mediaJobs()).toHaveLength(3);
+    await t.jobs.drain();
+    expect(await t.kinds()).toEqual(["audio", "image", "video"]);
+    expect(await t.audioJob()).toMatchObject({ state: "done", attempts: 2 });
+
+    // Nothing left to retry.
+    expect((await t.svc.syncSource("s1")).media).toBeUndefined();
+  });
+
+  it("gives up after the attempt limit, and a full sync starts a fresh job", async () => {
+    const transcriber = new FlakyTranscriber("design-review", 10);
+    const t = await withJobs(transcriber, { backoffMs: 0, maxAttempts: 2 });
+    await t.svc.syncSource("s1");
+    await t.jobs.drain();
+    expect((await t.svc.syncSource("s1")).media?.retried).toBe(1);
+    await t.jobs.drain();
+    expect(await t.audioJob()).toMatchObject({ state: "failed", attempts: 2 });
+    expect((await t.svc.syncSource("s1")).media).toBeUndefined();
+
+    transcriber.failures = 0;
+    const full = await t.svc.syncSource("s1", { full: true });
+    expect(full.media).toEqual({ queued: 1, expanded: 0, unchanged: 2 });
+    await t.jobs.drain();
+    expect(await t.kinds()).toEqual(["audio", "image", "video"]);
+    // The old job stays failed; the newest job for the file is the one that counts.
+    const audio = (await t.mediaJobs()).filter((j) => (j.payload["doc"] as CanonicalDocument).externalId === "design-review.m4a");
+    expect(audio.map((j) => j.state).sort()).toEqual(["done", "failed"]);
+    expect((await t.svc.syncSource("s1")).media).toBeUndefined();
+  });
+
+  it("waits out the backoff before trying again", async () => {
+    const t = await withJobs(new FlakyTranscriber("design-review", 1), { backoffMs: 60 * 60_000 });
+    await t.svc.syncSource("s1");
+    await t.jobs.drain();
+    expect((await t.svc.syncSource("s1")).media).toBeUndefined();
+    expect((await t.audioJob()).state).toBe("failed");
+    // An hour later it is due.
+    const job = await t.audioJob();
+    await t.store.enqueueJob({ ...job, finishedAt: new Date(Date.now() - 61 * 60_000).toISOString() });
+    expect((await t.svc.syncSource("s1")).media?.retried).toBe(1);
+  });
+
+  it("retries a job cut off by a shutdown at once, without using up an attempt", async () => {
+    const t = await withJobs(new FlakyTranscriber("design-review", 0), { backoffMs: 60 * 60_000, maxAttempts: 1 });
+    await t.svc.syncSource("s1");
+    const job = await t.audioJob();
+    await t.store.enqueueJob({ ...job, state: "cancelled", attempts: 1, finishedAt: now(), error: "media cancelled" });
+    expect((await t.svc.syncSource("s1")).media?.retried).toBe(1);
+    expect(await t.audioJob()).toMatchObject({ state: "queued", attempts: 0 });
+    await t.jobs.drain();
+    expect(await t.kinds()).toEqual(["audio", "image", "video"]);
+  });
+
+  it("leaves a failed job alone when its file is gone or already read", async () => {
+    const t = await withJobs(new FlakyTranscriber("design-review", 1), { backoffMs: 0 });
+    await t.svc.syncSource("s1");
+    await t.jobs.drain();
+    const failed = await t.audioJob();
+    // Read by another route since (here: straight through the media job handler).
+    await t.svc.ingestMedia("s1", failed.payload["doc"] as CanonicalDocument);
+    expect((await t.svc.syncSource("s1")).media).toBeUndefined();
+    expect((await t.audioJob()).state).toBe("failed");
+
+    const gone = await withJobs(new FlakyTranscriber("design-review", 1), { backoffMs: 0 });
+    await gone.svc.syncSource("s1");
+    await gone.jobs.drain();
+    await rm(join(gone.folder, "design-review.m4a"));
+    expect((await gone.svc.syncSource("s1")).media).toBeUndefined();
+    expect((await gone.audioJob()).state).toBe("failed");
+  });
 });
