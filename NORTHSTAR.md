@@ -88,7 +88,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   (`workers/perception`): Docling, Whisper, diarization, MediaPipe Decision Maker, EmbeddingGemma 2,
   OCR, keyframes. Those libraries exist only in Python. TypeScript calls it over HTTP, so it stays
   replaceable. Vision and extraction models run in Ollama; GGUF rerankers can run in llama.cpp.
-- **D-012 · 2026-12-11 · Packages export `src` under a `source` condition** (`exports["."].source`).
+- **D-012 · 2026-12-11 · Packages export `src` under a `kg-source` condition** (`exports["."]["kg-source"]`; renamed from `source` because some npm packages ship their own `source` condition and Vitest then tried to load their raw TypeScript).
   Vitest, tsx and `tsc` (`customConditions`) resolve workspace packages straight from TypeScript
   sources, so tests and the CLI need no build step; `dist` is for publishing.
 - **D-013 · 2026-12-11 · Vitest for tests; Neo4j tests opt-in** via `KG_TEST_NEO4J_URI`. Every store

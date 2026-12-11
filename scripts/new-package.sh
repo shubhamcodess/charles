@@ -21,7 +21,7 @@ cat > "$dir/package.json" <<JSON
   "type": "module",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "kg-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }

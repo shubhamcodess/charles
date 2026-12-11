@@ -63,7 +63,7 @@ ports (interfaces), not adapters, except where it builds the wiring (cli, tests)
 
 - TypeScript strict, ESM, `NodeNext` resolution: relative imports end in `.js`. Type-only imports use
   `import type`.
-- Workspace packages resolve to `src` through the `source` export condition, so tests and the CLI
+- Workspace packages resolve to `src` through the `kg-source` export condition, so tests and the CLI
   need no build. Add a new package with `scripts/new-package.sh <name> "<description>" <deps...>`, then
   add it to `tsconfig.build.json` references.
 - Ids: `newId(prefix)` for new things, `stableId(prefix, ...parts)` when re-ingesting the same thing

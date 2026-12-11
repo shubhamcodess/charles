@@ -17,8 +17,8 @@
     "test:neo4j": "NEO4J_TESTS=1 vitest run --project neo4j",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "cli": "tsx --conditions=source packages/cli/src/main.ts",
-    "eval": "tsx --conditions=source eval/src/run.ts",
+    "cli": "tsx --conditions=kg-source packages/cli/src/main.ts",
+    "eval": "tsx --conditions=kg-source eval/src/run.ts",
     "clean": "rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo"
   },
   "devDependencies": {
