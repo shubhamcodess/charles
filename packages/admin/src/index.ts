@@ -44,7 +44,7 @@ export class Admin {
 
   async createProject(organizationId: string, name: string, description?: string): Promise<Project> {
     const orgs = await this.store.listOrganizations();
-    if (!orgs.some((o) => o.id === organizationId)) throw new NotFoundError(`organization ${organizationId}`);
+    if (!orgs.some((o) => o.id === organizationId)) throw new NotFoundError("organization", organizationId);
     const p: Project = { id: newId("prj"), organizationId, name: name.trim(), description, createdAt: now() };
     await this.store.upsertProject(p);
     return p;
@@ -52,7 +52,7 @@ export class Admin {
 
   async project(id: string): Promise<Project> {
     const p = await this.store.getProject(id);
-    if (!p) throw new NotFoundError(`project ${id}`);
+    if (!p) throw new NotFoundError("project", id);
     return p;
   }
 
@@ -88,7 +88,7 @@ export class Admin {
   async revealSecret(credentialId: string): Promise<string> {
     if (!this.secrets) throw new ConfigError("KG_MASTER_KEY is not set, so credentials cannot be read");
     const c = await this.store.getCredential(credentialId);
-    if (!c) throw new NotFoundError(`credential ${credentialId}`);
+    if (!c) throw new NotFoundError("credential", credentialId);
     return this.secrets.decrypt(c.ciphertext);
   }
 
@@ -96,7 +96,7 @@ export class Admin {
   async updateSecret(credentialId: string, plaintext: string): Promise<void> {
     if (!this.secrets) throw new ConfigError("KG_MASTER_KEY is not set");
     const c = await this.store.getCredential(credentialId);
-    if (!c) throw new NotFoundError(`credential ${credentialId}`);
+    if (!c) throw new NotFoundError("credential", credentialId);
     await this.store.putCredential({ ...c, ciphertext: this.secrets.encrypt(plaintext) });
   }
 
@@ -127,7 +127,7 @@ export class Admin {
   /** Switch a source to another route without losing what it ingested (artifacts keep their ids). */
   async switchRoute(sourceId: string, route: AccessRoute, secret?: { kind: Credential["kind"]; value: string }): Promise<Source> {
     const s = await this.store.getSource(sourceId);
-    if (!s) throw new NotFoundError(`source ${sourceId}`);
+    if (!s) throw new NotFoundError("source", sourceId);
     if (!ROUTES[s.kind].includes(route)) throw new ConfigError(`${s.kind} sources cannot use the ${route} route`);
     let credentialId = s.credentialId;
     if (secret) {
@@ -143,7 +143,7 @@ export class Admin {
 
   async removeSource(sourceId: string): Promise<{ artifacts: number; segments: number }> {
     const s = await this.store.getSource(sourceId);
-    if (!s) throw new NotFoundError(`source ${sourceId}`);
+    if (!s) throw new NotFoundError("source", sourceId);
     const r = await this.store.purgeSource(sourceId);
     if (s.credentialId) await this.store.deleteCredential(s.credentialId);
     return r;
@@ -162,7 +162,7 @@ export class Admin {
 
   async revokeApiKey(projectId: string, keyId: string): Promise<void> {
     const k = (await this.store.listApiKeys(projectId)).find((x) => x.id === keyId);
-    if (!k) throw new NotFoundError(`key ${keyId}`);
+    if (!k) throw new NotFoundError("key", keyId);
     await this.store.putApiKey({ ...k, revoked: true });
   }
 
