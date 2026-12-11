@@ -18,6 +18,8 @@ export interface Packs {
   all: Pack[];
   atlassianMcp(name: string): AtlassianToolMap | undefined;
   decisionHints(): RegExp[];
+  /** The commits pack's revert pattern, when one is set. */
+  revertPattern(): RegExp | undefined;
 }
 
 /** Turn "(?i)..." (YAML-friendly) into a JS RegExp. */
@@ -46,6 +48,10 @@ export function packsFrom(all: Pack[]): Packs {
     },
     decisionHints() {
       return all.flatMap((p) => ("decisionHints" in p ? (p.decisionHints ?? []) : [])).map(packRegex);
+    },
+    revertPattern() {
+      const p = all.find((x): x is CommitsPack => x.kind === "commits" && !!x.revertPattern);
+      return p?.revertPattern ? packRegex(p.revertPattern) : undefined;
     },
   };
 }

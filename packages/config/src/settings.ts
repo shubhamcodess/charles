@@ -75,6 +75,7 @@ export function dataPaths(dataDir: string) {
     blobs: join(dataDir, "blobs", "sha256"),
     mirrors: join(dataDir, "mirrors"),
     uploads: join(dataDir, "uploads"),
+    channel: join(dataDir, "channel"),
     snapshots: join(dataDir, "snapshots"),
     audit: join(dataDir, "audit"),
     logs: join(dataDir, "logs"),

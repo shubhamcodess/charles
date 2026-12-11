@@ -32,8 +32,9 @@ A newer source does not beat a higher one. A meeting note saying "we switched to
 |---|---|
 | First look at a project | Code graph `project_overview` → knowledge `knowledge_overview` → knowledge `ask_context` with "architecture overview of the main services" |
 | Structural question (who calls what, what flows where) | Code graph `search` and `trace` first. If you lack the names, knowledge `ask_context` to discover them, then go back to the code graph |
-| Why or history question ("why is it like this", "when did this change") | Knowledge `ask_context` with `history: true` and the code-graph node id in `anchors` |
-| Before changing code | Code graph `impact` on the target → knowledge `context_for_code` on the target and on the main callers → `ask_context` for decisions and conventions in that scope |
+| Why or history question ("why is it like this", "when did this change") | Knowledge `decisions` with the names involved, then `history` with the code-graph node id for a dated timeline; `ask_context` with `history: true` and the node id in `anchors` for the discussion around it |
+| "What did we decide about X?" / "Is X still the rule?" | Knowledge `decisions` with a query or `scope`. Only items marked `(current)` hold now; the chain shows what each replaced |
+| Before changing code | Code graph `impact` on the target → knowledge `context_for_code` on the target and on the main callers → `decisions` for that scope → `conventions` for the repository |
 | Exact lookup (an error message, a ticket key, an identifier) | Knowledge `search_knowledge`, not `ask_context` |
 | A result says `needsVerification`, or conflicts with the code graph | Code graph `describe` or `read_source` on the linked symbol, compare, and say which one is right and why |
 | A result lists missing symbols | The document names code that no longer exists. Treat it as history, not as how things work |
@@ -59,3 +60,9 @@ A newer source does not beat a higher one. A meeting note saying "we switched to
 ## Conflicts and new decisions
 
 When code and a document disagree, tell the user which source says what, with citations, and which you think is current. When a decision is made during the session, offer to write it down with its scope and evidence (the PR or the discussion), and record it only after the user confirms.
+
+Writing back (needs a key with the write scope; a read key gets a clear refusal):
+
+- `record` with `kind: "decision"`: the statement in one sentence, `rationale`, `scope` (class, service or ticket names) and `evidence` (segment ids). It may supersede an older decision on the same scope; the answer says which. Pass `confirmedBy` with the user's name.
+- `record` with `kind: "link"`: when you find that a segment or decision is about a piece of code the server did not link, pass `from` (seg_ or dec_) and `to` (the code-graph node id).
+- `record` with `kind: "note"`: something the user told you that the project should keep, in their words. Do not record your own guesses.

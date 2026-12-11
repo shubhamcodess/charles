@@ -12,7 +12,9 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "dependencies": {
     "@kg/core": "workspace:*",
     "@kg/config": "workspace:*",
@@ -21,6 +23,7 @@
     "@kg/linking": "workspace:*",
     "@kg/connectors": "workspace:*",
     "@kg/pipeline": "workspace:*",
-    "@kg/ranking": "workspace:*"
+    "@kg/ranking": "workspace:*",
+    "@kg/ledger": "workspace:*"
   }
 }

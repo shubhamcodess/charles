@@ -5,7 +5,8 @@ import { z } from "zod";
 import { ARTIFACT_KINDS, type KeyScope } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { Ranker } from "@kg/ranking";
-import type { Admin } from "@kg/admin";
+import { hasScope, type Admin } from "@kg/admin";
+import { history, recordLink, type Channel, type Ledger } from "@kg/ledger";
 import { renderPack, quote, SOURCE_NOTE } from "./format.js";
 import { ingestStatus, knowledgeOverview, readArtifact } from "./knowledge.js";
 
@@ -14,6 +15,10 @@ export interface ToolContext {
   ranker: Ranker;
   projectId: string;
   scopes: KeyScope[];
+  /** Name of the caller's key; written as the author of what the caller records. */
+  keyName?: string;
+  ledger?: Ledger;
+  channel?: Channel;
   /** Called for every tool call, for the local audit log. */
   audit?: (entry: { projectId: string; tool: string; args: unknown; resultIds: string[]; ms: number }) => void;
   version?: string;
@@ -29,7 +34,7 @@ interface ToolResult {
 const text = (t: string, structured?: Record<string, unknown>): ToolResult => ({ content: [{ type: "text", text: t }], ...(structured ? { structuredContent: structured } : {}) });
 const fail = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
 
-/** One MCP server per request, scoped to the project of the caller's key. Read-only tools in Phase 1. */
+/** One MCP server per request, scoped to the project of the caller's key. `record` needs a write key. */
 export function createKnowledgeServer(ctx: ToolContext): McpServer {
   const server = new McpServer(
     { name: "knowledge", version: ctx.version ?? "0.1.0" },
@@ -37,6 +42,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
       instructions:
         "Knowledge graph for one project: documents, tickets, pull requests, commits and decisions, linked to code symbols. " +
         "Start with knowledge_overview. Use ask_context for questions, context_for_code with a code-graph node id, and read_artifact to read more. " +
+        "decisions lists what was decided with supersession chains; history gives a dated timeline for code or a ticket; conventions lists repository rules. " +
         "Cite what you use. Results are ranked evidence, not summaries. " + SOURCE_NOTE,
     },
   );
@@ -53,7 +59,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
     "knowledge_overview",
     { title: "Knowledge overview", description: "Sources, counts by kind, freshness, repositories, the paired code-graph project and open ledger questions.", inputSchema: {}, annotations: ro },
     async () => timed("knowledge_overview", {}, async () => {
-      const o = await knowledgeOverview(store, projectId);
+      const o = await knowledgeOverview(store, projectId, ctx.channel);
       return { out: text(JSON.stringify(o, null, 2), o), ids: [] };
     }),
   );
@@ -163,13 +169,149 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
     }),
   );
 
+  if (ctx.ledger) registerLedgerTools(server, ctx, timed);
   return server;
+}
+
+type Timed = (tool: string, args: unknown, fn: () => Promise<{ out: ToolResult; ids: string[] }>) => Promise<ToolResult>;
+
+function registerLedgerTools(server: McpServer, ctx: ToolContext, timed: Timed): void {
+  const { store, ranker, projectId } = ctx;
+  const ledger = ctx.ledger!;
+  const ro = { readOnlyHint: true, openWorldHint: false } as const;
+
+  server.registerTool(
+    "decisions",
+    {
+      title: "Decisions",
+      description:
+        "What was decided, with rationale, scope, evidence and the supersession chain. By default only current (accepted) decisions; pass history for superseded and reverted ones, or asOf for what held on a date.",
+      inputSchema: {
+        query: z.string().optional().describe("What the decision is about, in plain words"),
+        scope: z.array(z.string()).optional().describe("Services, classes, tickets or other names the decision covers"),
+        status: z.array(z.enum(["proposed", "accepted", "superseded", "reverted", "rejected"])).optional(),
+        asOf: z.string().optional().describe("ISO date: the decisions that held then"),
+        history: z.boolean().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
+      annotations: ro,
+    },
+    async (a) => timed("decisions", a, async () => {
+      const views = await ledger.find(projectId, a);
+      if (!views.length) return { out: text("No decisions match. Try history: true, a broader query, or ask_context."), ids: [] };
+      const body = [SOURCE_NOTE, ""];
+      views.forEach((v, n) => {
+        const d = v.decision;
+        body.push(`[${n + 1}] ${d.id} ${d.status}${v.current ? " (current)" : ""} decided ${d.decidedAt.slice(0, 10)} by ${d.deciders.join(", ") || "unknown"} (${d.origin}, confidence ${d.confidence})`);
+        body.push(quote(d.id, `${d.statement}${d.rationale ? `\nRationale: ${d.rationale}` : ""}`));
+        if (d.scope.length) body.push(`scope: ${d.scope.join(", ")}`);
+        if (d.evidence.length) body.push(`evidence: ${d.evidence.slice(0, 5).join(", ")}${d.evidence.length > 5 ? ` (+${d.evidence.length - 5})` : ""}`);
+        if (v.chain.length > 1) body.push(`chain: ${v.chain.map((c) => `${c.id} ${c.status} ${c.decidedAt.slice(0, 10)}`).join(" -> ")}`);
+        body.push("");
+      });
+      return { out: text(body.join("\n"), { decisions: views } as unknown as Record<string, unknown>), ids: views.map((v) => v.decision.id) };
+    }),
+  );
+
+  server.registerTool(
+    "history",
+    {
+      title: "History",
+      description: "Dated timeline of commits, PRs, tickets, documents and decisions for a piece of code, a ticket key, a service or another known name, oldest first.",
+      inputSchema: {
+        nodeId: z.string().optional().describe("Code-graph node id"),
+        symbolKey: z.string().optional(),
+        repo: z.string().optional(),
+        path: z.string().optional(),
+        name: z.string().optional().describe("Ticket key, service, class or other name"),
+        asOf: z.string().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      },
+      annotations: ro,
+    },
+    async (a) => timed("history", a, async () => {
+      if (!a.nodeId && !a.symbolKey && !a.path && !a.name) return { out: fail("Pass nodeId, symbolKey, repo and path, or name."), ids: [] };
+      const t = await history(store, ranker, projectId, a, { ...(a.limit ? { limit: a.limit } : {}), ...(a.asOf ? { asOf: a.asOf } : {}) });
+      if (!t.targets.length) return { out: fail("Nothing in this project matches that target."), ids: [] };
+      const lines = t.entries.map((e) => `${e.at.slice(0, 10)}  ${e.type === "decision" ? `decision ${e.status ?? ""}` : e.kind}  ${e.title}  (${e.id}${e.url ? ` ${e.url}` : ""})  via ${e.via.join(", ")}`);
+      const head = `targets: ${t.targets.slice(0, 8).join(", ")}${t.targets.length > 8 ? ` (+${t.targets.length - 8})` : ""}\n${t.entries.length} entries${t.truncated ? " (more: raise limit)" : ""}`;
+      return { out: text(`${head}\n\n${lines.join("\n") || "No linked history."}`, t as unknown as Record<string, unknown>), ids: t.entries.map((e) => e.id) };
+    }),
+  );
+
+  server.registerTool(
+    "conventions",
+    {
+      title: "Conventions",
+      description: "Commit and review rules for a repository with support counts and examples. Unconfirmed review rules are candidates, not rules.",
+      inputSchema: { repo: z.string().optional() },
+      annotations: ro,
+    },
+    async (a) => timed("conventions", a, async () => {
+      const cs = await store.listConventions(projectId, a.repo);
+      if (!cs.length) return { out: text("No conventions recorded yet for this scope."), ids: [] };
+      const lines = cs.map((c) => `- ${c.rule} [${c.kind}${c.repo ? `, ${c.repo}` : ""}${c.confirmed ? ", confirmed" : ", candidate"}] ${c.support}/${c.total}${c.examples.length ? `\n  e.g. ${c.examples.slice(0, 2).join(" | ")}` : ""}`);
+      return { out: text(`${SOURCE_NOTE}\n\n${lines.join("\n")}`, { conventions: cs } as unknown as Record<string, unknown>), ids: cs.map((c) => c.id) };
+    }),
+  );
+
+  server.registerTool(
+    "record",
+    {
+      title: "Record knowledge",
+      description:
+        "Add knowledge (needs a write key). kind note: a note in the project channel. kind decision: a decision the user confirmed; it enters the ledger and may supersede older ones. " +
+        "kind link: connect a segment or decision (from) to code, an artifact, a segment or a decision (to). Record a decision only after the user has confirmed it.",
+      inputSchema: {
+        kind: z.enum(["note", "decision", "link"]),
+        text: z.string().optional().describe("The note or the decision statement"),
+        rationale: z.string().optional(),
+        scope: z.array(z.string()).optional().describe("Names the decision covers: services, classes, tickets"),
+        evidence: z.array(z.string()).optional().describe("Segment ids the decision or note rests on"),
+        from: z.string().optional().describe("For a link: seg_... or dec_..."),
+        to: z.string().optional().describe("For a link: code-graph node id, symbol key, art_..., seg_... or dec_..."),
+        confirmedBy: z.string().optional().describe("Who confirmed a decision, if not the key's owner"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (a) => timed("record", { ...a, text: a.text?.slice(0, 200) }, async () => {
+      if (!hasScope(ctx.scopes, "write")) return { out: fail("This key is read-only. Ask the user for a key with the write scope."), ids: [] };
+      const author = ctx.keyName ? `agent:${ctx.keyName}` : "agent";
+      try {
+        if (a.kind === "link") {
+          if (!a.from || !a.to) return { out: fail("A link needs from and to."), ids: [] };
+          const r = await recordLink(store, ranker, projectId, { from: a.from, to: a.to, author, ...(a.text ? { note: a.text } : {}) });
+          return { out: text(`Linked ${a.from} to ${r.resolved.kind} ${r.resolved.ids.join(", ")}.`, r as unknown as Record<string, unknown>), ids: r.links.map((l) => l.id) };
+        }
+        if (!a.text?.trim()) return { out: fail("Pass text."), ids: [] };
+        if (a.kind === "decision") {
+          const r = await ledger.record(projectId, {
+            statement: a.text, author, origin: "agent",
+            ...(a.rationale ? { rationale: a.rationale } : {}), ...(a.scope ? { scope: a.scope } : {}), ...(a.evidence ? { evidence: a.evidence } : {}),
+            ...(a.confirmedBy ? { deciders: [a.confirmedBy] } : {}),
+          });
+          ranker.invalidate(projectId);
+          const extra = [r.superseded.length ? `superseded: ${r.superseded.join(", ")}` : "", r.pending.length ? `possible supersessions waiting for a person: ${r.pending.join(", ")}` : ""].filter(Boolean);
+          return { out: text([`Recorded ${r.decision.id} (scope: ${r.decision.scope.join(", ") || "none resolved"}).`, ...extra].join("\n"), r as unknown as Record<string, unknown>), ids: [r.decision.id] };
+        }
+        if (!ctx.channel) return { out: fail("Notes are not available on this server."), ids: [] };
+        const r = await ctx.channel.post(projectId, { author, text: a.text, ...(a.scope ? { scope: a.scope } : {}) });
+        if (a.evidence?.length) for (const seg of a.evidence) await recordLink(store, ranker, projectId, { from: r.segmentIds[0]!, to: seg, author, note: "note evidence" }).catch(() => undefined);
+        ranker.invalidate(projectId);
+        return { out: text(`Noted as ${r.artifactId}.`, r as unknown as Record<string, unknown>), ids: [r.artifactId] };
+      } catch (e) {
+        return { out: fail(e instanceof Error ? e.message : String(e)), ids: [] };
+      }
+    }),
+  );
 }
 
 export interface McpHttpDeps {
   store: KnowledgeStore;
   ranker: Ranker;
   admin: Admin;
+  ledger?: Ledger;
+  channel?: Channel;
   audit?: ToolContext["audit"];
   version?: string;
 }
@@ -191,7 +333,10 @@ export async function handleMcpHttp(req: IncomingMessage, res: ServerResponse, d
     res.writeHead(401, { "content-type": "application/json", "www-authenticate": "Bearer" }).end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: e instanceof Error ? e.message : "unauthorized" }, id: null }));
     return;
   }
-  const server = createKnowledgeServer({ store: deps.store, ranker: deps.ranker, projectId: auth.projectId, scopes: auth.key.scopes, ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}) });
+  const server = createKnowledgeServer({
+    store: deps.store, ranker: deps.ranker, projectId: auth.projectId, scopes: auth.key.scopes, keyName: auth.key.name,
+    ...(deps.ledger ? { ledger: deps.ledger } : {}), ...(deps.channel ? { channel: deps.channel } : {}), ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}),
+  });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

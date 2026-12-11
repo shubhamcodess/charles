@@ -1,8 +1,9 @@
 import type { Artifact, ArtifactKind, Segment } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
+import type { Channel } from "@kg/ledger";
 
 /** Project summary for an agent's first call. */
-export async function knowledgeOverview(store: KnowledgeStore, projectId: string) {
+export async function knowledgeOverview(store: KnowledgeStore, projectId: string, channel?: Channel) {
   const project = await store.getProject(projectId);
   const sources = await store.listSources(projectId);
   const artifacts = await store.listArtifacts(projectId);
@@ -14,7 +15,10 @@ export async function knowledgeOverview(store: KnowledgeStore, projectId: string
     if (!e.newest || t > e.newest) e.newest = t;
   }
   const repos = [...new Set(artifacts.map((a) => a.repo).filter((r): r is string => !!r))].sort();
-  const proposed = await store.listDecisions(projectId, { status: ["proposed"], limit: 1000 });
+  // Open questions: what the channel would ask a person (proposed decisions, pending supersessions, gaps).
+  const questions = channel ? await channel.questions(projectId, 100) : undefined;
+  const proposed = questions ? [] : await store.listDecisions(projectId, { status: ["proposed"], limit: 1000 });
+  const decisions = await store.listDecisions(projectId, { status: ["accepted"], limit: 10000 });
   return {
     project: { id: projectId, name: project?.name, description: project?.description },
     codeGraph: project?.codeGraph ? { paired: true, url: project.codeGraph.url, remoteProjectId: project.codeGraph.remoteProjectId } : { paired: false },
@@ -22,7 +26,8 @@ export async function knowledgeOverview(store: KnowledgeStore, projectId: string
     artifactsByKind: byKind,
     repositories: repos,
     sources: sources.map((s) => ({ id: s.id, kind: s.kind, name: s.name, route: s.route, lastSyncAt: s.lastSyncAt, ...(s.lastError ? { lastError: s.lastError } : {}) })),
-    openQuestions: proposed.length,
+    decisions: { current: decisions.length },
+    openQuestions: questions ? { count: questions.length, byKind: countBy(questions.map((q) => q.kind)) } : { count: proposed.length },
   };
 }
 
@@ -100,4 +105,10 @@ export async function readArtifact(store: KnowledgeStore, projectId: string, inp
     offset,
     ...(next < segs.length ? { nextOffset: next } : {}),
   };
+}
+
+function countBy(xs: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const x of xs) out[x] = (out[x] ?? 0) + 1;
+  return out;
 }

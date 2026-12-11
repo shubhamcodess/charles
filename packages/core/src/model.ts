@@ -218,7 +218,8 @@ export interface CodeRef {
   exists: boolean;
 }
 
-export type LinkMethod = "lexicon" | "git-chain" | "structural" | "diagram" | "semantic" | "manual" | "source-link";
+/** How a link was made. `model`: a decision model judged it (decision extraction, the three-way check). */
+export type LinkMethod = "lexicon" | "git-chain" | "structural" | "diagram" | "semantic" | "model" | "manual" | "source-link";
 
 export type LinkType =
   | "MENTIONS"

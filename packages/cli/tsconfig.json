@@ -2,5 +2,5 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
   "include": ["src"],
-  "references": [ { "path": "../core" },{ "path": "../config" },{ "path": "../store" },{ "path": "../inference" },{ "path": "../linking" },{ "path": "../connectors" },{ "path": "../admin" },{ "path": "../pipeline" },{ "path": "../ranking" },{ "path": "../mcp-server" },{ "path": "../http-api" } ]
+  "references": [ { "path": "../ledger" },{ "path": "../core" },{ "path": "../config" },{ "path": "../store" },{ "path": "../inference" },{ "path": "../linking" },{ "path": "../connectors" },{ "path": "../admin" },{ "path": "../pipeline" },{ "path": "../ranking" },{ "path": "../mcp-server" },{ "path": "../http-api" } ]
 }

@@ -1,4 +1,4 @@
-import { FOREVER, visibleAt, type Decision, type Segment } from "@kg/core";
+import { FOREVER, type Decision, type Segment } from "@kg/core";
 import type { DecisionFilter, SegmentFilter } from "./port.js";
 
 /** Shared filter semantics so both adapters agree (the contract tests check this). */
@@ -9,10 +9,9 @@ export function segmentMatches(s: Segment, f: SegmentFilter | undefined): boolea
   if (f.repos?.length && (!s.repo || !f.repos.includes(s.repo))) return false;
   if (f.sourceIds?.length && !f.sourceIds.includes(s.sourceId)) return false;
   if (f.artifactIds?.length && !f.artifactIds.includes(s.artifactId)) return false;
-  if (f.includeHistory) {
-    return f.asOf ? s.validFrom <= f.asOf && s.recordedAt <= f.asOf : true;
-  }
-  if (f.asOf) return visibleAt(s, f.asOf);
+  if (f.includeHistory) return f.asOf ? s.validFrom <= f.asOf : true;
+  // asOf is valid time: what was true then, including text that was later edited (D-051).
+  if (f.asOf) return s.validFrom <= f.asOf && f.asOf < s.validTo;
   return s.recordEnd === FOREVER && s.validTo === FOREVER && s.status !== "removed" && s.status !== "superseded";
 }
 
@@ -23,7 +22,7 @@ export function decisionMatches(d: Decision, f: DecisionFilter | undefined): boo
     const want = f.scope.map((x) => x.toLowerCase());
     if (!d.scope.some((s) => want.includes(s.toLowerCase()))) return false;
   }
-  if (f.asOf && !(d.recordedAt <= f.asOf && d.validFrom <= f.asOf && f.asOf < d.validTo)) return false;
+  if (f.asOf && !(d.validFrom <= f.asOf && f.asOf < d.validTo)) return false;
   return true;
 }
 

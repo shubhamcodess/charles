@@ -1,5 +1,6 @@
 /**
  * Run the evaluation harness: `pnpm eval [corpusDir] [--out report.json] [--store neo4j]`.
+ * Prints the retrieval report for the corpus, then the decision-chain report (Phase 2).
  * Uses KG_INFERENCE_MODE (fake or real) for models; the store is in memory unless --store neo4j.
  */
 import { mkdir, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { createModelSuite } from "@kg/inference";
 import { MemoryStore, Neo4jStore, type KnowledgeStore } from "@kg/store";
 import { loadCorpus } from "./corpus.js";
 import { evaluate, formatReport } from "./harness.js";
+import { evaluateDecisionChains, formatDecisionReport } from "./decisions.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -34,9 +36,11 @@ async function main(argv: string[]): Promise<void> {
   try {
     const report = await evaluate(store, models, estate, golden, { projectId: storeKind === "neo4j" ? `eval-${Date.now()}` : "eval" });
     process.stdout.write(`${formatReport(report)}\n`);
+    const decisions = await evaluateDecisionChains(storeKind === "neo4j" ? store : new MemoryStore(), models, storeKind === "neo4j" ? { projectId: `eval-decisions-${Date.now()}` } : {});
+    process.stdout.write(`\n${formatDecisionReport(decisions)}\n`);
     if (out) {
       await mkdir(dirname(resolve(out)), { recursive: true });
-      await writeFile(resolve(out), JSON.stringify(report, null, 2));
+      await writeFile(resolve(out), JSON.stringify({ ...report, decisions }, null, 2));
     }
   } finally {
     await store.close();

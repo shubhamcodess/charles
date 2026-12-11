@@ -18,3 +18,11 @@ export class ConfigError extends Error {
     this.name = "ConfigError";
   }
 }
+
+/** The caller's input cannot be used as given (bad id, wrong answer form, nothing to post). */
+export class InputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InputError";
+  }
+}

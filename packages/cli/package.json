@@ -25,7 +25,8 @@
     "@kg/pipeline": "workspace:*",
     "@kg/ranking": "workspace:*",
     "@kg/mcp-server": "workspace:*",
-    "@kg/http-api": "workspace:*"
+    "@kg/http-api": "workspace:*",
+    "@kg/ledger": "workspace:*"
   },
   "bin": {
     "kg": "./dist/main.js"

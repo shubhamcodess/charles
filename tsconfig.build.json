@@ -29,6 +29,9 @@
       "path": "packages/ranking"
     },
     {
+      "path": "packages/ledger"
+    },
+    {
       "path": "packages/mcp-server"
     },
     {

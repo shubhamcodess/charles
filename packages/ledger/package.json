@@ -1,0 +1,16 @@
+{
+  "name": "@kg/ledger",
+  "version": "0.1.0",
+  "description": "Decision ledger: candidates, extraction, supersession, reverts, history, and the interview channel.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "kg-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": { "@kg/core": "workspace:*","@kg/config": "workspace:*","@kg/store": "workspace:*","@kg/inference": "workspace:*","@kg/linking": "workspace:*","@kg/connectors": "workspace:*","@kg/pipeline": "workspace:*","@kg/ranking": "workspace:*" }
+}

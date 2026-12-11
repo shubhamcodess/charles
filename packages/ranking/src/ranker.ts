@@ -1,4 +1,4 @@
-import { newId, now, parseSymbolKey, type Artifact, type ArtifactKind, type CodeRef, type Instant, type Link, type LinkType, type Segment } from "@kg/core";
+import { FOREVER, newId, now, parseSymbolKey, type Artifact, type ArtifactKind, type CodeRef, type Instant, type Link, type LinkType, type Segment } from "@kg/core";
 import type { DecisionModel, Embedder, Reranker } from "@kg/inference";
 import { codeRefId, loadLexicon, type Lexicon } from "@kg/linking";
 import { segmentMatches, type KnowledgeStore, type ScoredId, type SegmentFilter } from "@kg/store";
@@ -377,12 +377,20 @@ export class Ranker {
     }
     const hop1 = (await store.linksTo([...anchors.map((a) => a.id), ...spread.keys()], HOP1_TYPES)).filter((l) => !l.rejected);
     const artifactHits = new Map<string, { proximity: number; why: string }>();
+    const decisionHits = new Map<string, { proximity: number; term: string }>();
     for (const l of hop1) {
       const term = termOf.get(l.to) ?? l.to;
       const p = (l.confidence * (spread.get(l.to) ?? 1)) / Math.max(1, ambiguity.get(term) ?? 1);
       const why = `${VERB[l.type] ?? l.type.toLowerCase()} ${term}${l.method === "semantic" ? " (suggested)" : ""}`;
       if (l.from.startsWith("seg_")) add(l.from, p, why);
       else if (l.from.startsWith("art_")) artifactHits.set(l.from, { proximity: Math.max(p * 0.9, artifactHits.get(l.from)?.proximity ?? 0), why });
+      else if (l.from.startsWith("dec_")) decisionHits.set(l.from, { proximity: Math.max(p, decisionHits.get(l.from)?.proximity ?? 0), term });
+    }
+    // Current decisions in scope reach the segments that state them; superseded ones only for history.
+    for (const [id, h] of decisionHits) {
+      const d = await store.getDecision(id);
+      if (!d || (!filter.includeHistory && (d.status !== "accepted" || d.validTo !== FOREVER))) continue;
+      for (const l of await store.linksFrom([id], ["EVIDENCED_BY"])) if (l.to.startsWith("seg_")) add(l.to, h.proximity * 0.95, `decision about ${h.term}`);
     }
     // Hop 2: artifacts that the hop-1 artifacts link to (tickets, pages, commits of a PR).
     const hop1Artifacts = new Set<string>(artifactHits.keys());

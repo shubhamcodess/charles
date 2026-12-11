@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeModelSuite } from "@kg/inference";
 import { MemoryStore } from "@kg/store";
-import { evaluate, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank } from "../src/index.js";
+import { evaluate, evaluateDecisionChains, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank } from "../src/index.js";
 
 describe("metrics", () => {
   const rel = { a: 2, b: 1 };
@@ -30,5 +30,16 @@ describe("synthetic estate (Phase 1 exit test with fake models)", () => {
     }
     expect(by.full!.freshnessViolations).toBeLessThan(by["bm25-only"]!.freshnessViolations);
     expect(r.ask.okRate).toBeGreaterThan(0.8);
+  });
+});
+
+describe("decision chains (Phase 2 exit test with fake models)", () => {
+  it("ranks the current decision first on at least 90% of 30 chains and never shows a superseded one as current", async () => {
+    const r = await evaluateDecisionChains(new MemoryStore(), fakeModelSuite(256));
+    expect(r.chains).toBe(30);
+    expect(r.currentFirst).toBeGreaterThanOrEqual(0.9);
+    expect(r.askCurrentFirst).toBeGreaterThanOrEqual(0.9);
+    expect(r.asOfFirst).toBeGreaterThanOrEqual(0.9);
+    expect(r.supersededAsCurrent).toBe(0);
   });
 });

@@ -1,20 +1,23 @@
 import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { basename, join } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { pipeline as streamPipeline } from "node:stream/promises";
-import { ConfigError, ForbiddenError, NotFoundError, type AccessRoute, type Credential, type KeyScope, type SourceKind } from "@kg/core";
+import { ConfigError, ForbiddenError, InputError, NotFoundError, type AccessRoute, type Credential, type KeyScope, type SourceKind } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { Ranker } from "@kg/ranking";
 import type { Admin } from "@kg/admin";
 import { handleMcpHttp, ingestStatus, knowledgeOverview, readArtifact, type ToolContext } from "@kg/mcp-server";
 import { PRIORITY, type JobRunner } from "@kg/pipeline";
+import { history, recordLink, type Channel, type Ledger } from "@kg/ledger";
 
 export interface HttpApiDeps {
   store: KnowledgeStore;
   ranker: Ranker;
   admin: Admin;
   jobs: JobRunner;
+  ledger?: Ledger;
+  channel?: Channel;
   uploadsDir: string;
   /** Largest accepted upload in bytes (default 2 GiB). */
   maxUploadBytes?: number;
@@ -31,7 +34,7 @@ class HttpError extends Error {
   }
 }
 
-type Handler = (c: { req: IncomingMessage; res: ServerResponse; projectId: string; params: Record<string, string>; query: URLSearchParams; body: () => Promise<Record<string, unknown>> }) => Promise<unknown>;
+type Handler = (c: { req: IncomingMessage; res: ServerResponse; projectId: string; keyName: string; params: Record<string, string>; query: URLSearchParams; body: () => Promise<Record<string, unknown>> }) => Promise<unknown>;
 interface Route {
   method: string;
   pattern: RegExp;
@@ -90,7 +93,7 @@ export function createHttpApi(deps: HttpApiDeps): Server {
   };
 
   const routes: Route[] = [
-    route("GET", "/api/v1/overview", "read", async ({ projectId }) => knowledgeOverview(store, projectId)),
+    route("GET", "/api/v1/overview", "read", async ({ projectId }) => knowledgeOverview(store, projectId, deps.channel)),
     route("GET", "/api/v1/status", "read", async ({ projectId }) => ingestStatus(store, projectId)),
     route("POST", "/api/v1/ask", "read", async ({ projectId, body }) => {
       const b = await body();
@@ -171,13 +174,14 @@ export function createHttpApi(deps: HttpApiDeps): Server {
       return { stored: name, bytes: size, jobId: job?.id };
     }),
     route("GET", "/api/v1/jobs", "read", async ({ projectId }) => store.listJobs(projectId)),
+    ...ledgerRoutes(deps),
   ];
 
   return createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://localhost");
       if (url.pathname === "/healthz") return send(res, 200, { ok: true, version: deps.version ?? "0.1.0" });
-      if (url.pathname === "/mcp") return handleMcpHttp(req, res, { store, ranker, admin, ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}) });
+      if (url.pathname === "/mcp") return handleMcpHttp(req, res, { store, ranker, admin, ...(deps.ledger ? { ledger: deps.ledger } : {}), ...(deps.channel ? { channel: deps.channel } : {}), ...(deps.audit ? { audit: deps.audit } : {}), ...(deps.version ? { version: deps.version } : {}) });
       const matches = routes.filter((r) => r.pattern.test(url.pathname));
       if (!matches.length) return send(res, 404, { error: "not found" });
       const r = matches.find((m) => m.method === req.method);
@@ -186,14 +190,106 @@ export function createHttpApi(deps: HttpApiDeps): Server {
       const m = r.pattern.exec(url.pathname)!;
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1]!)]));
       let parsed: Record<string, unknown> | undefined;
-      const out = await r.handler({ req, res, projectId: auth.projectId, params, query: url.searchParams, body: async () => (parsed ??= await readJson(req)) });
+      const out = await r.handler({ req, res, projectId: auth.projectId, keyName: auth.key.name, params, query: url.searchParams, body: async () => (parsed ??= await readJson(req)) });
       send(res, 200, out);
     })().catch((e: unknown) => {
-      const status = e instanceof HttpError ? e.status : e instanceof ForbiddenError ? 401 : e instanceof NotFoundError ? 404 : e instanceof ConfigError ? 400 : 500;
+      const status = e instanceof HttpError ? e.status : e instanceof ForbiddenError ? 401 : e instanceof NotFoundError ? 404 : e instanceof ConfigError || e instanceof InputError ? 400 : 500;
       if (!res.headersSent) send(res, status, { error: status === 500 ? "internal error" : (e as Error).message });
       if (status === 500) console.error(e);
     });
   });
+}
+
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : typeof v === "string" && v ? v.split(",").map((x) => x.trim()).filter(Boolean) : []);
+
+/**
+ * Ledger, history and channel routes. Channel files are uploaded first and then named in a post;
+ * a post can only attach files from this project's channel upload folder, never other local paths.
+ */
+function ledgerRoutes(deps: HttpApiDeps): Route[] {
+  const { ledger, channel, store, ranker } = deps;
+  if (!ledger) return [];
+  const need = <T>(v: T | undefined, what: string): T => {
+    if (!v) throw new HttpError(501, `${what} is not available on this server`);
+    return v;
+  };
+  const channelDir = (projectId: string) => join(deps.uploadsDir, "channel", projectId);
+  const channelFile = (projectId: string, name: string) => {
+    const dir = resolve(channelDir(projectId));
+    const p = resolve(dir, basename(name));
+    if (!p.startsWith(dir + sep)) throw new HttpError(400, `bad file name ${name}`);
+    return p;
+  };
+  return [
+    route("GET", "/api/v1/decisions", "read", async ({ projectId, query }) =>
+      ledger.find(projectId, {
+        ...(query.get("query") ? { query: query.get("query")! } : {}),
+        ...(strs(query.get("scope")).length ? { scope: strs(query.get("scope")) } : {}),
+        ...(strs(query.get("status")).length ? { status: strs(query.get("status")) as never } : {}),
+        ...(query.get("asOf") ? { asOf: query.get("asOf")! } : {}),
+        history: query.get("history") === "true",
+        ...(query.get("limit") ? { limit: Math.min(50, Number(query.get("limit")) || 10) } : {}),
+      }),
+    ),
+    route("POST", "/api/v1/decisions", "write", async ({ projectId, keyName, body }) => {
+      const b = await body();
+      const r = await ledger.record(projectId, {
+        statement: str(b.statement, "statement")!, author: str(b.author, "author", false) ?? keyName, origin: "human",
+        ...(b.rationale ? { rationale: str(b.rationale, "rationale")! } : {}), scope: strs(b.scope), evidence: strs(b.evidence),
+        ...(b.decidedAt ? { decidedAt: str(b.decidedAt, "decidedAt")! } : {}), deciders: strs(b.deciders), alternatives: strs(b.alternatives),
+      });
+      ranker.invalidate(projectId);
+      return r;
+    }),
+    route("GET", "/api/v1/decisions/pending-supersessions", "read", async ({ projectId }) => ledger.pendingSupersessions(projectId)),
+    route("GET", "/api/v1/history", "read", async ({ projectId, query }) => {
+      const t = Object.fromEntries(["nodeId", "symbolKey", "repo", "path", "name"].filter((k) => query.get(k)).map((k) => [k, query.get(k)!]));
+      if (!t.nodeId && !t.symbolKey && !t.path && !t.name) throw new HttpError(400, "pass nodeId, symbolKey, repo and path, or name");
+      return history(store, ranker, projectId, t, { ...(query.get("asOf") ? { asOf: query.get("asOf")! } : {}), ...(query.get("limit") ? { limit: Number(query.get("limit")) } : {}) });
+    }),
+    route("GET", "/api/v1/conventions", "read", async ({ projectId, query }) => store.listConventions(projectId, query.get("repo") ?? undefined)),
+    route("POST", "/api/v1/links", "write", async ({ projectId, keyName, body }) => {
+      const b = await body();
+      const r = await recordLink(store, ranker, projectId, { from: str(b.from, "from")!, to: str(b.to, "to")!, author: str(b.author, "author", false) ?? keyName, ...(b.note ? { note: str(b.note, "note")! } : {}) });
+      return r;
+    }),
+    route("POST", "/api/v1/channel/files", "write", async ({ req, projectId, query }) => {
+      const name = basename(query.get("filename") ?? (req.headers["x-filename"] as string | undefined) ?? "file").replace(/[^\w.-]/g, "_");
+      await mkdir(channelDir(projectId), { recursive: true });
+      const stamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
+      const stored = `${stamp}-${name}`;
+      const max = deps.maxUploadBytes ?? 2 * 1024 ** 3;
+      let size = 0;
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > max) req.destroy(new HttpError(413, "upload too large"));
+      });
+      await streamPipeline(req, createWriteStream(channelFile(projectId, stored)));
+      return { file: stored, bytes: size };
+    }),
+    route("POST", "/api/v1/channel/posts", "write", async ({ projectId, keyName, body }) => {
+      const b = await body();
+      const ch = need(channel, "the channel");
+      const r = await ch.post(projectId, {
+        author: str(b.author, "author", false) ?? keyName,
+        ...(b.text ? { text: str(b.text, "text")! } : {}),
+        links: strs(b.links),
+        attachments: strs(b.files).map((f) => channelFile(projectId, f)),
+        ...(b.audio ? { audio: channelFile(projectId, str(b.audio, "audio")!) } : {}),
+        decision: b.decision === true,
+        scope: strs(b.scope),
+      });
+      ranker.invalidate(projectId);
+      return r;
+    }),
+    route("GET", "/api/v1/channel/questions", "read", async ({ projectId, query }) => need(channel, "the channel").questions(projectId, Number(query.get("limit")) || 20)),
+    route("POST", "/api/v1/channel/questions/:id/answer", "write", async ({ projectId, keyName, params, body }) => {
+      const b = await body();
+      const r = await need(channel, "the channel").answer(projectId, params.id!, str(b.author, "author", false) ?? keyName, str(b.text, "text")!);
+      ranker.invalidate(projectId);
+      return r;
+    }),
+  ];
 }
 
 const SECRET_KINDS: Credential["kind"][] = ["github-pat", "atlassian-token", "atlassian-pat", "mcp-oauth", "code-graph-key", "other"];

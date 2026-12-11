@@ -42,7 +42,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 |---|---|---|
 | 0 | Spikes and the yardstick | Harness and synthetic golden set built; Kafka corpus and laptop measurements pending (need network and the Mac) |
 | 1 | MVP, text only | Built and green with fakes; real-model checks, link audit and latency pending (Mac) |
-| 2 | Decision ledger and interview channel | Not started |
+| 2 | Decision ledger and interview channel | Built and green with fakes; real-model exit test pending (Mac) |
 | 3 | Verification and agentic retrieval | Not started |
 | 4 | Images, then audio and video | Not started |
 | 5 | Scale and team use | Not started |
@@ -171,6 +171,37 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   channel helps anchored questions a lot and costs a little on unanchored ones; only real models can
   say whether that trade holds.
 
+### Built in Phase 2
+
+- **D-051 · 2026-12-11 · `asOf` means valid time.** "As things stood on that date" is answered from
+  validFrom/validTo alone, so a page edited later still shows its old text for the old date. The
+  record-time axis (recordedAt/recordEnd) stays for audit and `includeHistory`. When an edit replaces
+  a segment, the old one's validTo is set to the new version's date (or now if the source gives none).
+- **D-052 · 2026-12-11 · A code change may replace a design decision.** For supersession only, a
+  commit, or a merged pull request, counts at authority 0.8: above a page (0.75), below an ADR (0.9).
+  It changed the code, and code outranks documents in the trust order. Reviews, meetings and chat
+  still cannot override a page without a person confirming in the channel.
+- **D-053 · 2026-12-11 · Supersession chains are linear in decision time.** Sources arrive out of
+  order (an old page synced after a newer commit), so after every supersession the chain is
+  re-ordered by decidedAt: each decision is superseded by the next one, its validTo is that one's
+  date, and skipped links are marked `folded`. A revert then restores only the decision just before.
+- **D-054 · 2026-12-11 · Revert commits are not decisions.** Their message quotes the reverted change,
+  so they are applied as reverts and skipped by the candidate pass. The commits pack's
+  `revertPattern` must capture the reverted title in group 1.
+- **D-055 · 2026-12-11 · Ledger runs after every sync** on the segments that sync added
+  (`SyncDeps.afterIngest`), with pack decision hints and the pack revert pattern. Pipeline does not
+  depend on the ledger; the runtime wires them.
+- **D-056 · 2026-12-11 · Channel answers are stored as notes** with externalId `answer:<questionId>`;
+  a question counts as answered when that note exists. Confirmation questions take yes, no or skip;
+  gap questions take the decision in a sentence or skip.
+- **D-057 · 2026-12-11 · Channel uploads stay in their own folder.** Over HTTP, files are uploaded
+  first and a post names them; a post can only attach files from `uploads/channel/<project>/`, so a
+  key cannot make the server read other local files. The CLI, run by the owner, takes local paths.
+- **D-058 · 2026-12-11 · Agent writes.** `record` needs a write key. Agent decisions are stored with
+  origin `agent` and the key name as author, and the skill tells agents to record a decision only
+  after the user confirmed it. Links added by hand or by agents use method `manual`; ledger links to
+  evidence use method `model` (new `LinkMethod`).
+
 ## 4. Architecture
 
 ```
@@ -275,14 +306,15 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 2 — Decision ledger and interview channel
 
-- [ ] Decision candidate detection (Decision Maker yes/no + pack hints)
-- [ ] Targeted extraction with a fixed schema (Ollama); scope resolved against the lexicon
-- [ ] Supersession: overlapping scope + similarity → three-way check → auto-apply or ask
-- [ ] Bitemporal decision history, reverts
-- [ ] Interview channel API + CLI: text, attachments, links, exports, recorded audio (transcribed locally)
-- [ ] Gap questions generated from the ledger, answered in the channel, confirmed answers become decisions
-- [ ] MCP tools: `record`, `decisions`, `history`, `conventions`
-- [ ] Exit test: on 30 seeded decision chains the current decision ranks first ≥ 90%; no superseded decision returned as current
+- [x] Decision candidate detection (Decision Maker yes/no + pack hints)
+- [x] Targeted extraction with a fixed schema (Ollama); scope resolved against the lexicon
+- [x] Supersession: overlapping scope + similarity → three-way check → auto-apply or ask
+- [x] Bitemporal decision history, reverts
+- [x] Interview channel API + CLI: text, attachments, links, exports, recorded audio (transcribed locally)
+- [x] Gap questions generated from the ledger, answered in the channel, confirmed answers become decisions
+- [x] MCP tools: `record`, `decisions`, `history`, `conventions` (`conventions` lists what exists; mining is Phase 5)
+- [x] Exit test (fakes): on 30 seeded decision chains the current decision ranks first ≥ 90%; no superseded decision returned as current
+- [ ] Same exit test with real models (extraction and verify by the real Decision Maker) **(Mac)**
 
 ### Phase 3 — Verification and agentic retrieval
 
@@ -333,6 +365,20 @@ Plumbing check with fake models (cloud build machine, in-memory store, synthetic
 | no-graph | 0.867 | 0.979 | 0.821 | 1 |
 | no-rerank | 0.819 | 0.976 | 0.725 | 1 |
 
+Phase 2 exit test with fake models (30 template-generated chains of two to four versions; four end in
+a revert; ten arrive out of order; same machine and date). The first run found real defects (commits
+could not replace pages, revert messages were read as decisions, out-of-order chains, a too-narrow
+"switch X from" cue); after fixing those (D-052 to D-054) every check passes. The fakes share the
+templates' cue words, so this checks the mechanics, not extraction quality:
+
+| check | result |
+|---|---|
+| current decision first (`decisions`) | 100% |
+| current evidence first (`ask_context`) | 100% |
+| decision that held then first (`asOf`) | 100% |
+| superseded decisions shown as current | 0 |
+| versions with no decision extracted | 0 |
+
 ## 7. Needs a real-model run on the Mac
 
 This build environment cannot reach Hugging Face or Ollama, so these are built against fakes and
@@ -349,6 +395,9 @@ must be run once on the MacBook Pro:
 - Docling on a real Confluence Word export and a PDF with diagrams.
 - Atlassian MCP: real tool names and fields for Rovo and the community server (`packs/atlassian-mcp-*.yaml`).
 - p95 `ask_context` latency with Neo4j and real models (target < 3 s).
+- Phase 2 decision chains with the real extractor (Qwen3 via Ollama, fixed schema) and the real verify
+  model; also write ten chains in free prose, not templates, and check them the same way.
+- Supersession thresholds (similarity 0.55, auto-apply 0.75, ask below 0.7) against real embeddings.
 
 ## 8. Open questions
 
@@ -365,3 +414,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · MCP server (six read-only tools), REST API, `kg` CLI, Python perception worker.
 - 2026-12-11 · Combined skill v1, evaluation harness with a synthetic golden set; structural spread and anchor-aware reranking (D-043, D-044). Phase 1 built and green with fakes.
 - 2026-12-11 · `pnpm bench` laptop benchmark script.
+- 2026-12-11 · Phase 2: decision ledger, interview channel, history timeline; `decisions`, `history`, `conventions`, `record` MCP tools; REST and CLI for decisions and the channel; ledger runs after sync; valid-time `asOf` (D-051 to D-058); decision-chain exit test green with fakes.

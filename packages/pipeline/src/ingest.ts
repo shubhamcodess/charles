@@ -33,6 +33,8 @@ export class IngestRun {
   private codeRefCache = new Map<string, Promise<CodeRef[]>>();
   private titleIndex?: Promise<Map<string, string>>;
   readonly newTicketKeys = new Set<string>();
+  /** Segment ids added in this run, for later passes such as decision scanning. */
+  readonly addedSegments: string[] = [];
   readonly stats = { documents: 0, unchanged: 0, segmentsAdded: 0, segmentsKept: 0, segmentsRetracted: 0, tombstoned: 0, redactions: 0, links: 0 };
 
   constructor(
@@ -164,8 +166,10 @@ export class Ingestor {
     const kept = next.filter((s) => prevById.has(s.id));
     const retracted = prev.filter((s) => !nextIds.has(s.id));
     await this.store.upsertSegments(next);
-    if (retracted.length) await this.store.patchSegments(retracted.map((s) => s.id), { recordEnd: at });
+    // Replaced text stops being true when the new version was written, and stops being current now.
+    for (const s of retracted) await this.store.patchSegments([s.id], { recordEnd: at, validTo: validFrom > s.validFrom && validFrom < at ? validFrom : at });
     run.stats.segmentsAdded += added.length;
+    for (const a of added) run.addedSegments.push(a.id);
     run.stats.segmentsKept += kept.length;
     run.stats.segmentsRetracted += retracted.length;
 

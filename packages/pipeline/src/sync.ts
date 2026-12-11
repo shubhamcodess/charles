@@ -28,6 +28,8 @@ export interface SyncDeps {
   connectorFor?: (source: Source) => Connector;
   /** Override code-graph access for a paired project (tests). */
   codeGraphFor?: (projectId: string) => Promise<CodeGraph | undefined>;
+  /** Runs after embedding with the segments this sync added (the decision ledger uses it). Returns a count for the report. */
+  afterIngest?: (projectId: string, segmentIds: string[], signal?: AbortSignal) => Promise<number>;
 }
 
 export interface SyncReport {
@@ -43,6 +45,7 @@ export interface SyncReport {
   relinked: number;
   embedded: number;
   codeRefs?: { added: number; removed: number };
+  decisions?: number;
   ms: number;
 }
 
@@ -78,7 +81,8 @@ export class SyncService {
       const { lastError: _e, ...rest } = latest;
       await store.upsertSource({ ...rest, lastSyncAt: now() });
       const embedded = this.deps.embedder ? await embedPending(store, this.deps.embedder, source.projectId, { signal: opts.signal }) : 0;
-      return { sourceId, ...run.stats, relinked, embedded, ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
+      const decisions = this.deps.afterIngest && run.addedSegments.length ? await this.deps.afterIngest(source.projectId, run.addedSegments, opts.signal) : undefined;
+      return { sourceId, ...run.stats, relinked, embedded, ...(decisions !== undefined ? { decisions } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
     } catch (e) {
       const latest = (await store.getSource(source.id)) ?? source;
       await store.upsertSource({ ...latest, lastError: String(e instanceof Error ? e.message : e).slice(0, 500) });

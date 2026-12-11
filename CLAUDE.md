@@ -82,7 +82,12 @@ ports (interfaces), not adapters, except where it builds the wiring (cli, tests)
 ## Testing
 
 - `pnpm eval` runs the golden questions in `eval/corpora/synthetic` and prints full vs baselines and
-  ablations. Run it before and after any ranking change and keep `eval/test/harness.test.ts` green.
+  ablations, then the 30 seeded decision chains (`eval/src/decisions.ts`). Run it before and after any
+  ranking or ledger change and keep `eval/test/harness.test.ts` green.
+- `asOf` everywhere means valid time (D-051). Ledger changes keep chains linear (D-053): test arrival
+  out of order whenever you touch supersession.
+- HTTP routes never accept a local file path from a caller; channel files go through the upload
+  route first (D-057).
 - Agents talking to the MCP server follow `skills/code-and-knowledge/SKILL.md`; update it when a tool
   is added or its arguments change.
 

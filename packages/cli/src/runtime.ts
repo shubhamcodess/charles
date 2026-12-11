@@ -9,6 +9,7 @@ import { loadPacks, type Packs } from "@kg/connectors";
 import { Admin } from "@kg/admin";
 import { JobRunner, SyncService } from "@kg/pipeline";
 import { Ranker } from "@kg/ranking";
+import { Channel, Ledger } from "@kg/ledger";
 import type { ToolContext } from "@kg/mcp-server";
 
 export interface Runtime {
@@ -19,6 +20,8 @@ export interface Runtime {
   packs: Packs;
   sync: SyncService;
   ranker: Ranker;
+  ledger: Ledger;
+  channel: Channel;
   jobs: JobRunner;
   paths: ReturnType<typeof dataPaths>;
   audit?: ToolContext["audit"];
@@ -64,8 +67,15 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
   const admin = new Admin(store, masterKey ? new SecretBox(masterKey) : undefined);
   const models = opts.models ?? createModelSuite(settings);
   const packs = await loadPacks(packsDir());
-  const sync = new SyncService({ store, secrets: admin, packs, converters: models.converters, embedder: models.embedder, mirrorsDir: paths.mirrors });
+  const revertPattern = packs.revertPattern();
+  const ledger = new Ledger(store, { embedder: models.embedder, decisions: models.decisions, extractor: models.extractor }, { hints: packs.decisionHints(), ...(revertPattern ? { revertPattern } : {}) });
+  const sync = new SyncService({
+    store, secrets: admin, packs, converters: models.converters, embedder: models.embedder, mirrorsDir: paths.mirrors,
+    // New segments are scanned for decisions once they are embedded.
+    afterIngest: async (projectId, segmentIds) => (await ledger.scanSegments(projectId, segmentIds)).decisions.length,
+  });
   const ranker = new Ranker({ store, embedder: models.embedder, reranker: models.reranker, decisions: models.decisions });
+  const channel = new Channel({ store, ledger, embedder: models.embedder, transcriber: models.transcriber, converters: models.converters, workDir: paths.channel });
   const jobs = new JobRunner(store, { log: (msg, data) => console.error(`[jobs] ${msg} ${JSON.stringify(data ?? {})}`) });
   jobs.on("sync-source", async (job, signal) => {
     await sync.syncSource(job.payload["sourceId"] as string, { signal, full: !!job.payload["full"] });
@@ -78,7 +88,7 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
       }
     : undefined;
   return {
-    settings, store, admin, models, packs, sync, ranker, jobs, paths,
+    settings, store, admin, models, packs, sync, ranker, ledger, channel, jobs, paths,
     ...(audit ? { audit } : {}),
     async close() {
       await jobs.stop();

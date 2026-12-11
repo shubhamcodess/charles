@@ -5,7 +5,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { now } from "@kg/core";
 import { Admin } from "@kg/admin";
-import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker } from "@kg/inference";
+import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, RuleExtractor } from "@kg/inference";
+import { Channel, Ledger } from "@kg/ledger";
 import { MemoryStore } from "@kg/store";
 import { StaticCodeGraph, codeSymbol, syncCodeRefs } from "@kg/linking";
 import { Ingestor, IngestRun, embedPending } from "@kg/pipeline";
@@ -16,6 +17,7 @@ let http: Server;
 let url: string;
 let key: string;
 let otherKey: string;
+let writeKey: string;
 const audit: string[] = [];
 
 async function connect(k: string) {
@@ -34,6 +36,7 @@ beforeAll(async () => {
   const other = await admin.createProject(org.id, "Other");
   key = (await admin.createApiKey(project.id, "agent")).key;
   otherKey = (await admin.createApiKey(other.id, "agent")).key;
+  writeKey = (await admin.createApiKey(project.id, "helper", ["write"])).key;
   const source = await admin.addSource({ projectId: project.id, kind: "folder", name: "docs", route: "local", root: { path: "/tmp" } });
   await syncCodeRefs(store, project.id, new StaticCodeGraph([
     codeSymbol({ repo: "orders", kind: "method", fqn: "com.shop.OrderService", name: "placeOrder", member: "placeOrder", params: "Cart", commit: "c1" }),
@@ -50,8 +53,10 @@ beforeAll(async () => {
   const embedder = new HashingEmbedder(64);
   await embedPending(store, embedder, project.id);
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
+  const ledger = new Ledger(store, { embedder, decisions: new HeuristicDecisionModel(), extractor: new RuleExtractor() });
+  const channel = new Channel({ store, ledger, embedder, workDir: "/tmp" });
   http = createServer((req, res) => {
-    if (req.url?.startsWith("/mcp")) void handleMcpHttp(req, res, { store, ranker, admin, audit: (e) => audit.push(e.tool) });
+    if (req.url?.startsWith("/mcp")) void handleMcpHttp(req, res, { store, ranker, admin, ledger, channel, audit: (e) => audit.push(e.tool) });
     else res.writeHead(404).end();
   });
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
@@ -65,10 +70,10 @@ describe("MCP server", () => {
     await expect(connect("kgp_nope")).rejects.toThrow();
   });
 
-  it("lists the Phase 1 tools", async () => {
+  it("lists the tools", async () => {
     const c = await connect(key);
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["ask_context", "context_for_code", "ingest_status", "knowledge_overview", "read_artifact", "search_knowledge"]);
+    expect(names).toEqual(["ask_context", "context_for_code", "conventions", "decisions", "history", "ingest_status", "knowledge_overview", "read_artifact", "record", "search_knowledge"]);
     await c.close();
   });
 
@@ -96,6 +101,38 @@ describe("MCP server", () => {
     const c = await connect(otherKey);
     const t = textOf(await c.callTool({ name: "search_knowledge", arguments: { query: "placeOrder" } }));
     expect(t).toContain("No results.");
+    await c.close();
+  });
+
+  it("records decisions and links with a write key and reads them back", async () => {
+    const ro = await connect(key);
+    const denied = await ro.callTool({ name: "record", arguments: { kind: "decision", text: "We decided placeOrder reserves stock before payment." } });
+    expect(denied.isError).toBe(true);
+    expect(textOf(denied)).toContain("read-only");
+    await ro.close();
+
+    const c = await connect(writeKey);
+    const rec = await c.callTool({ name: "record", arguments: { kind: "decision", text: "We decided OrderService.placeOrder reserves stock before payment is captured.", rationale: "Avoid charging for items we cannot ship." } });
+    expect(rec.isError).toBeFalsy();
+    const decId = /Recorded (dec_\w+)/.exec(textOf(rec))![1]!;
+    expect(textOf(rec)).toContain("OrderService.placeOrder");
+    const list = textOf(await c.callTool({ name: "decisions", arguments: { query: "stock reservation before payment" } }));
+    expect(list).toContain(decId);
+    expect(list).toContain("(current)");
+    expect(list).toContain("Rationale: Avoid charging");
+    const hist = textOf(await c.callTool({ name: "history", arguments: { nodeId: "job9::method::com.shop.OrderService::placeOrder(Cart)" } }));
+    expect(hist).toContain("decision accepted");
+    expect(hist).toContain("Order design");
+    const seg = /segment (seg_\w+)/.exec(textOf(await c.callTool({ name: "search_knowledge", arguments: { query: "Payments are captured" } })))![1]!;
+    const linked = await c.callTool({ name: "record", arguments: { kind: "link", from: seg, to: "job9::method::com.shop.OrderService::placeOrder(Cart)", text: "capture follows placement" } });
+    expect(textOf(linked)).toContain("Linked");
+    const bad = await c.callTool({ name: "record", arguments: { kind: "link", from: seg, to: "job9::method::com.shop.Nope::x()" } });
+    expect(bad.isError).toBe(true);
+    const note = await c.callTool({ name: "record", arguments: { kind: "note", text: "Stock reservations expire after 15 minutes.", evidence: [seg] } });
+    expect(textOf(note)).toContain("Noted as art_");
+    expect(textOf(await c.callTool({ name: "conventions", arguments: {} }))).toContain("No conventions");
+    const ov = await c.callTool({ name: "knowledge_overview", arguments: {} });
+    expect((ov.structuredContent as { decisions: { current: number } }).decisions.current).toBe(1);
     await c.close();
   });
 });

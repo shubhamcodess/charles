@@ -2,5 +2,5 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "dist" },
   "include": ["src"],
-  "references": [ { "path": "../core" },{ "path": "../config" },{ "path": "../store" },{ "path": "../ranking" },{ "path": "../admin" },{ "path": "../mcp-server" },{ "path": "../pipeline" } ]
+  "references": [ { "path": "../ledger" },{ "path": "../core" },{ "path": "../config" },{ "path": "../store" },{ "path": "../ranking" },{ "path": "../admin" },{ "path": "../mcp-server" },{ "path": "../pipeline" } ]
 }

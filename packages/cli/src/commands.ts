@@ -7,6 +7,7 @@ import { signInWithBrowser } from "@kg/connectors";
 import { dueSources, PRIORITY, scheduleInterval } from "@kg/pipeline";
 import { ingestStatus, knowledgeOverview, renderPack } from "@kg/mcp-server";
 import { createHttpApi } from "@kg/http-api";
+import { history } from "@kg/ledger";
 import { openRuntime, writeMasterKey, type Runtime } from "./runtime.js";
 
 export interface Io {
@@ -41,6 +42,14 @@ Use
   kg ask <projectId> "<question>" [--budget 3000] [--history]
   kg status <projectId> | kg overview <projectId>
   kg mcp-config <projectId>                      MCP client config for both servers
+
+Decisions and the channel
+  kg decisions <projectId> ["<query>"] [--scope name ...] [--as-of date] [--history]
+  kg decide <projectId> "<statement>" --author <name> [--rationale text] [--scope name ...]
+  kg history <projectId> (--node <id> | --symbol <key> | --repo <repo> --path <path> | --name <name>)
+  kg channel post <projectId> --author <name> ["<text>"] [--link url ...] [--file path ...] [--audio path] [--decision]
+  kg channel questions <projectId>
+  kg channel answer <projectId> <questionId> --author <name> "<answer>"
   kg serve                                       HTTP API, MCP endpoint, job runner and scheduler
 
 Secrets are never taken as command-line arguments; pass them through an environment variable or stdin.`;
@@ -244,7 +253,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       const id = positionals[0];
       if (!id) throw new Error("usage: kg sync <sourceId> [--full]");
       const r = await rt.sync.syncSource(id, { ...(values.full ? { full: true } : {}) });
-      io.out(`documents ${r.documents} (unchanged ${r.unchanged}), segments +${r.segmentsAdded} =${r.segmentsKept} -${r.segmentsRetracted}, tombstoned ${r.tombstoned}, links ${r.links}, relinked ${r.relinked}, embedded ${r.embedded}, redactions ${r.redactions}${r.codeRefs ? `, code symbols +${r.codeRefs.added} -${r.codeRefs.removed}` : ""} in ${(r.ms / 1000).toFixed(1)}s`);
+      io.out(`documents ${r.documents} (unchanged ${r.unchanged}), segments +${r.segmentsAdded} =${r.segmentsKept} -${r.segmentsRetracted}, tombstoned ${r.tombstoned}, links ${r.links}, relinked ${r.relinked}, embedded ${r.embedded}, redactions ${r.redactions}${r.codeRefs ? `, code symbols +${r.codeRefs.added} -${r.codeRefs.removed}` : ""} ${r.decisions !== undefined ? `, decisions ${r.decisions}` : ""} in ${(r.ms / 1000).toFixed(1)}s`);
       return 0;
     }
     case "ask": {
@@ -267,7 +276,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
     }
     case "overview": {
       if (!sub) throw new Error("usage: kg overview <projectId>");
-      io.out(JSON.stringify(await knowledgeOverview(store, sub), null, 2));
+      io.out(JSON.stringify(await knowledgeOverview(store, sub, rt.channel), null, 2));
       return 0;
     }
     case "mcp-config": {
@@ -282,8 +291,75 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       io.err("Create the knowledge key with: kg key create " + p.id + ". Both servers describe the same project.");
       return 0;
     }
+    case "decisions": {
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { scope: { type: "string", multiple: true }, "as-of": { type: "string" }, history: { type: "boolean" }, limit: { type: "string" } } });
+      const [projectId, ...q] = positionals.filter(Boolean);
+      if (!projectId) throw new Error('usage: kg decisions <projectId> ["<query>"]');
+      const views = await rt.ledger.find(projectId, {
+        ...(q.length ? { query: q.join(" ") } : {}), ...(values.scope?.length ? { scope: values.scope } : {}),
+        ...(values["as-of"] ? { asOf: values["as-of"] } : {}), ...(values.history ? { history: true } : {}), ...(values.limit ? { limit: Number(values.limit) } : {}),
+      });
+      if (!views.length) io.out("(none)");
+      for (const v of views) {
+        const d = v.decision;
+        io.out(`${d.id}  ${d.status}${v.current ? " (current)" : ""}  ${d.decidedAt.slice(0, 10)}  ${d.statement}`);
+        if (d.scope.length) io.out(`    scope: ${d.scope.join(", ")}`);
+        if (v.chain.length > 1) io.out(`    chain: ${v.chain.map((c) => `${c.id} ${c.status}`).join(" -> ")}`);
+      }
+      return 0;
+    }
+    case "decide": {
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { author: { type: "string" }, rationale: { type: "string" }, scope: { type: "string", multiple: true } } });
+      const [projectId, ...st] = positionals.filter(Boolean);
+      if (!projectId || !st.length || !values.author) throw new Error('usage: kg decide <projectId> "<statement>" --author <name>');
+      const r = await rt.ledger.record(projectId, { statement: st.join(" "), author: values.author, ...(values.rationale ? { rationale: values.rationale } : {}), ...(values.scope ? { scope: values.scope } : {}) });
+      io.out(`${r.decision.id} (scope: ${r.decision.scope.join(", ") || "none resolved"})`);
+      if (r.superseded.length) io.out(`superseded: ${r.superseded.join(", ")}`);
+      if (r.pending.length) io.out(`may supersede (answer in kg channel questions): ${r.pending.join(", ")}`);
+      return 0;
+    }
+    case "history": {
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { node: { type: "string" }, symbol: { type: "string" }, repo: { type: "string" }, path: { type: "string" }, name: { type: "string" }, "as-of": { type: "string" }, limit: { type: "string" } } });
+      const projectId = positionals.filter(Boolean)[0];
+      if (!projectId || (!values.node && !values.symbol && !values.path && !values.name)) throw new Error("usage: kg history <projectId> (--node <id> | --symbol <key> | --repo <repo> --path <path> | --name <name>)");
+      const t = await history(store, rt.ranker, projectId, {
+        ...(values.node ? { nodeId: values.node } : {}), ...(values.symbol ? { symbolKey: values.symbol } : {}), ...(values.repo ? { repo: values.repo } : {}),
+        ...(values.path ? { path: values.path } : {}), ...(values.name ? { name: values.name } : {}),
+      }, { ...(values["as-of"] ? { asOf: values["as-of"] } : {}), ...(values.limit ? { limit: Number(values.limit) } : {}) });
+      if (!t.entries.length) io.out("(none)");
+      for (const e of t.entries) io.out(`${e.at.slice(0, 10)}  ${e.type === "decision" ? `decision ${e.status ?? ""}` : e.kind}  ${e.title}${e.url ? `  ${e.url}` : ""}`);
+      return 0;
+    }
+    case "channel": {
+      const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { author: { type: "string" }, link: { type: "string", multiple: true }, file: { type: "string", multiple: true }, audio: { type: "string" }, decision: { type: "boolean" }, scope: { type: "string", multiple: true } } });
+      const [projectId, ...more] = positionals;
+      if (!projectId) throw new Error("usage: kg channel post|questions|answer <projectId> ...");
+      if (sub === "post") {
+        if (!values.author) throw new Error("--author is required");
+        const r = await rt.channel.post(projectId, {
+          author: values.author, ...(more.length ? { text: more.join(" ") } : {}), links: values.link ?? [], attachments: values.file ?? [],
+          ...(values.audio ? { audio: values.audio } : {}), ...(values.decision ? { decision: true } : {}), ...(values.scope ? { scope: values.scope } : {}),
+        });
+        io.out(`${r.artifactId}: ${r.segmentIds.length} segments, ${r.attachments.length} attachments, ${r.linked.length} linked${r.decision ? `, decision ${r.decision.id}` : ""}`);
+        return 0;
+      }
+      if (sub === "questions") {
+        const qs = await rt.channel.questions(projectId);
+        if (!qs.length) io.out("(no open questions)");
+        for (const q of qs) io.out(`${q.id}  [${q.kind}]  ${q.text}`);
+        return 0;
+      }
+      if (sub === "answer") {
+        const [qid, ...ans] = more;
+        if (!qid || !ans.length || !values.author) throw new Error('usage: kg channel answer <projectId> <questionId> --author <name> "<answer>"');
+        const r = await rt.channel.answer(projectId, qid, values.author, ans.join(" "));
+        io.out(`${r.outcome}${r.decision ? `: ${r.decision.id}` : ""}`);
+        return 0;
+      }
+      break;
+    }
     case "serve": {
-      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
+      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, ledger: rt.ledger, channel: rt.channel, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
       const { host, port } = rt.settings.http;
       await new Promise<void>((r) => http.listen(port, host, r));
       rt.jobs.startPolling();

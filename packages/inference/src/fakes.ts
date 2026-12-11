@@ -82,7 +82,7 @@ export class LexicalReranker implements Reranker {
 }
 
 const DECISION_CUES =
-  /\b(we (have )?(decided|agreed|chose|will use|are going with|settled on)|decision\s*:|it was decided|must always|must never|should always|should never|from now on|going forward|we no longer|is deprecated|adr[- ]?\d+|status\s*:\s*accepted|agreed (to|that))\b/i;
+  /\b(we (have )?(decided|agreed|chose|will use|are going with|settled on)|decision(?=\s*:)|it was decided|must always|must never|should always|should never|from now on|going forward|we no longer|is deprecated|adr[- ]?\d+|status\s*:\s*accepted|agreed (to|that))\b/i;
 const NEGATION = /\b(not|no|never|without|doesn't|does not|isn't|is not|won't|cannot|can't|removed|deprecated|no longer)\b/i;
 
 /**

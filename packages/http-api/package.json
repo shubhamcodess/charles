@@ -21,7 +21,8 @@
     "@kg/ranking": "workspace:*",
     "@kg/admin": "workspace:*",
     "@kg/mcp-server": "workspace:*",
-    "@kg/pipeline": "workspace:*"
+    "@kg/pipeline": "workspace:*",
+    "@kg/ledger": "workspace:*"
   },
   "devDependencies": {
     "@kg/inference": "workspace:*",

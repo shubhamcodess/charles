@@ -21,7 +21,8 @@
     "@kg/ranking": "workspace:*",
     "@kg/admin": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "zod": "^4.0.0"
+    "zod": "^4.0.0",
+    "@kg/ledger": "workspace:*"
   },
   "devDependencies": {
     "@kg/pipeline": "workspace:*",
