@@ -25,7 +25,17 @@ export interface Settings {
   };
   /** Images, recordings and videos. Off skips media files in folders and uploads. */
   media: { enabled: boolean; language?: string };
-  http: { host: string; port: number };
+  http: {
+    host: string;
+    port: number;
+    /**
+     * KG_ADMIN_TOKEN: the operator token for the admin routes. Unset, a local server on a loopback
+     * address treats requests from this machine as the operator; a central server has no operator.
+     */
+    adminToken?: string;
+    /** KG_PUBLIC_URL: the address people open the server at, for sign-in redirects behind a proxy. */
+    publicUrl?: string;
+  };
   /**
    * "local": one person on their own machine; source permissions are not applied and the server only
    * listens on a loopback address. "central": a shared server; every API key sees only what its
@@ -52,6 +62,23 @@ function vectorBackend(env: Env): Settings["vectors"] {
   const backend = env.KG_VECTOR_BACKEND ?? "store";
   if (backend !== "store" && backend !== "qdrant") throw new ConfigError(`KG_VECTOR_BACKEND must be store or qdrant, got "${backend}"`);
   return { backend, url: env.KG_QDRANT_URL ?? "http://127.0.0.1:6333", ...(env.KG_QDRANT_API_KEY ? { apiKey: env.KG_QDRANT_API_KEY } : {}) };
+}
+
+function adminToken(raw: string): string {
+  // Long enough that guessing is hopeless; the value itself never appears in an error.
+  if (raw.trim().length < 24) throw new ConfigError("KG_ADMIN_TOKEN must be at least 24 characters (try: openssl rand -hex 24)");
+  return raw.trim();
+}
+
+function publicUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new ConfigError(`KG_PUBLIC_URL must be an http(s) address, got "${raw}"`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new ConfigError(`KG_PUBLIC_URL must be an http(s) address, got "${raw}"`);
+  return u.origin;
 }
 
 function serverMode(raw: string | undefined): Settings["mode"] {
@@ -86,7 +113,12 @@ export function loadSettings(env: Env = process.env): Settings {
     },
     // Meetings mix English and Hindi, so the transcriber detects the language unless told otherwise.
     media: { enabled: (env.KG_MEDIA ?? "on") !== "off", ...(env.KG_TRANSCRIBE_LANGUAGE ? { language: env.KG_TRANSCRIBE_LANGUAGE } : {}) },
-    http: { host: env.KG_HTTP_HOST ?? "127.0.0.1", port: num(env, "KG_HTTP_PORT", 8790) },
+    http: {
+      host: env.KG_HTTP_HOST ?? "127.0.0.1",
+      port: num(env, "KG_HTTP_PORT", 8790),
+      ...(env.KG_ADMIN_TOKEN ? { adminToken: adminToken(env.KG_ADMIN_TOKEN) } : {}),
+      ...(env.KG_PUBLIC_URL ? { publicUrl: publicUrl(env.KG_PUBLIC_URL) } : {}),
+    },
     mode: serverMode(env.KG_MODE),
     vectors: vectorBackend(env),
     audit: (env.KG_AUDIT ?? "true") !== "false",

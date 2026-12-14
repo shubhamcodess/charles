@@ -26,3 +26,11 @@ export class InputError extends Error {
     this.name = "InputError";
   }
 }
+
+/** The request is valid but clashes with the current state (an organization that still has projects). */
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConflictError";
+  }
+}

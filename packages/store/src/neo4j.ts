@@ -1,9 +1,11 @@
 import neo4j, { type Driver, type ManagedTransaction, type Session } from "neo4j-driver";
 import {
   FOREVER,
+  cancelledJob,
   isStaleRunningJob,
   newId,
   reclaimedJob,
+  retriedJob,
   tokenize,
   vectorIndexName,
   type ApiKey,
@@ -184,6 +186,9 @@ export class Neo4jStore implements KnowledgeStore {
   listOrganizations() {
     return this.getMany<Organization>("Organization", "true", {});
   }
+  async deleteOrganization(id: string) {
+    await this.run("MATCH (n:Organization {id: $id}) DETACH DELETE n", { id });
+  }
   upsertProject(p: Project) {
     return this.upsert("Project", [p]);
   }
@@ -204,6 +209,9 @@ export class Neo4jStore implements KnowledgeStore {
   }
   async deleteCredential(id: string) {
     await this.run("MATCH (n:Credential {id: $id}) DETACH DELETE n", { id });
+  }
+  listCredentials(projectId: string) {
+    return this.getMany<Credential>("Credential", "n.projectId = $p", { p: projectId });
   }
   putApiKey(k: ApiKey) {
     return this.upsert("ApiKey", [k]);
@@ -589,6 +597,34 @@ export class Neo4jStore implements KnowledgeStore {
   }
   listJobs(projectId: string, states?: Job["state"][]) {
     return this.getMany<Job>("Job", "n.projectId = $p AND ($s IS NULL OR n.state IN $s)", { p: projectId, s: states?.length ? states : null });
+  }
+  getJob(id: string) {
+    return this.getOne<Job>("Job", id);
+  }
+  // Both take the job's write lock before checking its state, like claimJob, so a cancel can never
+  // land on a job a runner claimed in the same moment.
+  async cancelQueuedJob(id: string, at?: Instant) {
+    return this.write(async (tx) => {
+      const r = await tx.run("MATCH (n:Job {id: $id}) SET n._lock = true REMOVE n._lock RETURN n.doc AS doc", { id });
+      const rec = r.records[0];
+      if (!rec) return false;
+      const j = parse<Job>(rec.get("doc"));
+      if (j.state !== "queued") return false;
+      await tx.run("MATCH (n:Job {id: $id}) SET n += $row", { id, row: props("Job", cancelledJob(j, at ?? new Date().toISOString())) });
+      return true;
+    });
+  }
+  async retryJob(id: string, _at?: Instant) {
+    return this.write(async (tx) => {
+      const r = await tx.run("MATCH (n:Job {id: $id}) SET n._lock = true REMOVE n._lock RETURN n.doc AS doc", { id });
+      const rec = r.records[0];
+      if (!rec) return undefined;
+      const j = parse<Job>(rec.get("doc"));
+      if (j.state !== "failed" && j.state !== "cancelled") return undefined;
+      const next = retriedJob(j);
+      await tx.run("MATCH (n:Job {id: $id}) SET n += $row", { id, row: props("Job", next) });
+      return next;
+    });
   }
 
   // --- logs ---------------------------------------------------------------------------

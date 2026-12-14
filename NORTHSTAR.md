@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b are backend and can start; 6c onwards wait for the shared style guide |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) built and green; 6c onwards wait for the shared style guide |
 
 ## 3. Decision ledger
 
@@ -485,6 +485,39 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   No model answers in the UI (D-003). The stack is chosen once for both products, with the style guide.
   (Shubham asked for the plan; status: proposed until he agrees.) Refines D-008.
 
+- **D-088 · 2026-12-14 · One operator token for the admin API; open only to this machine on a local server.**
+  `KG_ADMIN_TOKEN` (at least 24 characters) is the operator's: it alone reaches `/api/v1/admin/...` and it
+  can call any project route by naming the project (`x-kg-project` header or `?project=`); a project key never
+  becomes the operator. Unset, a local server on a loopback address treats a request with no key as the
+  operator only when its `Host` is a loopback name and its `Origin`, when sent, is loopback too, so a web page
+  cannot reach it through DNS rebinding or a cross-site post. A central server without the token has no
+  operator. In central mode the operator manages but reads content as a viewer with no principals, so the
+  token is not a way around source permissions (rule 6). Token compared in constant time over sha256. Secrets
+  stay out of every response: API keys only at creation, the pairing as `{url, hasKey}`, credentials as kind,
+  label and use. Same model as Cerebro's admin token (D-087).
+- **D-089 · 2026-12-14 · Media is served by id with ranges; a browser gets a signed link.** `GET
+  /api/v1/blobs/:id` takes a segment id (its own blob or its artifact's) or an artifact id, checks project
+  and `canSee` (hidden looks like missing), confines the path to the data folder and answers single ranges
+  (206, 416) with a sandbox CSP. A `<video>` cannot send a key header, so `POST /api/v1/blobs/:id/link`
+  returns a link signed with an HMAC secret held only in the process, valid one hour, that opens at the
+  moment's second (`#t=`). The viewer is checked when the link is made; a restart voids every link. Media
+  pipeline code is unchanged.
+- **D-090 · 2026-12-14 · MCP sign-in over HTTP comes back to the API port with a one-time state.** `POST
+  /api/v1/sources/:id/signin` (admin) returns the provider's address; the provider sends the browser to
+  `/api/v1/signin/callback`, a public route that accepts only a random state it issued in the last ten
+  minutes, once. The redirect address is `KG_PUBLIC_URL` or the loopback address the request came in on,
+  never another `Host`. The tokens are stored in the source's encrypted credential exactly as the CLI flow
+  stores them; when the registered redirect differs from the CLI's, the client registration is redone.
+- **D-091 · 2026-12-14 · Ranking, the query log and snapshots over REST; jobs paged.** `GET /api/v1/rank`,
+  `rank/learn` (dry run), `rank/apply` (409 unless recommended), `rank/reset` mirror `kg rank`. `GET
+  /api/v1/queries` (admin) pages the log, drops feature vectors and keeps only result ids the caller may read.
+  Snapshot download and upload are operator-only because a snapshot holds the whole project; a tar of the
+  snapshot folder (plain files only, paths confined, size bounded); not offered on a central server, where
+  the CLI on the server does it. `GET /api/v1/jobs` now returns `{items, total, limit, offset}` newest first
+  with state, kind and source filters; cancel works on queued jobs, retry on failed or cancelled ones
+  (attempts reset, the last error kept in the payload). Every route is described in `GET
+  /api/v1/openapi.json`, and `/api/v1/docs` is a plain page that lists and calls them until 6c.
+
 ## 4. Architecture
 
 ```
@@ -639,7 +672,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface (waits for design references)
 
-Status: planned, not built (D-087). Shubham shares the same style guide as the code graph's UI (Cerebro,
+Status: 6a and 6b built (D-088 to D-091); 6c onwards planned, not built (D-087). Shubham shares the same style guide as the code graph's UI (Cerebro,
 its NORTHSTAR §17k, parts 9a to 9i), so the two products look and work like siblings. Until the style guide
 and the frontend stack are chosen (the same stack as Cerebro's UI), nothing here picks colours, type, a
 component library or a charting library: the visual style of every part is "from the shared style guide
@@ -802,8 +835,8 @@ D-001); whether more than one person signs in in local mode (central mode alread
 
 **Checklist** (tick when the part's done-when passes):
 
-- [ ] 6a Admin API and operator sign-in (backend)
-- [ ] 6b Media, jobs and sign-in API (backend)
+- [x] 6a Admin API and operator sign-in (backend) (D-088)
+- [x] 6b Media, jobs and sign-in API (backend) (D-089 to D-091); a video citation playing from its second is checked in a browser on the Mac
 - [ ] 6c App shell
 - [ ] 6d Organizations, projects, keys and agent setup
 - [ ] 6e Sources, with the three Atlassian routes
@@ -1014,6 +1047,9 @@ must be run once on the MacBook Pro:
   queries) and compare the eval before and after `--apply`; Qdrant with real embeddings on a large
   project (`KG_VECTOR_BACKEND=qdrant`) for latency and recall against the graph store; central mode
   with keys whose principals match real Confluence restrictions and Jira security levels.
+- Phase 6b in a browser: open `/api/v1/docs`, ask for a media link to a meeting moment and check the
+  recording plays from its second; sign in to an Atlassian MCP source through
+  `POST /api/v1/sources/:id/signin` with the real provider.
 
 ## 8. Open questions
 
@@ -1044,3 +1080,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Kafka public corpus importer through the product's connectors, `pnpm import:kafka`; Confluence scopes take extra CQL; estate documents keep absolute times (D-085).
 - 2026-12-14 · Running jobs hold a lease renewed by heartbeat; jobs a killed process left running are queued again under D-082's attempt limit and backoff, or failed past it; Neo4j job writes lock before checking (D-086).
 - 2026-12-14 · Phase 6 planned as parts 6a to 6l mirroring the code graph's UI plan, with the backend gaps the UI needs (D-087).
+- 2026-12-14 · 6a and 6b: operator token and admin routes for organizations, projects, keys, pairing and credentials; OpenAPI document and docs page; media by id with ranges and signed links; jobs paged with cancel and retry, source sync history; MCP sign-in over HTTP; ranking, query log and snapshots over REST (D-088 to D-091).
