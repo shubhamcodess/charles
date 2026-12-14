@@ -56,7 +56,7 @@ export function commitUrl(repoUrl: string, sha: string): string | undefined {
 }
 
 /**
- * A git repository read through Charles-owned bare mirrors (never the user's working copies),
+ * A git repository read through bare mirrors this tool owns (never the user's working copies),
  * cloned with a token from the source's credential, or a local repository path (route "local").
  * Each commit becomes an artifact with its message and diff (for the git chain), and documentation
  * files in the tree (Markdown, ADRs, diagrams-as-code) become documents. Source code itself is not
