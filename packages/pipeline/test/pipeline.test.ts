@@ -188,6 +188,82 @@ describe("job runner", () => {
     expect(jobs.find((j) => j.state === "failed")?.error).toBe("boom");
   });
 
+  it("reclaims a sync left running by a killed process and runs it (D-086)", async () => {
+    const store = new MemoryStore();
+    await store.init();
+    await store.upsertProject({ id: "p1", organizationId: "o1", name: "x", createdAt: now() });
+    await store.upsertSource({ projectId: "p1", id: "s1", kind: "folder", name: "d", route: "local", root: {}, schedule: "manual", createdAt: now() });
+    const source = (await store.getSource("s1"))!;
+    // A first process claims the sync and dies without finishing it.
+    const dead = new JobRunner(store);
+    const queued = (await dead.enqueueSync(source))!;
+    await store.claimJob({ heavyAllowed: true, at: new Date(Date.now() - 10 * 60_000).toISOString() });
+    // While it looks running, no other sync for the source can be queued.
+    expect(await dead.enqueueSync(source)).toBeUndefined();
+
+    const ran: string[] = [];
+    const runner = new JobRunner(store, { lease: { leaseMs: 60_000, retry: { maxAttempts: 3, backoffMs: 0 } } });
+    runner.on("sync-source", async (job) => {
+      ran.push(job.id);
+    });
+    await runner.drain();
+    expect(ran).toEqual([queued.id]);
+    const job = (await store.listJobs("p1")).find((j) => j.id === queued.id)!;
+    expect(job).toMatchObject({ state: "done", attempts: 2 });
+    expect(job.payload["lastError"]).toMatch(/interrupted/);
+    expect(await runner.enqueueSync(source)).toBeDefined();
+  });
+
+  it("never takes a job from a live runner that keeps renewing its lease", async () => {
+    const store = new MemoryStore();
+    await store.init();
+    const lease = { heartbeatMs: 10, leaseMs: 60, retry: { maxAttempts: 3, backoffMs: 0 } };
+    const a = new JobRunner(store, { lease });
+    const b = new JobRunner(store, { lease });
+    const runs: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    a.on("embed", async () => {
+      runs.push("a");
+      await gate;
+    });
+    b.on("embed", async () => {
+      runs.push("b");
+    });
+    const job = await a.enqueue("p1", "embed", {});
+    expect(await a.tick()).toBe(1);
+    // Well past the lease, the other runner keeps looking but finds nothing to take.
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      await b.reclaimStale();
+      await b.tick();
+    }
+    release();
+    await a.drain();
+    expect(runs).toEqual(["a"]);
+    expect((await store.listJobs("p1")).find((j) => j.id === job.id)).toMatchObject({ state: "done", attempts: 1 });
+  });
+
+  it("stops a job whose lease another process took, and its finish changes nothing", async () => {
+    const store = new MemoryStore();
+    await store.init();
+    const runner = new JobRunner(store, { lease: { heartbeatMs: 10, leaseMs: 60_000, retry: { maxAttempts: 3, backoffMs: 60_000 } } });
+    let aborted = false;
+    runner.on("embed", async (_job, signal) => {
+      await new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true }));
+      aborted = signal.aborted;
+    });
+    const job = await runner.enqueue("p1", "embed", {});
+    await runner.tick();
+    // Another process decided this runner was dead (its clock, a long pause) and reclaimed the job.
+    await store.reclaimStaleJobs({ staleBefore: new Date(Date.now() + 60_000).toISOString(), policy: { maxAttempts: 3, backoffMs: 60_000 } });
+    await runner.drain();
+    expect(aborted).toBe(true);
+    const after = (await store.listJobs("p1")).find((j) => j.id === job.id)!;
+    expect(after.state).toBe("queued");
+    expect(after.notBefore).toBeDefined();
+  });
+
   it("dedupes syncs and works out which sources are due", async () => {
     const store = new MemoryStore();
     await store.init();

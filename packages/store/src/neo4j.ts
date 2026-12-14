@@ -1,6 +1,9 @@
 import neo4j, { type Driver, type ManagedTransaction, type Session } from "neo4j-driver";
 import {
   FOREVER,
+  isStaleRunningJob,
+  newId,
+  reclaimedJob,
   tokenize,
   vectorIndexName,
   type ApiKey,
@@ -14,6 +17,7 @@ import {
   type Entity,
   type Instant,
   type Job,
+  type JobRetryPolicy,
   type Link,
   type LinkType,
   type Organization,
@@ -68,7 +72,7 @@ const SCALARS: Partial<Record<Label, string[]>> = {
   Claim: ["segmentId"],
   Verification: ["targetId", "at"],
   Convention: ["repo", "kind", "confirmed", "rejected"],
-  Job: ["state", "priority", "heavy", "kind", "createdAt"],
+  Job: ["state", "priority", "heavy", "kind", "createdAt", "claimId", "heartbeatAt", "notBefore"],
   QueryLog: ["at"],
 };
 
@@ -502,29 +506,86 @@ export class Neo4jStore implements KnowledgeStore {
   enqueueJob(job: Job) {
     return this.upsert("Job", [job]);
   }
-  async claimJob(o: { heavyAllowed: boolean; kinds?: Job["kind"][] }) {
+  // Every job write below takes the node's write lock first (`SET n._lock ... REMOVE n._lock`) and
+  // only then checks state and claim, so two processes can never both claim, finish or reclaim the
+  // same job: the second one re-reads the committed values after the first one's commit.
+  async claimJob(o: { heavyAllowed: boolean; kinds?: Job["kind"][]; at?: Instant }) {
+    const at = o.at ?? new Date().toISOString();
+    // Another process can take the picked job between match and lock; then pick again.
+    for (let tries = 0; tries < 5; tries++) {
+      const claimed = await this.write(async (tx) => {
+        const claimId = newId("claim");
+        const r = await tx.run(
+          `MATCH (n:Job {state: 'queued'}) WHERE (n.notBefore IS NULL OR n.notBefore <= $at)
+             AND ($heavy OR n.heavy = false) AND ($kinds IS NULL OR n.kind IN $kinds)
+           WITH n ORDER BY n.priority ASC, n.createdAt ASC LIMIT 1
+           SET n._lock = true REMOVE n._lock
+           WITH n, n.state = 'queued' AS free
+           FOREACH (_ IN CASE WHEN free THEN [1] ELSE [] END |
+             SET n.state = 'running', n.claimId = $claimId, n.heartbeatAt = $at, n.notBefore = null)
+           RETURN n.doc AS doc, free`,
+          { at, claimId, heavy: o.heavyAllowed, kinds: o.kinds?.length ? o.kinds : null },
+        );
+        const rec = r.records[0];
+        if (!rec) return null;
+        if (!rec.get("free")) return "lost" as const;
+        const { notBefore: _n, ...rest } = parse<Job>(rec.get("doc"));
+        const job: Job = { ...rest, state: "running", startedAt: at, heartbeatAt: at, claimId, attempts: rest.attempts + 1 };
+        await tx.run("MATCH (n:Job {id: $id}) SET n.doc = $doc", { id: job.id, doc: JSON.stringify(job) });
+        return job;
+      });
+      if (claimed === null) return undefined;
+      if (claimed !== "lost") return claimed;
+    }
+    return undefined;
+  }
+  async finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string, claimId?: string) {
     return this.write(async (tx) => {
-      const r = await tx.run(
-        `MATCH (n:Job {state: 'queued'}) WHERE ($heavy OR n.heavy = false) AND ($kinds IS NULL OR n.kind IN $kinds)
-         WITH n ORDER BY n.priority ASC, n.createdAt ASC LIMIT 1
-         SET n.state = 'running' RETURN n.doc AS doc`,
-        { heavy: o.heavyAllowed, kinds: o.kinds?.length ? o.kinds : null },
-      );
+      const r = await tx.run("MATCH (n:Job {id: $id}) SET n._lock = true REMOVE n._lock RETURN n.doc AS doc", { id });
       const rec = r.records[0];
-      if (!rec) return undefined;
-      const job = { ...parse<Job>(rec.get("doc")) };
-      job.state = "running";
-      job.startedAt = new Date().toISOString();
-      job.attempts += 1;
-      await tx.run("MATCH (n:Job {id: $id}) SET n.doc = $doc", { id: job.id, doc: JSON.stringify(job) });
-      return job;
+      if (!rec) return false;
+      const j = parse<Job>(rec.get("doc"));
+      if (claimId !== undefined && (j.claimId !== claimId || j.state !== "running")) return false;
+      const next: Job = { ...j, state, finishedAt: new Date().toISOString(), ...(error ? { error } : {}) };
+      await tx.run("MATCH (n:Job {id: $id}) SET n += $row", { id, row: props("Job", next) });
+      return true;
     });
   }
-  async finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string) {
-    const j = await this.getOne<Job>("Job", id);
-    if (!j) return;
-    const next: Job = { ...j, state, finishedAt: new Date().toISOString(), ...(error ? { error } : {}) };
-    await this.upsert("Job", [next]);
+  async heartbeatJobs(claims: Array<{ id: string; claimId: string }>, at?: Instant) {
+    if (!claims.length) return [];
+    const when = at ?? new Date().toISOString();
+    return this.write(async (tx) => {
+      const r = await tx.run(
+        `UNWIND $claims AS c MATCH (n:Job {id: c.id}) SET n._lock = true REMOVE n._lock
+         WITH n, c WHERE n.state = 'running' AND n.claimId = c.claimId
+         SET n.heartbeatAt = $at RETURN n.doc AS doc`,
+        { claims, at: when },
+      );
+      const rows = r.records.map((rec) => {
+        const job: Job = { ...parse<Job>(rec.get("doc")), heartbeatAt: when };
+        return { id: job.id, doc: JSON.stringify(job) };
+      });
+      if (rows.length) await tx.run("UNWIND $rows AS row MATCH (n:Job {id: row.id}) SET n.doc = row.doc", { rows });
+      return rows.map((x) => x.id);
+    });
+  }
+  async reclaimStaleJobs(o: { staleBefore: Instant; policy: JobRetryPolicy; at?: Instant }) {
+    const at = o.at ?? new Date().toISOString();
+    return this.write(async (tx) => {
+      const r = await tx.run(
+        `MATCH (n:Job {state: 'running'}) WHERE n.heartbeatAt IS NULL OR n.heartbeatAt < $before
+         SET n._lock = true REMOVE n._lock
+         WITH n WHERE n.state = 'running' AND (n.heartbeatAt IS NULL OR n.heartbeatAt < $before)
+         RETURN n.doc AS doc`,
+        { before: o.staleBefore },
+      );
+      const out = r.records
+        .map((rec) => parse<Job>(rec.get("doc")))
+        .filter((j) => isStaleRunningJob(j, o.staleBefore))
+        .map((j) => reclaimedJob(j, o.policy, at));
+      if (out.length) await tx.run("UNWIND $rows AS row MATCH (n:Job {id: row.id}) SET n += row", { rows: out.map((j) => props("Job", j)) });
+      return out;
+    });
   }
   listJobs(projectId: string, states?: Job["state"][]) {
     return this.getMany<Job>("Job", "n.projectId = $p AND ($s IS NULL OR n.state IN $s)", { p: projectId, s: states?.length ? states : null });

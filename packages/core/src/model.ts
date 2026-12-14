@@ -372,6 +372,12 @@ export interface Job {
   finishedAt?: Instant;
   error?: string;
   attempts: number;
+  /** Token of the current claim; a finish or heartbeat carrying an older token is ignored (D-086). */
+  claimId?: string;
+  /** Last sign of life from the process running the job; a lease past it lets another process reclaim the job. */
+  heartbeatAt?: Instant;
+  /** A queued job is not claimed before this time (backoff after a reclaim). */
+  notBefore?: Instant;
 }
 
 /** A logged query, the raw material for evaluation and learning-to-rank. */

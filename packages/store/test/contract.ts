@@ -135,6 +135,77 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect(again.error).toBeUndefined();
     });
 
+    it("takes back running jobs a dead process left behind, and only those (D-086)", async () => {
+      // Claims and leases run on fixed early dates so jobs other tests leave running are never stale here.
+      const at = (m: number) => new Date(Date.parse("2025-02-01T00:00:00.000Z") + m * 60_000).toISOString();
+      const policy = { maxAttempts: 2, backoffMs: 60_000 };
+      const job = (id: string): Job => ({ id, projectId, kind: "relink", priority: 5, heavy: false, state: "queued", payload: { n: 1 }, createdAt: T0, attempts: 0 });
+      const dead = job(newId("job"));
+      const alive = job(newId("job"));
+      await store.enqueueJob(dead);
+      await store.enqueueJob(alive);
+      const c1 = (await store.claimJob({ heavyAllowed: true, kinds: ["relink"], at: at(0) }))!;
+      const c2 = (await store.claimJob({ heavyAllowed: true, kinds: ["relink"], at: at(0) }))!;
+      expect([c1.id, c2.id].sort()).toEqual([dead.id, alive.id].sort());
+      expect(c1.claimId).toBeTruthy();
+      expect(c1.claimId).not.toBe(c2.claimId);
+      expect(c1.heartbeatAt).toBe(at(0));
+      const claimOf = (id: string) => (id === c1.id ? c1 : c2).claimId!;
+
+      // The live process renews its lease; the dead one does not.
+      expect(await store.heartbeatJobs([{ id: alive.id, claimId: claimOf(alive.id) }, { id: dead.id, claimId: "claim_other" }], at(9))).toEqual([alive.id]);
+      const reclaimed = await store.reclaimStaleJobs({ staleBefore: at(5), policy, at: at(10) });
+      expect(reclaimed.map((j) => j.id)).toEqual([dead.id]);
+      const back = (await store.listJobs(projectId)).find((j) => j.id === dead.id)!;
+      expect(back).toMatchObject({ state: "queued", attempts: 1, notBefore: at(11), payload: { n: 1 } });
+      expect(back.payload["lastError"]).toMatch(/interrupted/);
+      expect(back.claimId).toBeUndefined();
+      expect((await store.listJobs(projectId, ["running"])).some((j) => j.id === alive.id)).toBe(true);
+
+      // The old claim can no longer renew or finish the job.
+      expect(await store.heartbeatJobs([{ id: dead.id, claimId: claimOf(dead.id) }], at(10))).toEqual([]);
+      expect(await store.finishJob(dead.id, "done", undefined, claimOf(dead.id))).toBe(false);
+      expect((await store.listJobs(projectId)).find((j) => j.id === dead.id)?.state).toBe("queued");
+
+      // Backoff: not claimable before notBefore.
+      expect(await store.claimJob({ heavyAllowed: true, kinds: ["relink"], at: at(10) })).toBeUndefined();
+      const again = (await store.claimJob({ heavyAllowed: true, kinds: ["relink"], at: at(12) }))!;
+      expect(again).toMatchObject({ id: dead.id, state: "running", attempts: 2 });
+      expect(again.notBefore).toBeUndefined();
+
+      // Past the attempt limit the job is failed, not queued again.
+      expect(await store.heartbeatJobs([{ id: alive.id, claimId: claimOf(alive.id) }], at(19))).toEqual([alive.id]);
+      const gone = await store.reclaimStaleJobs({ staleBefore: at(15), policy, at: at(21) });
+      expect(gone.map((j) => j.id)).toEqual([dead.id]);
+      const [gaveUp] = gone;
+      expect(gaveUp).toMatchObject({ id: dead.id, state: "failed", attempts: 2 });
+      expect(gaveUp?.error).toMatch(/gave up after 2 attempts/);
+      // The live job's own claim still finishes it.
+      expect(await store.finishJob(alive.id, "done", undefined, claimOf(alive.id))).toBe(true);
+      expect((await store.listJobs(projectId, ["done"])).some((j) => j.id === alive.id)).toBe(true);
+    });
+
+    it("hands one queued job to exactly one of several claimers racing for it", async () => {
+      const id = newId("job");
+      await store.enqueueJob({ id, projectId, kind: "relink", priority: 5, heavy: false, state: "queued", payload: {}, createdAt: T0, attempts: 0 });
+      const at = "2025-04-01T00:00:00.000Z";
+      const got = (await Promise.all(Array.from({ length: 6 }, () => store.claimJob({ heavyAllowed: true, kinds: ["relink"], at })))).filter(Boolean);
+      expect(got.map((j) => j!.id)).toEqual([id]);
+      expect((await store.listJobs(projectId)).find((j) => j.id === id)).toMatchObject({ state: "running", attempts: 1 });
+      await store.finishJob(id, "done", undefined, got[0]!.claimId);
+    });
+
+    it("reclaims a running job written before heartbeats existed by its start time", async () => {
+      const id = newId("job");
+      await store.enqueueJob({ id, projectId, kind: "relink", priority: 5, heavy: false, state: "running", payload: {}, createdAt: T0, startedAt: "2025-03-01T00:00:00.000Z", attempts: 1 });
+      const out = await store.reclaimStaleJobs({ staleBefore: "2025-03-01T00:05:00.000Z", policy: { maxAttempts: 3, backoffMs: 0 }, at: "2025-03-01T00:06:00.000Z" });
+      expect(out.map((j) => j.id)).toContain(id);
+      expect((await store.listJobs(projectId)).find((j) => j.id === id)).toMatchObject({ state: "queued", attempts: 1 });
+      const claimed = await store.claimJob({ heavyAllowed: true, kinds: ["relink"], at: "2025-03-01T00:06:00.000Z" });
+      expect(claimed?.id).toBe(id);
+      await store.finishJob(id, "done", undefined, claimed!.claimId);
+    });
+
     it("keeps reviewed conventions when mining replaces candidates", async () => {
       const c = (id: string, rule: string): Convention => ({ id, projectId, repo: "shop", rule, kind: "review", support: 3, total: 3, examples: [], confirmed: false });
       await store.replaceConventions(projectId, "shop", "review", [c("cv1", "Log with the order id"), c("cv2", "Avoid field injection"), c("cv3", "Name tests after behaviour")]);

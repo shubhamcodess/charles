@@ -11,6 +11,7 @@ import type {
   DecisionStatus,
   Entity,
   Instant,
+  JobRetryPolicy,
   Job,
   Link,
   LinkType,
@@ -158,9 +159,24 @@ export interface KnowledgeStore {
 
   // jobs
   enqueueJob(job: Job): Promise<void>;
-  /** Atomically claims the next queued job (lowest priority number, oldest first). */
-  claimJob(options: { heavyAllowed: boolean; kinds?: Job["kind"][] }): Promise<Job | undefined>;
-  finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string): Promise<void>;
+  /**
+   * Atomically claims the next queued job (lowest priority number, oldest first) whose `notBefore`
+   * has passed at `at` (default now). The claimed job gets a fresh `claimId` and `heartbeatAt`.
+   */
+  claimJob(options: { heavyAllowed: boolean; kinds?: Job["kind"][]; at?: Instant }): Promise<Job | undefined>;
+  /**
+   * Ends a job. With `claimId`, only the claim that still holds the job may end it: a claim that was
+   * reclaimed after its lease ran out returns false and changes nothing (D-086).
+   */
+  finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string, claimId?: string): Promise<boolean>;
+  /** Renews the lease of running jobs whose claim still holds. Returns the ids still held. */
+  heartbeatJobs(claims: Array<{ id: string; claimId: string }>, at?: Instant): Promise<string[]>;
+  /**
+   * Atomically takes back running jobs not heard from since `staleBefore` (a killed process) and
+   * applies `reclaimedJob`: queued again with backoff under the attempt limit, failed past it.
+   * A job whose claim heartbeats in between is left alone. Returns the jobs as written.
+   */
+  reclaimStaleJobs(options: { staleBefore: Instant; policy: JobRetryPolicy; at?: Instant }): Promise<Job[]>;
   listJobs(projectId: string, states?: Job["state"][]): Promise<Job[]>;
 
   // logs

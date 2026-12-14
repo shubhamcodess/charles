@@ -1,4 +1,4 @@
-import { newId, now, type Job, type JobKind, type Source } from "@kg/core";
+import { newId, now, type Job, type JobKind, type JobRetryPolicy, type Source } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 
 export const PRIORITY = { interactive: 0, scheduled: 50, backfill: 100 } as const;
@@ -8,10 +8,24 @@ export const HEAVY_KINDS = new Set<JobKind>(["media", "reembed", "verify"]);
 
 export type JobHandler = (job: Job, signal: AbortSignal) => Promise<void>;
 
+/**
+ * Leases on running jobs (D-086). A runner renews its jobs every `heartbeatMs`; a running job not
+ * renewed for `leaseMs` belongs to a dead process and is reclaimed under `retry`, the same attempt
+ * limit and backoff as a failed media job (D-082).
+ */
+export interface JobLeasePolicy {
+  heartbeatMs: number;
+  leaseMs: number;
+  retry: JobRetryPolicy;
+}
+
+export const JOB_LEASE: JobLeasePolicy = { heartbeatMs: 30_000, leaseMs: 3 * 60_000, retry: { maxAttempts: 3, backoffMs: 5 * 60_000 } };
+
 export interface JobRunnerOptions {
   /** Light jobs that may run side by side. Heavy jobs are limited to one regardless. */
   concurrency?: number;
   pollMs?: number;
+  lease?: Partial<JobLeasePolicy>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -25,12 +39,17 @@ export class JobRunner {
   private readonly running = new Map<string, { job: Job; abort: AbortController; done: Promise<void> }>();
   private heavyRunning = 0;
   private timer?: NodeJS.Timeout;
+  private heartbeat?: NodeJS.Timeout;
+  private lastReclaim = 0;
   private stopped = true;
+  private readonly lease: JobLeasePolicy;
 
   constructor(
     private readonly store: KnowledgeStore,
     private readonly opts: JobRunnerOptions = {},
-  ) {}
+  ) {
+    this.lease = { ...JOB_LEASE, ...opts.lease, retry: { ...JOB_LEASE.retry, ...opts.lease?.retry } };
+  }
 
   on(kind: JobKind, handler: JobHandler): this {
     this.handlers.set(kind, handler);
@@ -50,9 +69,35 @@ export class JobRunner {
     return this.enqueue(source.projectId, "sync-source", { sourceId: source.id, full }, priority);
   }
 
+  /**
+   * Take back running jobs whose process stopped renewing them (killed, crashed, laptop shut) so
+   * they cannot block the queue or a source's syncs forever. Jobs a live process still renews are
+   * never touched, so several runners on one store are safe. Returns the jobs as written.
+   */
+  async reclaimStale(at: Date = new Date()): Promise<Job[]> {
+    this.lastReclaim = at.getTime();
+    const staleBefore = new Date(at.getTime() - this.lease.leaseMs).toISOString();
+    const jobs = await this.store.reclaimStaleJobs({ staleBefore, policy: this.lease.retry, at: at.toISOString() });
+    for (const j of jobs) this.opts.log?.(j.state === "queued" ? "job reclaimed" : "job given up", { id: j.id, kind: j.kind, attempts: j.attempts, ...(j.notBefore ? { notBefore: j.notBefore } : {}) });
+    return jobs;
+  }
+
+  /** Renew the lease of every job this runner holds; abort any whose claim another process took. */
+  async renewLeases(at: Date = new Date()): Promise<void> {
+    const claims = [...this.running.values()].flatMap((r) => (r.job.claimId ? [{ id: r.job.id, claimId: r.job.claimId }] : []));
+    if (!claims.length) return;
+    const held = new Set(await this.store.heartbeatJobs(claims, at.toISOString()));
+    for (const c of claims) {
+      if (held.has(c.id)) continue;
+      this.opts.log?.("job lease lost", { id: c.id });
+      this.running.get(c.id)?.abort.abort();
+    }
+  }
+
   /** Claim and start as many jobs as the governor allows. Returns the number started. */
   async tick(): Promise<number> {
     const max = this.opts.concurrency ?? 2;
+    if (Date.now() - this.lastReclaim >= this.lease.heartbeatMs) await this.reclaimStale();
     let started = 0;
     while (this.running.size < max) {
       const job = await this.store.claimJob({ heavyAllowed: this.heavyRunning === 0, kinds: [...this.handlers.keys()] });
@@ -70,18 +115,34 @@ export class JobRunner {
     const done = (async () => {
       try {
         await handler(job, abort.signal);
-        await this.store.finishJob(job.id, abort.signal.aborted ? "cancelled" : "done");
+        await this.store.finishJob(job.id, abort.signal.aborted ? "cancelled" : "done", undefined, job.claimId);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        await this.store.finishJob(job.id, abort.signal.aborted ? "cancelled" : "failed", msg.slice(0, 500));
+        // A claim that was reclaimed changes nothing here: the job already belongs to someone else.
+        await this.store.finishJob(job.id, abort.signal.aborted ? "cancelled" : "failed", msg.slice(0, 500), job.claimId).catch(() => false);
         this.opts.log?.("job failed", { id: job.id, kind: job.kind, error: msg });
       } finally {
         if (job.heavy) this.heavyRunning--;
         this.running.delete(job.id);
+        if (this.running.size === 0) this.stopHeartbeat();
         if (!this.stopped) void this.tick();
       }
     })();
     this.running.set(job.id, { job, abort, done });
+    this.startHeartbeat();
+  }
+
+  private startHeartbeat(): void {
+    if (this.heartbeat) return;
+    this.heartbeat = setInterval(() => {
+      void this.renewLeases().catch((e) => this.opts.log?.("heartbeat failed", { error: String(e) }));
+    }, this.lease.heartbeatMs);
+    this.heartbeat.unref?.();
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
   }
 
   cancel(jobId: string): boolean {
@@ -114,6 +175,7 @@ export class JobRunner {
     if (this.timer) clearTimeout(this.timer);
     for (const r of this.running.values()) r.abort.abort();
     await Promise.allSettled([...this.running.values()].map((r) => r.done));
+    this.stopHeartbeat();
   }
 
   get activeJobs(): Job[] {

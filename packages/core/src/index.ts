@@ -7,3 +7,4 @@ export * from "./authority.js";
 export * from "./errors.js";
 export * from "./vectors.js";
 export * from "./access.js";
+export * from "./jobs.js";

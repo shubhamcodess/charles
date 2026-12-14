@@ -1,5 +1,8 @@
 import {
   FOREVER,
+  isStaleRunningJob,
+  newId,
+  reclaimedJob,
   tokenize,
   type ApiKey,
   type Artifact,
@@ -11,6 +14,7 @@ import {
   type Decision,
   type Entity,
   type Instant,
+  type JobRetryPolicy,
   type Job,
   type Link,
   type LinkType,
@@ -324,22 +328,49 @@ export class MemoryStore implements KnowledgeStore {
   async enqueueJob(job: Job) {
     this.jobs.set(job.id, clone(job));
   }
-  async claimJob(o: { heavyAllowed: boolean; kinds?: Job["kind"][] }) {
+  async claimJob(o: { heavyAllowed: boolean; kinds?: Job["kind"][]; at?: Instant }) {
+    const at = o.at ?? new Date().toISOString();
     const next = [...this.jobs.values()]
-      .filter((j) => j.state === "queued" && (o.heavyAllowed || !j.heavy) && (!o.kinds?.length || o.kinds.includes(j.kind)))
+      .filter((j) => j.state === "queued" && (!j.notBefore || j.notBefore <= at) && (o.heavyAllowed || !j.heavy) && (!o.kinds?.length || o.kinds.includes(j.kind)))
       .sort((a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt))[0];
     if (!next) return undefined;
+    delete next.notBefore;
     next.state = "running";
-    next.startedAt = new Date().toISOString();
+    next.startedAt = at;
+    next.heartbeatAt = at;
+    next.claimId = newId("claim");
     next.attempts += 1;
     return clone(next);
   }
-  async finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string) {
+  async finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string, claimId?: string) {
     const j = this.jobs.get(id);
-    if (!j) return;
+    if (!j) return false;
+    if (claimId !== undefined && (j.claimId !== claimId || j.state !== "running")) return false;
     j.state = state;
     j.finishedAt = new Date().toISOString();
     if (error) j.error = error;
+    return true;
+  }
+  async heartbeatJobs(claims: Array<{ id: string; claimId: string }>, at?: Instant) {
+    const held: string[] = [];
+    for (const c of claims) {
+      const j = this.jobs.get(c.id);
+      if (!j || j.state !== "running" || j.claimId !== c.claimId) continue;
+      j.heartbeatAt = at ?? new Date().toISOString();
+      held.push(c.id);
+    }
+    return held;
+  }
+  async reclaimStaleJobs(o: { staleBefore: Instant; policy: JobRetryPolicy; at?: Instant }) {
+    const at = o.at ?? new Date().toISOString();
+    const out: Job[] = [];
+    for (const j of [...this.jobs.values()]) {
+      if (!isStaleRunningJob(j, o.staleBefore)) continue;
+      const next = reclaimedJob(j, o.policy, at);
+      this.jobs.set(j.id, next);
+      out.push(clone(next));
+    }
+    return out;
   }
   async listJobs(projectId: string, states?: Job["state"][]) {
     return [...this.jobs.values()].filter((j) => j.projectId === projectId && (!states?.length || states.includes(j.state))).map(clone);

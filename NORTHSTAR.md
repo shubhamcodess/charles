@@ -405,7 +405,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   sync already sent, a file that is gone, a file whose bytes are already ingested, and any file whose
   newest job is queued or running. Past the limit the job stays failed (visible with its attempts in
   `ingest_status`) until a full sync sends the file again as a new job. A job left `running` by a
-  killed process is not covered and stays open.
+  killed process was not covered here; D-086 reclaims it by lease.
 - **D-083 · 2026-12-11 · The decisions exit test also reads ten histories written as free prose.**
   `eval/src/decisions-prose.ts` holds ten hand-written histories next to the 30 template chains:
   design pages with context and alternatives, meeting notes, pull requests, ticket comments, commit
@@ -453,6 +453,25 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   API, so those connectors were tested on hand-made responses in each API's shape; the code part
   ran on a 400-commit clone of apache/kafka: 534 documents and 8,693 classes in under a minute,
   ingested by the harness with fakes without errors.
+
+- **D-086 · 2026-12-14 · Running jobs hold a lease; a dead process's jobs are reclaimed.** Before
+  this a job left `running` by a killed process (crash, `kill -9`, laptop shut mid-job) stayed
+  running for ever: D-082 skipped its file, and a `sync-source` job blocked every later sync of its
+  source because `enqueueSync` sees one open. Now every claim gets a `claimId` and a `heartbeatAt`;
+  the `JobRunner` renews the jobs it holds every 30 s (`JOB_LEASE.heartbeatMs`), and when it starts
+  and then at most once per heartbeat interval it calls `reclaimStaleJobs` for running jobs not
+  renewed for 3 minutes (`leaseMs`). A reclaimed job keeps its id and attempt count and moves its
+  reason to `payload.lastError`; the dead claim counts as an attempt, since the job itself may have
+  killed the process (a file that runs the worker out of memory), so it is queued again only under
+  D-082's limits (3 attempts; `notBefore` 5 minutes, doubled per attempt after the first), and past
+  the limit it is failed with the reason. Claims skip a job whose `notBefore` has not come.
+  A job another live process holds is never taken: that process keeps renewing it, and in Neo4j
+  every claim, finish, heartbeat and reclaim takes the node's write lock before reading state and
+  claim token, so two processes can no longer both claim one queued job either. A finish or heartbeat
+  with an old `claimId` changes nothing; a runner whose heartbeat finds its claim gone aborts the
+  handler. Jobs written before this carry no `heartbeatAt` and are judged by `startedAt`. Limits are
+  per `JobRunner` (`lease` option). Not covered: a process whose event loop is blocked for longer
+  than the lease looks dead, and its job may run twice (its own finish is then ignored).
 
 ## 4. Architecture
 
@@ -604,6 +623,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] Learning-to-rank from logged judgments (D-074)
 - [x] Central server mode; per-user source permissions (ACL filtering) (D-075)
 - [x] `VectorStorePort` for Qdrant beyond ~10M segments (D-076); LanceDB adapter left for later
+- [x] Jobs left running by a stopped process reclaimed by lease, several runners safe on one store (D-086)
 
 ### Phase 6 — User interface (waits for design references)
 
@@ -838,3 +858,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Ten free-prose decision histories in the Phase 2 exit test, scored apart from the templates; edited pages in the eval estate; skill and tool say the decision-wording flag is a hint (D-083).
 - 2026-12-11 · Code-graph relation queries checked against the code graph's source and rewritten, `publishes-to` and `consumes-from` added, tested on a Neo4j graph of the same shape; `ANY` routes match every verb (D-084).
 - 2026-12-11 · Kafka public corpus importer through the product's connectors, `pnpm import:kafka`; Confluence scopes take extra CQL; estate documents keep absolute times (D-085).
+- 2026-12-14 · Running jobs hold a lease renewed by heartbeat; jobs a killed process left running are queued again under D-082's attempt limit and backoff, or failed past it; Neo4j job writes lock before checking (D-086).
