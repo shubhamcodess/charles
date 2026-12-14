@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Blocked on design references from Shubham |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b are backend and can start; 6c onwards wait for the shared style guide |
 
 ## 3. Decision ledger
 
@@ -473,6 +473,18 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   per `JobRunner` (`lease` option). Not covered: a process whose event loop is blocked for longer
   than the lease looks dead, and its job may run twice (its own finish is then ignored).
 
+### UI plan
+
+- **D-087 · 2026-12-14 · The UI is planned as parts 6a to 6l, as a sibling of the code graph's UI.**
+  Shubham wants the two products close and relatable and will share one style guide for both, so the
+  plan mirrors Cerebro's step 9 (its NORTHSTAR §17k): backend API parts first (6a admin API and operator
+  sign-in, 6b media, jobs and sign-in), then the same shell, switcher, sign-in pattern and agent setup
+  panel, then the knowledge views. The UI is served by `kg serve` on the API port, in a frontend package
+  with no product name. Code references link to the node's page in Cerebro's UI when the project is
+  paired, by symbol key on the origin of the pairing's MCP URL; the products stay separate apps (D-001).
+  No model answers in the UI (D-003). The stack is chosen once for both products, with the style guide.
+  (Shubham asked for the plan; status: proposed until he agrees.) Refines D-008.
+
 ## 4. Architecture
 
 ```
@@ -627,9 +639,181 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface (waits for design references)
 
-- [ ] Chat and microphone for the interview channel
-- [ ] Source setup with the three Atlassian routes
-- [ ] Ingestion status, decision ledger view, search with citations
+Status: planned, not built (D-087). Shubham shares the same style guide as the code graph's UI (Cerebro,
+its NORTHSTAR §17k, parts 9a to 9i), so the two products look and work like siblings. Until the style guide
+and the frontend stack are chosen (the same stack as Cerebro's UI), nothing here picks colours, type, a
+component library or a charting library: the visual style of every part is "from the shared style guide
+(Shubham)". 6a and 6b are backend work and can start now. Each part is built on its own branch and checked
+on its own, in order.
+
+**What the UI is for:** run the product without the CLI (organizations, projects, keys, sources and their
+three Atlassian routes, syncs), see what an agent sees over MCP (ranked, cited evidence, decision timelines,
+verdicts), and give people a place to tell the project what they know (the interview channel, with a
+microphone). **Not in the UI:** a chat model or assistant answering questions (D-003: the coding agent is the
+agentic part; the interview channel is people posting, not a bot), summaries written by a model (D-002),
+editing segments or the graph, a Cypher console (Neo4j Browser on `:7475` covers raw queries).
+
+**Rules that carry over:** the viewer always comes from the signed-in key and "not readable" looks exactly like
+"not found" (CLAUDE.md rule 6); secrets are never shown back (a credential's value never, an API key once, at
+creation); ingested content is shown as source content, never rendered as live HTML (sanitised, no scripts,
+links shown as links); every citation opens its exact place (heading, page, line, commit, image box, or the
+second of a recording, D-071); nothing is hidden to look tidy (an `insufficient` answer shows what was tried,
+superseded decisions and drifted facts stay visible and marked, long lists page with "N more"); dates are
+absolute and every view that can take `asOf` shows which date it is on; the UI ships inside `kg serve` on the
+API port (`8790` by default) with no extra service.
+
+**Shared with the code graph's UI (Cerebro), so the two feel like one family:**
+- Same shell: the same layout, organization and project switcher, navigation pattern, sign-in screen, and
+  loading, empty and error states, built from the same component kit and style guide. Same names for the same
+  things (Organization, Project, Keys, Agent setup, Jobs).
+- Same sign-in model: an operator token that is open when unset, like Cerebro's admin token (6a); in central
+  mode a person signs in with their own key, whose principals decide what they see.
+- Same agent setup panel: MCP URL and headers for common agents, the key shown once, and the combined skill
+  (`skills/code-and-knowledge/SKILL.md`) offered from both products.
+- Where they meet: when a project is paired with a code-graph project, every code reference (class, method,
+  endpoint, config key, topic, service, file) links to that node's page in Cerebro's UI, opened by symbol key
+  (D-023) on the origin of the pairing's MCP URL (Cerebro serves its UI and `/mcp` on one port). Cerebro's UI
+  can link back to the knowledge view for a node (6k). The two stay separate apps on separate servers (D-001).
+
+#### UI parts, in build order
+
+**6a. Admin API and operator sign-in (backend).** Today organizations, projects, keys, the code-graph
+pairing, snapshots and learned ranking exist only in the CLI; every REST route is scoped to one project's key.
+- Scope: `KG_ADMIN_TOKEN` operator token (open on a loopback host when unset, required otherwise; in central
+  mode required) for `/api/v1/admin/...`: organizations (list, create, delete), projects (list, create,
+  delete, describe), API keys per project (create with scopes and principals, list, revoke; plaintext only in
+  the create response), code-graph pairing (pair, unpair, test the connection; key never returned),
+  credentials per project (list kind, label and use, never the value; delete when unused); project-scoped
+  routes accept the operator token plus a project id as well as a project key; an OpenAPI document for every
+  route (`GET /api/v1/openapi.json`) that the UI's client is generated from.
+- Done when: a project can be set up, keyed and paired with REST alone, each new route has a test, no response
+  or log contains a secret (tested), the OpenAPI document lists every route, `pnpm test` passes.
+
+**6b. Media, jobs and sign-in API (backend).** Today citations to pictures and recordings carry a blob id and
+a `#t=` time, but nothing serves the blob; the job list has no paging, filters or controls; MCP sign-in for
+Atlassian runs only through the CLI's loopback browser flow.
+- Scope: `GET /api/v1/blobs/:id` with range requests (audio and video seek) and keyframe images, checked with
+  `canSee` like the artifact it belongs to; jobs paged and filtered by state, kind and source, with cancel for
+  queued jobs and retry for failed ones, showing attempts, `notBefore` and the lease (D-082, D-086); a source's
+  sync history and last error; MCP SSO sign-in over HTTP (start returns the provider's address, the callback
+  lands on the API port, the refresh token is stored encrypted as today); learned ranking (`rank show`,
+  `learn` as a dry run, `apply`, `reset`); snapshot export (download) and import (upload) with the
+  model-version check; the query log per project (tool, query, time, result ids, helpful and unhelpful) for
+  the feedback view.
+- Done when: a video citation plays from its second in a browser, a failed job can be retried and a queued one
+  cancelled over REST, an Atlassian MCP source can be signed in to without the CLI (tested against a fake
+  OAuth server), each route has a test, `pnpm test` passes.
+
+**6c. App shell.** Needs the shared style guide and the stack first (same as Cerebro's 9b).
+- Scope: frontend package (`packages/web`, no product name in it), built into `kg serve` and served from the
+  API port; sign-in with the operator token or a project key; organization and project switcher; routing;
+  shared loading, empty and error states; API client generated from 6a's OpenAPI; the project's pairing shown
+  in the header with a link to the paired Cerebro project.
+- Done when: `kg serve` serves the UI, sign-in works with and without an operator token and with a project key,
+  a user moves between organizations and projects, the frontend build runs in `pnpm build`.
+
+**6d. Organizations, projects, keys and agent setup.** Mirrors Cerebro's 9c and 9e.
+- Scope: create, list and delete organizations and projects (delete behind a confirmation that names what goes);
+  keys with scopes and, in central mode, principals (plaintext shown once, with copy), list and revoke;
+  pair and unpair the code graph with a connection test; agent setup panel (`kg mcp-config` output, MCP URL and
+  headers, the combined skill); snapshot export and import with the model-version result shown.
+- Done when: a project can be created, keyed, paired and connected to an agent that lists its 13 tools, from the
+  UI alone.
+
+**6e. Sources, with the three Atlassian routes.**
+- Scope: add a source of each kind (git, GitHub, Confluence, Jira, folder, upload, channel) with its roots and
+  schedule; for Confluence and Jira pick the route: REST token (Cloud email plus API token, or Data Center
+  PAT), MCP with SSO sign-in (6b), or export upload (zip of HTML or Word, CSV or XML, with upload progress);
+  switch a source's route without losing what it ingested (D-030); show `partialFields` and the lower authority
+  a partial route gives; GitHub PAT entry with the scopes it needs (D-031); sync now, full resync, remove a
+  source with the counts it removes.
+- Done when: each kind and each Atlassian route can be added, signed in to or uploaded, synced and switched from
+  the UI, using fake servers in tests; no form ever shows a stored secret.
+
+**6f. Ingestion status and jobs.** Mirrors Cerebro's 9d.
+- Scope: project overview (`knowledge_overview`) and per-source status (`ingest_status`: counts by kind and
+  modality, last sync, last error, media queued); job list with live state (`queued`, `running`, `done`,
+  `failed`, `cancelled`), attempts, backoff and lease, cancel and retry (6b); media jobs per file; the
+  resource governor shown (one heavy job at a time, interactive first).
+- Done when: a sync can be started and followed to the end, a failed media file shows its error and can be
+  retried, and each count links to the list it counts.
+
+**6g. Ask and search with citations.**
+- Scope: ask (`ask_context`) and search (`search_knowledge`) with filters (kinds, sources, repos, time,
+  `asOf`); results as cited evidence with the score breakdown (rerank and each prior), `needsVerification`,
+  status and verification state; `insufficient` with what was tried; artifact reader (`read_artifact`:
+  heading, paging, version history with what changed); pictures with the cited box drawn, recordings that
+  play from the cited second with the transcript beside them, diagrams with their labels; helpful and
+  unhelpful marks that send `feedback`.
+- Done when: on the eval synthetic estate every golden question's answer opens at the cited place, and a
+  recording citation plays from its time.
+
+**6h. Decisions and history.**
+- Scope: the decisions timeline (`decisions`) per scope with every version dated, decision wording flagged as a
+  hint (D-081, D-083), recorded decisions and what they supersede; record a decision (statement, rationale,
+  scope, deciders, alternatives, supersedes) on a write key; `history` of a topic as of any date; the change
+  timeline (`changes`: epics and components over time, PR volume per service, counts only, D-073).
+- Done when: on the 30 seeded decision chains the timeline shows every version in order, and moving the date
+  shows the version that held then.
+
+**6i. Interview channel: chat and microphone.**
+- Scope: a conversation view of the project's channel; post text, links and attachments (`/channel/files`
+  then `/channel/posts`); record with the microphone in the browser and post the audio, which is transcribed
+  locally (Whisper, English with some Hindi); mark a post as a decision with its scope; the gap and
+  confirmation questions with answer boxes, where a confirmed answer becomes a decision; every entry shows its
+  author (D-033).
+- Done when: a recorded voice note posts, comes back as a transcript, and is found by ask with a citation to
+  its second; an answered confirmation question appears in the decisions timeline.
+
+**6j. Verification, feedback and ranking.**
+- Scope: claims per segment with their verdicts (`supported`, `contradicted`, `insufficient`) and the commit
+  they were checked at; the drifted and contradicted list; run `verify` for a segment or claim; record a
+  verdict on a write key; the query log with helpful and unhelpful marks; learned ranking weights against the
+  defaults, learn as a dry run with the eval before and after, apply and reset (6b).
+- Done when: on the planted stale facts the drifted list shows each one with the code it was checked against,
+  and a weight change shows its before and after before it is applied.
+
+**6k. Code view and the link with Cerebro.**
+- Scope: `context_for_code` for a code-graph node id, symbol key, or repo and path: everything known about
+  that code, ranked and cited; code references on every page link to the node in Cerebro's UI when the
+  project is paired (and show plain text when not); a stable address for this view by symbol key, so Cerebro's
+  node page can link to it.
+- Done when: on a paired project a code reference in an answer opens the node in Cerebro, and the address for
+  a symbol key opens this view.
+
+**6l. Conventions.**
+- Scope: mined conventions per repository with their counts and examples; mine again; confirm, reject or
+  reword the review-mined candidates, which need a person (D-072); confirmed ones shown as the project's rules.
+- Done when: a mined candidate can be confirmed or rejected and the change shows in the `conventions` tool.
+
+**Order and why:** 6a and 6b first, because every screen after them reads from them and they need no design.
+6c to 6f make the product usable without the CLI (the same order as Cerebro's 9b to 9d). 6g to 6l show the
+knowledge itself and depend most on the design. 6k needs Cerebro's node page (its 9g) to link into.
+
+**Backend gaps the UI needs (all in 6a and 6b):** operator token and admin routes for organizations,
+projects, keys, pairing and credentials; an OpenAPI document; a blob route with range requests; job paging,
+filters, cancel and retry; MCP SSO sign-in over HTTP; REST for learned ranking, snapshots and the query log;
+static serving of the UI in `kg serve`. **Needed on Cerebro's side for 6k:** a UI address that opens a node by
+symbol key (its 9g opens nodes by id; a symbol key is the id without the scan-job prefix).
+
+**Pending input:** the shared style guide and references (Shubham); the frontend stack, chosen once for both
+products; whether the two UIs share a component package or each keeps a copy (they are separate repositories,
+D-001); whether more than one person signs in in local mode (central mode already signs people in by key).
+
+**Checklist** (tick when the part's done-when passes):
+
+- [ ] 6a Admin API and operator sign-in (backend)
+- [ ] 6b Media, jobs and sign-in API (backend)
+- [ ] 6c App shell
+- [ ] 6d Organizations, projects, keys and agent setup
+- [ ] 6e Sources, with the three Atlassian routes
+- [ ] 6f Ingestion status and jobs
+- [ ] 6g Ask and search with citations
+- [ ] 6h Decisions and history
+- [ ] 6i Interview channel: chat and microphone
+- [ ] 6j Verification, feedback and ranking
+- [ ] 6k Code view and the link with Cerebro
+- [ ] 6l Conventions
 
 ## 6. Measurements
 
@@ -835,7 +1019,7 @@ must be run once on the MacBook Pro:
 
 - Is it fine to add a stable `symbolKey` property to code-graph nodes? We work without it by stripping job prefixes.
 - Will people who receive a snapshot have the same Confluence/Jira access? If not, per-user filtering comes before sharing.
-- UI design references (before Phase 6).
+- The shared style guide for both UIs, the frontend stack, and whether the two UIs share a component package (before 6c, D-087).
 
 ## 9. Change log
 
@@ -859,3 +1043,4 @@ must be run once on the MacBook Pro:
 - 2026-12-11 · Code-graph relation queries checked against the code graph's source and rewritten, `publishes-to` and `consumes-from` added, tested on a Neo4j graph of the same shape; `ANY` routes match every verb (D-084).
 - 2026-12-11 · Kafka public corpus importer through the product's connectors, `pnpm import:kafka`; Confluence scopes take extra CQL; estate documents keep absolute times (D-085).
 - 2026-12-14 · Running jobs hold a lease renewed by heartbeat; jobs a killed process left running are queued again under D-082's attempt limit and backoff, or failed past it; Neo4j job writes lock before checking (D-086).
+- 2026-12-14 · Phase 6 planned as parts 6a to 6l mirroring the code graph's UI plan, with the backend gaps the UI needs (D-087).
