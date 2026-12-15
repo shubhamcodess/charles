@@ -293,8 +293,10 @@ export function ledgerRoutes(deps: HttpApiDeps): Route[] {
     // Every recorded decision the caller may read, newest first: what the decisions page opens on before
     // anything is asked, and the names its scope filter offers.
     route("GET", "/api/v1/decisions/recorded", "read", { tag: "Decisions", summary: "Recorded decisions, newest first, with the scopes they cover", query: { scope: "string, comma separated", asOf: "string", limit: "number" } }, async ({ projectId, query, viewer }) => {
-      const asOf = query.get("asOf") ?? undefined;
-      if (asOf && Number.isNaN(Date.parse(asOf))) throw new HttpError(400, "asOf is not a date");
+      const rawAsOf = query.get("asOf") ?? undefined;
+      if (rawAsOf && Number.isNaN(Date.parse(rawAsOf))) throw new HttpError(400, "asOf is not a date");
+      // Compared as instants, so a bare day and a full timestamp both work.
+      const asOf = rawAsOf ? new Date(rawAsOf).toISOString() : undefined;
       const want = new Set(strs(query.get("scope")).map((x) => x.toLowerCase()));
       const limit = Math.min(200, Math.max(1, Number(query.get("limit")) || 100));
       const vis = new VisibilityCheck(store, viewer);
