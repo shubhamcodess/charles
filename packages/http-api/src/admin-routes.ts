@@ -14,6 +14,12 @@ export function adminRoutes(deps: HttpApiDeps): Route[] {
   const project = async (id: string) => publicProject(await admin.project(id));
 
   return [
+    route("GET", "/api/v1/admin/server", "operator", { tag: "Admin", summary: "What this server offers the operator: its mode, snapshots, the connection test and its public address" }, async () => ({
+      mode: deps.operator?.central ? "central" : "local",
+      snapshots: !!deps.snapshots && !deps.operator?.central,
+      codeGraphTest: !!deps.testCodeGraph,
+      ...(deps.publicUrl ? { publicUrl: deps.publicUrl } : {}),
+    })),
     route("GET", "/api/v1/admin/organizations", "operator", { tag: "Admin", summary: "List organizations" }, async () => store.listOrganizations()),
     route("POST", "/api/v1/admin/organizations", "operator", { tag: "Admin", summary: "Create an organization", body: { name: "*string" } }, async ({ body }) =>
       admin.createOrganization(str((await body()).name, "name")!),

@@ -18,7 +18,7 @@ export class ApiError extends Error {
   }
 }
 
-const authHeader = (token: string): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
+export const authHeader = (token: string): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {});
 
 const auth: Middleware = {
   onRequest({ request }) {

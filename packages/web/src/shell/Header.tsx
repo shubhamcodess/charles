@@ -1,6 +1,6 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowRight, ArrowUpRight, BookOpen, Building2, LogOut, Moon, Network, PanelLeft, Search, Server, Sun } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpen, Boxes, Building2, LogOut, Moon, Network, PanelLeft, Search, Server, Sun } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useHealth, useOrganizations, useProjects, useWhoami } from "../api/queries";
@@ -131,6 +131,14 @@ export function Header({ scope, theme, onToggleTheme, onTogglePanel, onSignOut, 
             loading={projects.isLoading}
             options={(projects.data ?? []).map((p) => ({ id: p.id, name: p.name }))}
             onPick={(id) => scope.orgId && nav(projectPath(scope.orgId, id, page))}
+            footer={
+              session.kind === "operator" && scope.orgId ? (
+                <Menu.Item className="opt" onSelect={() => nav(`/o/${encodeURIComponent(scope.orgId!)}/projects`)}>
+                  <Boxes className="i" /> Manage projects
+                  <ArrowRight className="i arrowEnd" aria-hidden />
+                </Menu.Item>
+              ) : undefined
+            }
           />
         </div>
         <Pairing scope={scope} />

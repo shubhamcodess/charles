@@ -10,6 +10,6 @@ export default defineConfig({
   server: {
     port: 5173,
     fs: { allow: ["../.."] },
-    proxy: { "/api": "http://localhost:8790", "/healthz": "http://localhost:8790" },
+    proxy: { "/api": "http://localhost:8790", "/healthz": "http://localhost:8790", "/mcp": "http://localhost:8790" },
   },
 });

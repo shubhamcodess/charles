@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) built and green; 6d onwards in progress |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) built and green; 6e onwards in progress |
 
 ## 3. Decision ledger
 
@@ -532,6 +532,20 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   code graph's UI at the origin of the pairing's MCP URL; opening the paired project directly needs Cerebro to
   open a project by id from an address (asked of Cerebro, like the node address for 6k). No plain text links:
   links to other pages are buttons with an arrow. The sign-in screen has a quiet animated graph behind it.
+- **D-093 · 2026-12-15 · Admin pages: native dialogs, a server-info route, and agent setup that proves the connection.**
+  Dialogs are the browser's own `<dialog>` (focus trap, Escape, backdrop for free) styled to DESIGN.md; a
+  delete names what goes (a project's counts come from `GET /api/v1/admin/projects/:id`) and asks for the
+  project's name to be typed, an organization with projects cannot be deleted until they are gone. Notices are
+  toasts that hide after 5 s; errors stay. `GET /api/v1/admin/server` (operator only) says what the server offers:
+  local or central mode, snapshots, the connection test and its public address, so the UI shows principals only
+  in central mode and snapshots only where the server can make them. A key's plaintext is shown once in the
+  dialog that made it; agent setup can make a read key and fill it into the Claude Code command, `.mcp.json`
+  (the same shape as `kg mcp-config`, with the code graph beside it when paired) and a generic form, and
+  "Check connection" calls `tools/list` over MCP with that key, as the agent will; without a fresh key the
+  snippets name `KG_API_KEY`. The combined skill is shown from `skills/code-and-knowledge/SKILL.md` at build
+  time. Snapshot download goes through the browser with the operator's header; upload shows progress and the
+  import report (records, media, vectors kept and dropped, segments queued for re-embedding). Loading with
+  "replace" deletes the project here first, keys and pairing included; the page says so as soon as it is ticked.
 
 ## 4. Architecture
 
@@ -687,7 +701,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d onwards planned (D-087). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e onwards planned (D-087). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -852,7 +866,7 @@ in by key).
 - [x] 6a Admin API and operator sign-in (backend) (D-088)
 - [x] 6b Media, jobs and sign-in API (backend) (D-089 to D-091); a video citation playing from its second is checked in a browser on the Mac
 - [x] 6c App shell (D-092); checked in the cloud on sample data, still to open on the Mac with real data
-- [ ] 6d Organizations, projects, keys and agent setup
+- [x] 6d Organizations, projects, keys and agent setup (D-093); checked in the cloud on sample data (created, keyed, paired, an agent key listed 13 tools), still to open on the Mac with real data
 - [ ] 6e Sources, with the three Atlassian routes
 - [ ] 6f Ingestion status and jobs
 - [ ] 6g Ask and search with citations
@@ -1096,3 +1110,4 @@ must be run once on the MacBook Pro:
 - 2026-12-14 · Phase 6 planned as parts 6a to 6l mirroring the code graph's UI plan, with the backend gaps the UI needs (D-087).
 - 2026-12-14 · 6a and 6b: operator token and admin routes for organizations, projects, keys, pairing and credentials; OpenAPI document and docs page; media by id with ranges and signed links; jobs paged with cancel and retry, source sync history; MCP sign-in over HTTP; ranking, query log and snapshots over REST (D-088 to D-091).
 - 2026-12-15 · 6c app shell: `packages/web` on the code graph's design system and stack, served by `kg serve` on the API port under a strict script policy; sign-in with the operator token or a project key, organization and project switchers, pairing link, overview and system pages, the rest as named placeholders; `whoami` returns scopes, project and pairing; generated API types with a freshness test (D-092).
+- 2026-12-15 · 6d admin pages: organizations and projects (create, delete with what goes), API keys (scopes, principals in central mode, shown once, revoke), code graph pairing with a connection test, agent setup with snippets and a live MCP tool check, snapshots download and load; `GET /api/v1/admin/server`; dialogs, toasts, tables and copy fields (D-093).
