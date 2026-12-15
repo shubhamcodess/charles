@@ -5,6 +5,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 ::selection{background:var(--selection)}
 :focus-visible{outline:2px solid var(--line-focus);outline-offset:2px}
+/* The app's own mark for model output (AiMark): strokes like any icon, with a lit centre. */
+svg.aiMark .aiNode{fill:currentColor;stroke:none}
+svg.aiMark .aiCore{fill:var(--graph-4);stroke:none}
+.askBox svg.aiMark{width:16px;height:16px;color:var(--text-2)}
 svg.i{width:var(--icon-md);height:var(--icon-md);flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .mono{font-family:var(--font-mono)}
 .label{color:var(--text-3);font:var(--weight-medium) var(--fs-2xs)/1 var(--font-mono);letter-spacing:var(--tracking-label);text-transform:uppercase}
@@ -592,3 +596,52 @@ select.input.sm{width:auto;min-width:160px}
 .picker label .i{width:14px;height:14px;vertical-align:-2px}
 @media (max-width:760px){.pickList small{display:none}.pickList button{min-height:44px}}
 @media (max-width:760px){.jobTbl .errText,.srcList .errText{align-items:flex-start}}
+
+/* ---- Decisions and history (6h) ---- */
+.tabsSeg{margin:0 0 14px;max-width:100%;overflow-x:auto}
+.tabsSeg button{white-space:nowrap}
+.tline{position:relative;display:grid;gap:12px;margin:0;padding:0 0 0 22px;list-style:none}
+.tline::before{content:"";position:absolute;left:6px;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--line)}
+.tlItem{position:relative}
+.tlDot{position:absolute;left:-21px;top:20px;width:12px;height:12px;border-radius:50%;background:var(--surface);box-shadow:inset 0 0 0 2px var(--text-3)}
+.tlItem.recorded .tlDot{box-shadow:inset 0 0 0 2px var(--graph-4);background:color-mix(in srgb,var(--graph-4) 22%,var(--surface))}
+.tlCard,.decCard{display:grid;gap:6px;padding:14px 16px;border-radius:var(--radius-lg);background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+.tlItem.gone .tlCard,.decCard.gone{background:var(--surface-2)}
+.tlItem.gone .tlTitle,.tlItem.gone .tlText,.decCard.gone .decStatement{color:var(--text-2)}
+.tlHead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.tlHead time{font-size:var(--fs-xs);font-weight:var(--weight-semibold);font-variant-numeric:tabular-nums;color:var(--text)}
+.tlKind{color:var(--text-3);font-size:var(--fs-xs)}
+.tlTitle{font-weight:var(--weight-medium);overflow-wrap:anywhere}
+.tlText{margin:0;color:var(--text-2);font-size:var(--fs-sm);white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.tlFoot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:2px}
+.hint{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:var(--radius-xs);box-shadow:inset 0 0 0 1px var(--line);color:var(--text-3);font-size:11.5px;cursor:help}
+.decList{display:grid;gap:10px;margin:0;padding:0 4px 4px;list-style:none}
+.decCard{transition:box-shadow .3s}
+.decCard.flash{box-shadow:0 0 0 2px var(--info),0 0 0 6px var(--info-soft)}
+.decStatement{font-size:var(--fs-md);font-weight:var(--weight-medium);overflow-wrap:anywhere}
+.decFacts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;margin:0;font-size:var(--fs-sm)}
+.decFacts dt{color:var(--text-3)}
+.decFacts dd{margin:0;color:var(--text-2);overflow-wrap:anywhere}
+.chip{display:inline-flex;align-items:center;height:24px;padding:0 9px;border:0;border-radius:999px;background:var(--bar);color:var(--text-2);font:var(--fs-2xs) var(--font-mono);cursor:pointer}
+.chip:hover{background:var(--hover);color:var(--text)}
+.replaceList{max-height:200px}
+.histList li.withIcon{grid-template-columns:auto minmax(0,1fr) auto auto}
+.histIcon{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--radius-sm);background:var(--surface-2);color:var(--text-2)}
+.histIcon .i{width:15px;height:15px}
+.chgList{display:grid;gap:8px;margin:0;padding:0 4px 4px;list-style:none}
+.chgRow{display:grid;gap:10px;padding:14px 16px;border-radius:var(--radius-lg);background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+.chgHead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px}
+.chgHead>b{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:var(--weight-medium)}
+.chgTotals{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--text-3);font-size:var(--fs-xs)}
+.chgTotals b{color:var(--text);font-variant-numeric:tabular-nums}
+.bars{display:flex;align-items:flex-end;gap:3px;height:44px;padding:0 1px;border-bottom:1px solid var(--line)}
+.bar{flex:1;min-width:3px;border-radius:3px 3px 0 0;background:color-mix(in srgb,var(--graph-1) 70%,transparent)}
+.bar:hover{background:var(--graph-1)}
+.chgRecent{padding:0;margin:0}
+.chgOthers{margin:8px 8px 4px}
+@media (max-width:640px){
+  .tline{padding-left:18px}
+  .tlDot{left:-17px}
+  .histList li.withIcon{grid-template-columns:auto minmax(0,1fr) auto}
+  .histList .when{display:none}
+}

@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097); 6h onwards in progress |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098); 6i onwards in progress |
 
 ## 3. Decision ledger
 
@@ -603,6 +603,22 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   so a pasted URL for a public repository still works. Every page was checked at 390 px wide for content
   wider than the screen (none left). The demo answers the pickers with a fake GitHub.
 
+- **D-098 · 2026-12-15 · Decisions page: three views on one page, recorded decisions listed by the server, the date moves the whole page, and the app's own AI mark.**
+  Decisions, the history of a name and changes over time are tabs of one page, kept in the address. With no
+  subject typed, the page lists recorded decisions newest first from a new read route
+  (`GET /decisions/recorded`, filtered by scope and date), each with its scope chips, who decided, what else
+  was considered and links to what it replaces and what replaced it; with a subject, it shows the timeline
+  oldest first, every passage and recorded decision dated, decision wording marked only as a hint, and a
+  replaced passage struck through with a link to its history in the reader. Moving the date answers both as of
+  that day: a decision replaced only later shows as holding then, and a passage replaced later is not struck
+  through. The page never says which version holds now (D-081); it shows dates and what replaced what.
+  Recording a decision (write keys only) takes the statement, why, scope, day, who decided, what else was
+  considered and which standing decisions it replaces. The change timeline shows counts only, per repository,
+  epic or component, weekly or monthly (D-073). When a server has no ledger or verifier, the decision and
+  verify routes answer 501 with a plain message instead of being absent. Model output is marked by the
+  app's own icon, a graph cell with one lit node in the graph colour, in place of a generic sparkle; the
+  same mark is used wherever later parts show what a model wrote or ranked.
+
 ## 4. Architecture
 
 ```
@@ -757,7 +773,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h onwards planned (D-087). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i onwards planned (D-087). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -926,7 +942,7 @@ in by key).
 - [x] 6e Sources, with the three Atlassian routes (D-094); checked in the cloud against fake servers (added each route, signed in through a fake MCP server, uploaded, switched, removed), still to try against real Atlassian on the Mac
 - [x] 6f Ingestion status and jobs (D-095); checked in the cloud with the demo's fake sync (started a sync and followed it to the end, retried a failed media file, followed each count to its list)
 - [x] 6g Ask and search with citations (D-096); checked in the cloud with the demo (golden questions opened at their citations, a recording played from the cited moment, a picture region marked, an edited page's diff)
-- [ ] 6h Decisions and history
+- [x] 6h Decisions and history (D-098); checked in the cloud on 8 seeded chains and 5 recorded decisions in the demo (timeline in order, moving the date restores the decision that held then, a replacement recorded through the dialog), still to see on the Mac with real data
 - [ ] 6i Interview channel: chat and microphone
 - [ ] 6j Verification, feedback and ranking
 - [ ] 6k Code view and the link with Cerebro
@@ -1171,3 +1187,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · 6f status and jobs: jobs page with state tabs and counts, kind and source filters, live refresh, cancel and retry, a job's detail (priority, lease, last sign of life, why it failed); a page per source with live sync, history, media work and counts that open their lists; an items list with search; `GET /artifacts`, `GET /sources/:id/status`, job counts (D-095).
 - 2026-12-15 · 6g ask and search: cited evidence with why-it-ranks and feedback marks, strict-filter search with paging, an artifact reader that opens at the citation (recordings from the moment, picture regions, earlier versions as a diff); filter whitelist and checks on ask and search, sources kept on widening, feedback scoped to the project (D-096).
 - 2026-12-15 · Review feedback: grid sign-in background fading out at the bottom, errors as a headline with an eye that shows the parsed details, repository and branch pickers from a GitHub token, every page checked at phone width (D-097).
+- 2026-12-15 · 6h Decisions and history: recorded list, timeline and history as of a date, record a decision with what it replaces, change counts over time; the app's own AI mark replaces the sparkle (D-098).

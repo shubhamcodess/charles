@@ -504,3 +504,54 @@ describe("GitHub repository and branch pickers", () => {
     expect((await call("POST", "/api/v1/sources/github/repos", { key: adminKey, body: {} })).status).toBe(400);
   });
 });
+
+describe("recorded decisions list", () => {
+  let s: TestServer;
+  let call: ReturnType<typeof caller>;
+  let key: string;
+  beforeAll(async () => {
+    s = await startServer();
+    call = caller(s.base);
+    const org = await s.admin.createOrganization("Org");
+    const p = await s.admin.createProject(org.id, "Shop");
+    key = (await s.admin.createApiKey(p.id, "writer", ["write"])).key;
+  });
+  afterAll(() => s.close());
+
+  it("lists decisions newest first with their scopes, and shows what held as of a date", async () => {
+    const first = await call("POST", "/api/v1/decisions", { key, body: { statement: "The outbox relay retries three times.", scope: ["OutboxRelay"], decidedAt: "2026-09-01T00:00:00.000Z" } });
+    expect(first.status).toBe(200);
+    const second = await call("POST", "/api/v1/decisions", { key, body: { statement: "The outbox relay backs off for an hour.", scope: ["OutboxRelay"], decidedAt: "2026-11-01T00:00:00.000Z", supersedes: [first.json.decision.id] } });
+    await call("POST", "/api/v1/decisions", { key, body: { statement: "Refunds over 500 euros need a finance approver.", scope: ["RefundService"], decidedAt: "2026-10-01T00:00:00.000Z" } });
+    const all = await call("GET", "/api/v1/decisions/recorded", { key });
+    expect(all.json.total).toBe(3);
+    expect(all.json.items.map((d: { statement: string }) => d.statement)).toEqual([
+      "The outbox relay backs off for an hour.", "Refunds over 500 euros need a finance approver.", "The outbox relay retries three times.",
+    ]);
+    expect(all.json.items[0].supersedes).toEqual([first.json.decision.id]);
+    expect(all.json.items[2]).toMatchObject({ status: "superseded", supersededBy: second.json.decision.id });
+    expect(all.json.scopes).toEqual([{ name: "OutboxRelay", count: 2 }, { name: "RefundService", count: 1 }]);
+    const scoped = await call("GET", "/api/v1/decisions/recorded?scope=outboxrelay", { key });
+    expect(scoped.json.total).toBe(2);
+    // On Oct 15 the first decision still held: the one that replaced it came later.
+    const then = await call("GET", "/api/v1/decisions/recorded?asOf=2026-10-15", { key });
+    expect(then.json.items.map((d: { statement: string }) => d.statement)).toEqual(["Refunds over 500 euros need a finance approver.", "The outbox relay retries three times."]);
+    expect(then.json.items[1].status).toBe("accepted");
+    expect(then.json.items[1].supersededBy).toBeUndefined();
+    expect((await call("GET", "/api/v1/decisions/recorded?asOf=soon", { key })).status).toBe(400);
+  });
+
+  it("answers 501, not 404, on a server without the ledger or the verifier", async () => {
+    const bare = await startServer({ ledger: undefined, verifier: undefined });
+    try {
+      const org = await bare.admin.createOrganization("Org");
+      const p = await bare.admin.createProject(org.id, "Shop");
+      const k = (await bare.admin.createApiKey(p.id, "writer", ["write"])).key;
+      const c = caller(bare.base);
+      expect((await c("GET", "/api/v1/decisions?query=retries", { key: k })).status).toBe(501);
+      expect((await c("POST", "/api/v1/verify", { key: k, body: { id: "seg_x" } })).status).toBe(501);
+    } finally {
+      await bare.close();
+    }
+  });
+});

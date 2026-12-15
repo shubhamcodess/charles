@@ -33,6 +33,7 @@
   "devDependencies": {
     "@kg/admin": "workspace:*",
     "@kg/config": "workspace:*",
+    "@kg/connectors": "workspace:*",
     "@kg/core": "workspace:*",
     "@kg/eval": "workspace:*",
     "@kg/http-api": "workspace:*",
