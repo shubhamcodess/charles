@@ -258,6 +258,11 @@ describe("HTTP API", () => {
     const ok = await call("POST", "/api/v1/conventions/cnv_r1/review", writeKey, { verdict: "confirm", author: "ana", rule: "Log the order id in every payment log line." });
     expect(ok.status).toBe(200);
     expect(ok.json).toMatchObject({ confirmed: true, reviewedBy: "ana", rule: "Log the order id in every payment log line." });
+    expect((await call("POST", "/api/v1/conventions/cnv_r1/review", writeKey, { verdict: "reject", rule: "other words" })).status).toBe(400);
+    expect((await call("POST", "/api/v1/conventions/cnv_r1/review", writeKey, { verdict: "reopen" })).json).toMatchObject({ confirmed: false, rejected: false });
+    await kgStore.replaceConventions(shopId, "shop", "commit", [{ id: "cnv_c1", projectId: shopId, repo: "shop", kind: "commit", rule: "Commit titles are 72 characters or fewer.", support: 9, total: 10, examples: [], confirmed: false }]);
+    expect((await call("POST", "/api/v1/conventions/cnv_c1/review", writeKey, { verdict: "confirm" })).status).toBe(400);
+    expect((await call("POST", "/api/v1/conventions/cnv_c1/review", writeKey, { verdict: "reject" })).json).toMatchObject({ rejected: true });
     expect((await call("POST", "/api/v1/conventions/mine", writeKey)).status).toBe(501);
     expect((await call("GET", "/api/v1/changes?by=team", readKey)).status).toBe(400);
     expect((await call("GET", "/api/v1/changes?from=yesterday", readKey)).status).toBe(400);

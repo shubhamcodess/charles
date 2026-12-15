@@ -11,8 +11,6 @@ export interface NavItem {
   scope: "project" | "admin";
   /** Only the operator can use it; hidden for a project key. */
   operator?: boolean;
-  /** Which NORTHSTAR part builds the page; undefined when it is built. */
-  part?: string;
   summary: string;
 }
 
@@ -38,7 +36,7 @@ export const NAV: NavGroup[] = [
       { page: "channel", label: "Interview", icon: MessagesSquare, scope: "project", summary: "Tell the project what you know: post notes, files and voice notes, and answer its questions." },
       { page: "verification", label: "Verification", icon: CheckCheck, scope: "project", summary: "What the pages say about the code, checked against the latest scan: what is out of date and why." },
       { page: "code", label: "Code view", icon: Code2, scope: "project", summary: "Everything the project knows about a piece of code, with its node in the code graph one click away." },
-      { page: "conventions", label: "Conventions", icon: Ruler, scope: "project", part: "6l", summary: "Mined conventions per repository; confirm, reject or reword the candidates." },
+      { page: "conventions", label: "Conventions", icon: Ruler, scope: "project", summary: "Commit and review rules mined from each repository, with the review rules a person confirmed." },
     ],
   },
   {
@@ -60,9 +58,6 @@ export const NAV: NavGroup[] = [
     ],
   },
 ];
-
-export const ALL_ITEMS = NAV.flatMap((g) => g.items);
-export const findItem = (scope: NavItem["scope"], page?: string) => ALL_ITEMS.find((i) => i.scope === scope && i.page === page);
 
 /** The navigation a caller sees: operator-only pages are left out for a project key, and empty groups with them. */
 export function navFor(operator: boolean): NavGroup[] {

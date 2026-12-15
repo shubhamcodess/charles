@@ -2026,7 +2026,7 @@
     "/api/v1/conventions/{id}/review": {
       "post": {
         "operationId": "postApiV1ConventionsIdReview",
-        "summary": "Confirm or reject a convention (people only)",
+        "summary": "Confirm, reject or reopen a convention (people only)",
         "description": "A project key with write scope, or the operator naming the project.",
         "tags": [
           "Conventions"
@@ -2086,10 +2086,11 @@
                 "properties": {
                   "verdict": {
                     "type": "string",
-                    "description": "confirm|reject"
+                    "description": "confirm|reject|reopen"
                   },
                   "rule": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "new wording when confirming"
                   },
                   "author": {
                     "type": "string"

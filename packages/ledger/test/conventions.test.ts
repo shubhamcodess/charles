@@ -77,5 +77,22 @@ describe("review conventions", () => {
     const confirmed = await reviewConvention(store, "p1", cand!.id, "confirm", "ben", "Inject dependencies through the constructor, not fields.");
     expect(confirmed).toMatchObject({ confirmed: true, rejected: false, rule: "Inject dependencies through the constructor, not fields." });
     await expect(reviewConvention(store, "p1", "cnv_missing", "confirm", "ben")).rejects.toThrow(/not found/);
+
+    // A verdict given by mistake can be reopened; it is then a candidate again and mining can replace it.
+    await expect(reviewConvention(store, "p1", cand!.id, "reopen", "ben", "new words")).rejects.toThrow(/only a confirmed rule/);
+    await expect(reviewConvention(store, "p1", cand!.id, "confirm", "ben", "x".repeat(301))).rejects.toThrow(/300 characters/);
+    const reopened = await reviewConvention(store, "p1", cand!.id, "reopen", "ben");
+    expect(reopened).toMatchObject({ confirmed: false, rejected: false });
+    await mineConventions(store, "p1", embedder, { similarity: 0.6 });
+    expect((await store.listConventions("p1", "shop"))[0]).toMatchObject({ id: cand!.id, confirmed: false });
+  });
+
+  it("lets a commit rule be rejected or reopened, never confirmed", async () => {
+    const store = new MemoryStore();
+    await store.init();
+    await store.replaceConventions("p1", "shop", "commit", [{ id: "cnv_c1", projectId: "p1", repo: "shop", kind: "commit", rule: "Commit titles are 72 characters or fewer.", support: 9, total: 10, examples: [], confirmed: false }]);
+    await expect(reviewConvention(store, "p1", "cnv_c1", "confirm", "ana")).rejects.toThrow(/counted from history/);
+    expect(await reviewConvention(store, "p1", "cnv_c1", "reject", "ana")).toMatchObject({ rejected: true });
+    expect(await reviewConvention(store, "p1", "cnv_c1", "reopen", "ana")).toMatchObject({ rejected: false, confirmed: false });
   });
 });

@@ -44,7 +44,7 @@ pnpm bench                   # laptop benchmark (see NORTHSTAR §5 Phase 0)
 pnpm import:kafka            # build eval/corpora/kafka from Kafka's code, KIPs, Jira and PRs (D-085)
 docker compose up -d neo4j   # own Neo4j on bolt://localhost:7688
 docker compose --profile qdrant up -d qdrant   # optional vector store (KG_VECTOR_BACKEND=qdrant)
-pnpm cli -- conventions mine|list|confirm|reject <project> ...   # mined rules; review rules need a person
+pnpm cli -- conventions mine|list|confirm|reject|reopen <project> ...   # mined rules; review rules need a person
 pnpm cli -- changes <project> --by epic --bucket month             # change timeline (counts only)
 pnpm cli -- rank learn <project> [--apply] | rank show | rank reset  # learned ranking weights
 ```

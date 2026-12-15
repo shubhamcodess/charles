@@ -1,3 +1,4 @@
+import type { Convention } from "../lib/conventions";
 import type { CodeMention } from "../lib/code";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api, ApiError, projectHeader, unwrap, type Health, type Job, type JobState, type KnowledgeOverview, type Organization, type Paged, type Project, type WhoAmI } from "./client";
@@ -520,4 +521,13 @@ export const useCodeSymbols = (projectId: string | undefined, f: { q: string; re
     enabled: !!projectId,
     placeholderData: (prev) => prev,
     queryFn: () => unwrap<CodeSymbolPage>(api.GET("/api/v1/code/symbols", { params: { ...projectHeader(projectId!), query: q({ q: f.q.trim() || undefined, repo: f.repo, kind: f.kind, limit: 30, offset: f.offset || undefined }) } } as never)),
+  });
+
+// ---- Conventions (6l) ----
+
+export const useConventions = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ["conventions", projectId],
+    enabled: !!projectId,
+    queryFn: () => unwrap<Convention[]>(api.GET("/api/v1/conventions", { params: projectHeader(projectId!) } as never)),
   });

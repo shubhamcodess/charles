@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099) and 6j (verification and ranking, D-100) and 6k (code view, D-101); 6l in progress |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099) and 6j (verification and ranking, D-100) and 6k (code view, D-101) and 6l (conventions, D-102): all of Phase 6 built; checking it on the Mac next |
 
 ## 3. Decision ledger
 
@@ -277,7 +277,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   shown with its count and examples. Review rules come from clustering the opening comment of review
   threads (cosine 0.8 to the cluster centre, at least 3 distinct pull requests); the wording is the
   most typical comment, quoted. They stay candidates until a person confirms or rejects them with
-  `kg conventions confirm|reject` or `POST /api/v1/conventions/:id/review`, never through MCP.
+  `kg conventions confirm|reject|reopen` or `POST /api/v1/conventions/:id/review`, never through MCP.
   Reviewed rules survive re-mining, and a new cluster close to a reviewed rule is not offered again.
   Mining runs as a `conventions` job after a git or GitHub sync that added segments, or on
   `kg conventions mine`. The MCP `conventions` tool labels rules counted, candidate or confirmed and
@@ -665,6 +665,21 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   key>&project=<project id>` (or `codeProject=<code-graph project id>`, matched against the pairing), which
   goes to the project's code view, so the code graph's node page can link back here.
 
+- **D-102 · 2026-12-15 · Conventions page: a person confirms, rewords, rejects or reopens, per repository.**
+  The page lists every mined convention, filtered by repository, in three groups: review rules waiting for a
+  person (the reviewers' own words, how many pull requests asked, and examples with the pull request and
+  reviewer), the project's rules (confirmed review rules and counted commit rules with their share of
+  commits), and, folded away, what a person said is not a rule. A waiting rule can be confirmed in the
+  reviewers' words or reworded first (at most 300 characters), or rejected. A verdict given by mistake can be
+  reopened (`verdict: "reopen"` on `POST /conventions/:id/review`, and `kg conventions reopen`), which makes
+  it a candidate again that mining may replace. Commit rules are counted from history, so they can be rejected
+  or reopened but not confirmed or reworded (400): a reviewed rule is never re-mined, so its count would stop
+  following the history. Mining no longer counts a rule a person already reviewed as new, so "mine again"
+  reports only what is new. Nothing here carries the AI mark (D-098): commit rules are counts and review
+  rules quote reviewers; the embedding model only groups similar comments. Every page in the navigation is
+  now built, so the placeholder page is gone and an unknown page is "not found". The demo mines two
+  repositories with different habits (ticket key first; Conventional Commits) and recurring review asks.
+
 ## 4. Architecture
 
 ```
@@ -819,7 +834,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l planned (D-087). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l built (D-102). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -994,7 +1009,7 @@ in by key).
 - [x] 6i Interview channel: chat and microphone (D-099); checked in the cloud on the demo channel (a voice note plays and seeks, a fake-microphone recording posts and comes back with a transcript, ask cites the seeded note at 0:00 to 1:14, answered gap and confirmation questions appear in the decisions list), still to see on the Mac with a real microphone and Whisper
 - [x] 6j Verification, feedback and ranking (D-100); checked in the cloud on the demo (six planted stale passages each show the commit they were checked at and why, check again and a person's verdict show on the card, a learn dry run shows before and after and the change per weight, apply and reset work), still to see on the Mac
 - [x] 6k Code view and the link with Cerebro (D-101); checked in the cloud on the demo (finding code by name, the view with its ranked evidence and history, code references in answers and verification linking to the node address, the stable address landing on the view, a removed symbol struck through), still to see on the Mac, and the node page itself is Cerebro's 9g
-- [ ] 6l Conventions
+- [x] 6l Conventions (D-102); checked in the cloud on the demo (two repositories mined, a candidate confirmed, one reworded, one rejected and the change shown by the `conventions` tool and the API, mine again keeps every verdict), still to see on the Mac
 
 ## 6. Measurements
 
@@ -1239,3 +1254,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · 6i Interview channel: conversation from `GET /channel/posts`, recordings stored and played with transcript seek, composer with files, links, microphone and decision marking, questions answered beside it; the AI mark is now the one shared with Cerebro (D-098, D-099).
 - 2026-12-15 · 6j Verification, feedback and ranking: `GET /verification` with out of date, matches and can't-check tabs, claims with their verdicts, evidence and the commit checked at, check again and a person's verdict; ranking weights against the defaults, learn as a dry run, apply and reset, the query log with marks; the verifier names a removed method (D-100).
 - 2026-12-15 · 6k Code view: `GET /code` and `GET /code/symbols`, code mentioned by each evidence item and claim, code references linking to the node in the paired code graph by symbol key, a stable address for the view; `context_for_code` checks its target (D-101).
+- 2026-12-15 · 6l Conventions: per-repository page to confirm, reword, reject or reopen mined rules; `reopen` verdict; commit rules can't be confirmed or reworded; mining reports only new rules; placeholder page removed (D-102).

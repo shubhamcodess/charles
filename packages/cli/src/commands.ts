@@ -57,7 +57,7 @@ Decisions and the channel
   kg rank show <projectId> | kg rank reset <projectId>
   kg conventions mine <projectId>                count commit rules and cluster review comments
   kg conventions list <projectId> [--repo <repo>]
-  kg conventions confirm|reject <projectId> <cnv_...> --author <name> [--rule "<better wording>"]
+  kg conventions confirm|reject|reopen <projectId> <cnv_...> --author <name> [--rule "<better wording>"]
   kg channel post <projectId> --author <name> ["<text>"] [--link url ...] [--file path ...] [--audio path] [--decision]
   kg channel questions <projectId>
   kg channel answer <projectId> <questionId> --author <name> "<answer>"
@@ -397,7 +397,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
     case "conventions": {
       const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { repo: { type: "string" }, author: { type: "string" }, rule: { type: "string" } } });
       const projectId = positionals[0];
-      if (!projectId) throw new Error("usage: kg conventions mine|list|confirm|reject <projectId> ...");
+      if (!projectId) throw new Error("usage: kg conventions mine|list|confirm|reject|reopen <projectId> ...");
       if (sub === "mine") {
         const r = await rt.mineConventions(projectId);
         if (!r.repos.length) io.out("No repositories with commits or review threads yet.");
@@ -409,20 +409,20 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
         const cs = await store.listConventions(projectId, values.repo);
         if (!cs.length) io.out("(none)");
         for (const c of cs) {
-          const state = c.kind === "commit" ? "counted" : c.confirmed ? "confirmed" : c.rejected ? "rejected" : "candidate";
+          const state = c.rejected ? "rejected" : c.kind === "commit" ? "counted" : c.confirmed ? "confirmed" : "candidate";
           io.out(`${c.id}  ${c.repo ?? "-"}  ${c.kind} ${state}  ${c.support}/${c.total}  ${c.rule}`);
         }
         return 0;
       }
-      if (sub === "confirm" || sub === "reject") {
+      if (sub === "confirm" || sub === "reject" || sub === "reopen") {
         const id = positionals[1];
         if (!id || !values.author) throw new Error(`usage: kg conventions ${sub} <projectId> <cnv_...> --author <name>`);
         const c = await reviewConvention(store, projectId, id, sub, values.author, values.rule);
         rt.ranker.invalidate(projectId);
-        io.out(`${c.id} ${sub === "confirm" ? "confirmed" : "rejected"}: ${c.rule}`);
+        io.out(`${c.id} ${sub === "confirm" ? "confirmed" : sub === "reject" ? "rejected" : "reopened"}: ${c.rule}`);
         return 0;
       }
-      throw new Error("usage: kg conventions mine|list|confirm|reject <projectId> ...");
+      throw new Error("usage: kg conventions mine|list|confirm|reject|reopen <projectId> ...");
     }
     case "snapshot": {
       const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: "string" }, org: { type: "string" }, replace: { type: "boolean" } } });

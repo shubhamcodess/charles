@@ -462,10 +462,10 @@ export function ledgerRoutes(deps: HttpApiDeps): Route[] {
       return r;
     }),
     // Only a person confirms or rejects a convention, so this is REST and CLI only, never an MCP tool.
-    route("POST", "/api/v1/conventions/:id/review", "write", { tag: "Conventions", summary: "Confirm or reject a convention (people only)", body: { verdict: "*string, confirm|reject", rule: "string", author: "string" } }, async ({ projectId, keyName, params, body }) => {
+    route("POST", "/api/v1/conventions/:id/review", "write", { tag: "Conventions", summary: "Confirm, reject or reopen a convention (people only)", body: { verdict: "*string, confirm|reject|reopen", rule: "string, new wording when confirming", author: "string" } }, async ({ projectId, keyName, params, body }) => {
       const b = await body();
       const verdict = str(b.verdict, "verdict")!;
-      if (verdict !== "confirm" && verdict !== "reject") throw new HttpError(400, "verdict must be confirm or reject");
+      if (verdict !== "confirm" && verdict !== "reject" && verdict !== "reopen") throw new HttpError(400, "verdict must be confirm, reject or reopen");
       return reviewConvention(store, projectId, params.id!, verdict, str(b.author, "author", false) ?? keyName, b.rule ? str(b.rule, "rule")! : undefined);
     }),
     route("POST", "/api/v1/links", "write", { tag: "Decisions", summary: "Record a link a person made", body: { from: "*string", to: "*string", note: "string", author: "string" } }, async ({ projectId, keyName, body }) => {
