@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) built and green; 6c onwards wait for the shared style guide |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) built and green; 6d onwards in progress |
 
 ## 3. Decision ledger
 
@@ -517,6 +517,21 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   with state, kind and source filters; cancel works on queued jobs, retry on failed or cancelled ones
   (attempts reset, the last error kept in the payload). Every route is described in `GET
   /api/v1/openapi.json`, and `/api/v1/docs` is a plain page that lists and calls them until 6c.
+- **D-092 · 2026-12-15 · The UI uses the code graph's design system and stack unchanged, served by `kg serve`.**
+  `design/` (DESIGN.md, tokens) is a copy of Cerebro's, kept identical so the two products look alike; the app
+  is `packages/web` with Cerebro's stack (React 19, Vite, React Router, TanStack Query, Radix menus and
+  tooltips, lucide icons, self-hosted Inter and JetBrains Mono) and its shell (header, collapsible rail, `[`
+  toggles the panel, a drawer on phones). The API client's types are generated from the OpenAPI document
+  (`pnpm --filter @kg/web gen:api`); a test fails when the committed copy is out of date. `kg serve` serves the
+  built app on the API port for every path outside `/api`, `/mcp` and `/healthz`, under a policy that allows
+  only the app's own scripts (no inline scripts; the theme is set by a small file before paint); a missing
+  file is a 404, never the app; `/` still goes to the API docs when the app is not built. Sign-in takes the
+  operator token or a project key, kept for the browser tab only; an open local server needs neither.
+  `whoami` now also returns the caller's scopes, the project with its organization's name, and the pairing's
+  URL (never its key), so the header can show the project and link the paired code graph. That link opens the
+  code graph's UI at the origin of the pairing's MCP URL; opening the paired project directly needs Cerebro to
+  open a project by id from an address (asked of Cerebro, like the node address for 6k). No plain text links:
+  links to other pages are buttons with an arrow. The sign-in screen has a quiet animated graph behind it.
 
 ## 4. Architecture
 
@@ -670,14 +685,12 @@ cannot be completed in the cloud build environment; their code paths are built a
 - [x] `VectorStorePort` for Qdrant beyond ~10M segments (D-076); LanceDB adapter left for later
 - [x] Jobs left running by a stopped process reclaimed by lease, several runners safe on one store (D-086)
 
-### Phase 6 — User interface (waits for design references)
+### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c onwards planned, not built (D-087). Shubham shares the same style guide as the code graph's UI (Cerebro,
-its NORTHSTAR §17k, parts 9a to 9i), so the two products look and work like siblings. Until the style guide
-and the frontend stack are chosen (the same stack as Cerebro's UI), nothing here picks colours, type, a
-component library or a charting library: the visual style of every part is "from the shared style guide
-(Shubham)". 6a and 6b are backend work and can start now. Each part is built on its own branch and checked
-on its own, in order.
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d onwards planned (D-087). The UI uses the code
+graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
+siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
+own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
 
 **What the UI is for:** run the product without the CLI (organizations, projects, keys, sources and their
 three Atlassian routes, syncs), see what an agent sees over MCP (ranked, cited evidence, decision timelines,
@@ -737,7 +750,7 @@ Atlassian runs only through the CLI's loopback browser flow.
   cancelled over REST, an Atlassian MCP source can be signed in to without the CLI (tested against a fake
   OAuth server), each route has a test, `pnpm test` passes.
 
-**6c. App shell.** Needs the shared style guide and the stack first (same as Cerebro's 9b).
+**6c. App shell.** Same as Cerebro's 9b (D-092).
 - Scope: frontend package (`packages/web`, no product name in it), built into `kg serve` and served from the
   API port; sign-in with the operator token or a project key; organization and project switcher; routing;
   shared loading, empty and error states; API client generated from 6a's OpenAPI; the project's pairing shown
@@ -826,18 +839,19 @@ knowledge itself and depend most on the design. 6k needs Cerebro's node page (it
 **Backend gaps the UI needs (all in 6a and 6b):** operator token and admin routes for organizations,
 projects, keys, pairing and credentials; an OpenAPI document; a blob route with range requests; job paging,
 filters, cancel and retry; MCP SSO sign-in over HTTP; REST for learned ranking, snapshots and the query log;
-static serving of the UI in `kg serve`. **Needed on Cerebro's side for 6k:** a UI address that opens a node by
+static serving of the UI in `kg serve` (6c). **Needed on Cerebro's side:** a UI address that opens a project by
+id, for the header's pairing link (6c links to its home until then), and for 6k one that opens a node by
 symbol key (its 9g opens nodes by id; a symbol key is the id without the scan-job prefix).
 
-**Pending input:** the shared style guide and references (Shubham); the frontend stack, chosen once for both
-products; whether the two UIs share a component package or each keeps a copy (they are separate repositories,
-D-001); whether more than one person signs in in local mode (central mode already signs people in by key).
+**Pending input:** whether the two UIs later share a component package (for now each keeps a copy of the
+design system, D-092); whether more than one person signs in in local mode (central mode already signs people
+in by key).
 
 **Checklist** (tick when the part's done-when passes):
 
 - [x] 6a Admin API and operator sign-in (backend) (D-088)
 - [x] 6b Media, jobs and sign-in API (backend) (D-089 to D-091); a video citation playing from its second is checked in a browser on the Mac
-- [ ] 6c App shell
+- [x] 6c App shell (D-092); checked in the cloud on sample data, still to open on the Mac with real data
 - [ ] 6d Organizations, projects, keys and agent setup
 - [ ] 6e Sources, with the three Atlassian routes
 - [ ] 6f Ingestion status and jobs
@@ -1055,7 +1069,7 @@ must be run once on the MacBook Pro:
 
 - Is it fine to add a stable `symbolKey` property to code-graph nodes? We work without it by stripping job prefixes.
 - Will people who receive a snapshot have the same Confluence/Jira access? If not, per-user filtering comes before sharing.
-- The shared style guide for both UIs, the frontend stack, and whether the two UIs share a component package (before 6c, D-087).
+- Whether the two UIs share a component package instead of each keeping a copy of the design system (D-092).
 
 ## 9. Change log
 
@@ -1081,3 +1095,4 @@ must be run once on the MacBook Pro:
 - 2026-12-14 · Running jobs hold a lease renewed by heartbeat; jobs a killed process left running are queued again under D-082's attempt limit and backoff, or failed past it; Neo4j job writes lock before checking (D-086).
 - 2026-12-14 · Phase 6 planned as parts 6a to 6l mirroring the code graph's UI plan, with the backend gaps the UI needs (D-087).
 - 2026-12-14 · 6a and 6b: operator token and admin routes for organizations, projects, keys, pairing and credentials; OpenAPI document and docs page; media by id with ranges and signed links; jobs paged with cancel and retry, source sync history; MCP sign-in over HTTP; ranking, query log and snapshots over REST (D-088 to D-091).
+- 2026-12-15 · 6c app shell: `packages/web` on the code graph's design system and stack, served by `kg serve` on the API port under a strict script policy; sign-in with the operator token or a project key, organization and project switchers, pairing link, overview and system pages, the rest as named placeholders; `whoami` returns scopes, project and pairing; generated API types with a freshness test (D-092).

@@ -23,6 +23,8 @@ export interface Ctx {
   viewer: Viewer | undefined;
   /** True when the caller is the operator (token, or open on loopback), not a project key. */
   operator: boolean;
+  /** What the caller may do: the key's scopes, or admin for the operator. */
+  scopes: KeyScope[];
   params: Record<string, string>;
   query: URLSearchParams;
   body: () => Promise<Record<string, unknown>>;

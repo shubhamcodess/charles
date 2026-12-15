@@ -11,6 +11,8 @@ import { DEFAULT_WEIGHTS, formatLearnReport, learnWeights } from "@kg/ranking";
 import { changeTimeline, formatChangeTimeline, history, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
 import { exportSnapshot, importSnapshot } from "@kg/snapshot";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { webUiDir } from "./web-ui.js";
 import { openRuntime, writeMasterKey, type Runtime } from "./runtime.js";
 
 export interface Io {
@@ -514,6 +516,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
     case "serve": {
       const { host, port, adminToken, publicUrl } = rt.settings.http;
       const central = rt.settings.mode === "central";
+      const ui = webUiDir();
       const http = createHttpApi({
         store, ranker: rt.ranker, admin, jobs: rt.jobs, mineConventions: rt.mineConventions, ledger: rt.ledger, channel: rt.channel, verifier: rt.verifier, uploadsDir: rt.paths.uploads,
         ...(rt.audit ? { audit: rt.audit } : {}),
@@ -529,6 +532,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
           const repos = await graph.repositories();
           return { repositories: repos.length, sample: repos.slice(0, 5).map((r) => r.repo) };
         },
+        ...(ui ? { ui: { dir: ui } } : {}),
       });
       await new Promise<void>((r) => http.listen(port, host, r));
       rt.jobs.startPolling();
@@ -538,7 +542,9 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       await schedule().catch((e) => io.err(`[schedule] ${String(e)}`));
       const timer = setInterval(() => void schedule().catch((e) => io.err(`[schedule] ${String(e)}`)), 60_000);
       io.out(`Listening on http://${host}:${port} (MCP at /mcp, REST at /api/v1). Mode: ${rt.settings.mode}. Data: ${rt.settings.dataDir}. Models: ${rt.settings.inference.mode}.`);
-      io.out(`API docs: ${publicUrl ?? `http://${host.includes(":") ? `[${host}]` : host}:${port}`}/api/v1/docs`);
+      const base = publicUrl ?? `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+      io.out(ui && existsSync(join(ui, "index.html")) ? `Web UI: ${base}/` : "Web UI not built yet: run pnpm build to serve it here.");
+      io.out(`API docs: ${base}/api/v1/docs`);
       io.out(adminToken ? "Operator routes need KG_ADMIN_TOKEN." : central ? "No KG_ADMIN_TOKEN: the operator routes are off on this central server." : "No KG_ADMIN_TOKEN: requests from this machine act as the operator.");
       await new Promise<void>((resolve) => {
         const stop = () => {

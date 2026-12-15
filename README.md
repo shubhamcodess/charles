@@ -55,6 +55,24 @@ local server on a loopback address lets requests from this machine act as the op
 needs it. The operator can call any project route by naming the project with the `x-kg-project` header.
 Behind a proxy, set `KG_PUBLIC_URL` so MCP sign-ins come back to the right address.
 
+## Web app
+
+`pnpm build` also builds the web app (`packages/web`), and `kg serve` then serves it at
+`http://127.0.0.1:8790/` on the same port as the API. Sign in with the operator token, or with a project key to
+work in one project; a local server with no `KG_ADMIN_TOKEN` opens straight away for this machine. To look at
+it without any data or models, run it on sample data:
+
+```bash
+pnpm install
+pnpm build
+pnpm --filter @kg/web demo        # http://127.0.0.1:8790/, sample organizations, sources and jobs
+```
+
+For work on the app itself, run the demo (or `kg serve`) and `pnpm --filter @kg/web dev` side by side; Vite
+serves on `http://localhost:5173/` and passes API calls to port 8790. After changing a route, run
+`pnpm --filter @kg/web gen:api` to refresh the app's API types. The look comes from `design/`, the same design
+system as the code graph's UI.
+
 ## Licence
 
 Apache 2.0. See [`LICENSE`](LICENSE).
