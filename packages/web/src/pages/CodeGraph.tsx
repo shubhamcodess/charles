@@ -6,10 +6,9 @@ import { useParams } from "react-router-dom";
 import { api, unwrap, type Project } from "../api/client";
 import { useProjectDetail, useServerInfo } from "../api/queries";
 import { useSession } from "../api/session";
-import { codeGraphUiUrl } from "../lib/format";
 import { CopyField } from "../ui/Copy";
 import { ConfirmDelete } from "../ui/Dialog";
-import { ErrorState, ExternalLink, ListSkeleton, PageHead, Pill } from "../ui/States";
+import { ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { NotFound } from "./NotFound";
 
@@ -46,7 +45,6 @@ function Paired({ project }: { project: Project }) {
   const toast = useToast();
   const server = useServerInfo();
   const cg = project.codeGraph!;
-  const ui = codeGraphUiUrl(cg.url);
   const [unpairing, setUnpairing] = useState(false);
   const [result, setResult] = useState<TestResult>();
   const test = useMutation({
@@ -86,7 +84,6 @@ function Paired({ project }: { project: Project }) {
               {test.isPending ? <span className="spin" /> : <PlugZap className="i" />} Test connection
             </button>
           )}
-          {ui && <ExternalLink href={ui}>Open the code graph</ExternalLink>}
           <span className="grow" />
           <button className="btn quiet" onClick={() => setUnpairing(true)}>Unpair</button>
         </div>

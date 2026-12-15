@@ -2,18 +2,17 @@ import { ChevronLeft, ChevronRight, Code2, FileText, GitCommitHorizontal, GitPul
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useCan, useCodeSymbols, useCodeView, useHistory, type CodeTarget, type EvidenceItem } from "../api/queries";
-import { CODE_KINDS, codeGraphNodeUrl, codeKindLabel, codeViewPath, codeWhere, qualifiedName, stableCodeAddress, type CodeMention } from "../lib/code";
+import { CODE_KINDS, codeKindLabel, codeViewPath, codeWhere, qualifiedName, stableCodeAddress, type CodeMention } from "../lib/code";
 import { artifactKindLabel } from "../lib/jobs";
 import { CopyButton } from "../ui/Copy";
-import { usePairing } from "../ui/CodeLink";
-import { Empty, ErrorState, ExternalLink, ListSkeleton, PageHead, Pill } from "../ui/States";
+import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { EvidenceCard, Insufficient } from "./Ask";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /**
  * Everything known about a piece of code: find it by name, then see the passages, decisions, tickets
- * and changes linked to it, ranked and cited, with its node in the code graph one click away.
+ * and changes linked to it, ranked and cited.
  * `?key=` (symbol key), `?nodeId=` or `?repo=&path=` pick the code.
  */
 export function CodePage() {
@@ -136,7 +135,6 @@ function CodeDetail({ projectId, t }: { projectId: string; t: CodeTarget }) {
   const withHistory = params.get("history") === "true";
   const view = useCodeView(projectId, t, withHistory);
   const can = useCan(projectId);
-  const pairing = usePairing(projectId);
   const base = `/o/${encodeURIComponent(orgId!)}/p/${encodeURIComponent(projectId)}`;
   const target = view.data?.target;
   const hist = useHistory(projectId, { symbolKey: target?.symbolKey });
@@ -156,7 +154,6 @@ function CodeDetail({ projectId, t }: { projectId: string; t: CodeTarget }) {
       </div>
     );
   }
-  const node = codeGraphNodeUrl(pairing, target.symbolKey);
   const entries = [...(hist.data?.entries ?? [])].sort((a, b) => b.at.localeCompare(a.at));
   const shownEntries = allHistory ? entries : entries.slice(0, 6);
   return (
@@ -173,11 +170,6 @@ function CodeDetail({ projectId, t }: { projectId: string; t: CodeTarget }) {
           <Pill plain>{codeKindLabel(target.kind)}</Pill>
         </div>
         <div className="row tight codeActs">
-          {node ? (
-            <ExternalLink href={node}>Open in the code graph</ExternalLink>
-          ) : (
-            <span className="note">This project is not paired with a code graph, so the code itself opens from there once it is.</span>
-          )}
           <CopyButton text={stableCodeAddress(window.location.origin, projectId, target.symbolKey)} label="Copy link to this view" variant="quiet" />
         </div>
         {data.related.length > 0 && (
