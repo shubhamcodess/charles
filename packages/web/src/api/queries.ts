@@ -438,3 +438,61 @@ export const useChannelQuestions = (projectId: string | undefined) =>
     enabled: !!projectId,
     queryFn: () => unwrap<ChannelQuestion[]>(api.GET("/api/v1/channel/questions", { params: { ...projectHeader(projectId!), query: { limit: 20 } } } as never)),
   });
+
+// ---- Verification, feedback and ranking (6j) ----
+
+export type VerificationStateName = "drifted" | "verified" | "unverifiable";
+export type VerdictName = "supported" | "contradicted" | "insufficient";
+export interface VerdictInfo { verdict: VerdictName; method: "code-graph" | "model" | "agent" | "human"; at: string; commit?: string; evidence?: string }
+export interface CheckedClaim extends Partial<VerdictInfo> { id: string; subject: string; predicate: string; object?: string; text: string }
+export interface CheckedPassage {
+  segmentId: string;
+  artifactId: string;
+  title: string;
+  kind: string;
+  repo?: string;
+  headingPath: string[];
+  text: string;
+  writtenAt: string;
+  state: VerificationStateName | "unverified";
+  commit?: string;
+  verdict?: VerdictInfo;
+  claims: CheckedClaim[];
+}
+export interface VerificationList extends Paged<CheckedPassage> { counts: Record<VerificationStateName, number>; state: VerificationStateName }
+
+export const useVerification = (projectId: string | undefined, state: VerificationStateName, offset: number) =>
+  useQuery({
+    queryKey: ["verification", projectId, state, offset],
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<VerificationList>(api.GET("/api/v1/verification", { params: { ...projectHeader(projectId!), query: { state, limit: 20, offset } } } as never)),
+  });
+
+export interface RankWeights { rerank: number; fusion: number; freshness: number; authority: number; proximity: number; popularity: number; verified: number; statusPenalty: number }
+export interface RankState { learned: boolean; weights: RankWeights; defaults: RankWeights; appliedAt?: string; pairs?: number; queries?: number; heldOut?: { pairs: number; before: number; after: number } }
+export interface LearnReport {
+  queries: number;
+  pairs: number;
+  heldOut: { pairs: number; before: number; after: number };
+  current: RankWeights;
+  proposed: RankWeights;
+  recommended: boolean;
+  reason: string;
+}
+export interface LoggedQuery { id: string; tool: string; query: string; at: string; resultIds: string[]; helpful: string[]; unhelpful: string[] }
+
+export const useRank = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ["rank", projectId],
+    enabled: !!projectId,
+    queryFn: () => unwrap<RankState>(api.GET("/api/v1/rank", { params: projectHeader(projectId!) } as never)),
+  });
+
+export const useQueryLog = (projectId: string | undefined, offset: number, enabled = true) =>
+  useQuery({
+    queryKey: ["query-log", projectId, offset],
+    enabled: !!projectId && enabled,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<Paged<LoggedQuery>>(api.GET("/api/v1/queries", { params: { ...projectHeader(projectId!), query: { limit: 25, offset } } } as never)),
+  });

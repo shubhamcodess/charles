@@ -106,6 +106,8 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect(await store.vectorSearch(projectId, "other/model", 3, [1, 0, 0], 2)).toEqual([]);
       await store.patchSegments([a.id], { verification: "verified", verifiedAt: "abc" });
       expect((await store.getSegments([a.id]))[0]?.verification).toBe("verified");
+      expect((await store.listSegments(projectId, { verification: ["verified"] })).map((s) => s.id)).toEqual([a.id]);
+      expect((await store.listSegments(projectId, { verification: ["drifted"] }))).toEqual([]);
       expect((await store.listSegmentsByArtifact(artifactId)).map((s) => s.ordinal)).toEqual([0, 1]);
     });
 

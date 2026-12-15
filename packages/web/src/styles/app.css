@@ -731,3 +731,72 @@ a.refChip:hover{color:var(--text);box-shadow:0 0 0 1px var(--line-strong)}
   .recDone{flex-wrap:wrap}
   .recDone audio{max-width:100%}
 }
+
+/* ---- 6j verification and ranking ---- */
+.tabsSeg button .qCount{display:inline-grid;margin-left:8px;vertical-align:1px}
+.vClaimText code{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--text)}
+.vList{display:grid;gap:12px;margin-top:16px}
+.vCard{display:grid;gap:10px}
+.vHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.vTitle{display:grid;gap:2px;min-width:0}
+.vPath{color:var(--text-3);font-size:var(--fs-xs)}
+.vMeta{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0;color:var(--text-3);font-size:var(--fs-xs)}
+.vCommit{display:inline-flex;align-items:center;gap:4px}
+.vCommit .i{width:14px;height:14px}
+.vMeta code,.vBy code{font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--text-2)}
+.vQuote{margin:0;padding:2px 0 2px 12px;border-left:2px solid var(--line-strong);color:var(--text-2);font-size:var(--fs-sm);line-height:var(--leading-normal);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.vClaims{list-style:none;margin:0;padding:0;display:grid;gap:2px;border-radius:var(--radius-md);background:var(--surface-2)}
+.vClaim{display:flex;gap:10px;padding:10px 12px}
+.vClaim+.vClaim{border-top:1px solid var(--line)}
+.vClaim>.i{flex:none;margin-top:3px;width:16px;height:16px}
+.vClaimBody{display:grid;gap:4px;min-width:0}
+.vClaimText{margin:0;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.vClaimText .chip{margin-right:4px}
+.vEvidence{margin:0;color:var(--text-3);font-size:var(--fs-xs);overflow-wrap:anywhere}
+.vOk{color:var(--ok)}
+.vBad{color:var(--danger)}
+.vNone{color:var(--text-3)}
+.vBy{display:inline-flex;align-items:center;gap:4px}
+.vBy .i,.vBy svg.aiMark{width:13px;height:13px;color:var(--text-2)}
+.vVerdict{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--radius-md);box-shadow:0 0 0 1px var(--line)}
+.vVerdict>.i{flex:none;margin-top:3px;width:16px;height:16px}
+.vVerdict p{margin:0;font-size:var(--fs-sm);color:var(--text-2)}
+.vVerdict b{color:var(--text);font-weight:var(--weight-medium)}
+.vNote{display:block;margin-top:4px;color:var(--text)}
+.vFoot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.wTable{display:grid;font-size:var(--fs-sm)}
+.wRow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 72px 64px;gap:16px;align-items:center;padding:10px 4px;border-top:1px solid var(--line)}
+.wHeadRow{border-top:0;padding-top:0;color:var(--text-3);font-size:12px;font-weight:var(--weight-medium)}
+.wLabel{display:grid;gap:2px;min-width:0}
+.wLabel b{font-weight:var(--weight-medium)}
+.wLabel small,.wNum small{color:var(--text-3);font-size:var(--fs-2xs)}
+.wBars{display:grid;gap:4px}
+.wBar{display:block;height:6px;border-radius:3px}
+.wBar.now{background:var(--graph-1)}
+.wBar.other{background:var(--line-strong)}
+.wNum{display:grid;justify-items:end;font-family:var(--font-mono);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+.wNum b{font-weight:var(--weight-medium)}
+.wChange{color:var(--text-3)}
+.wChange.up{color:var(--ok)}
+.wChange.down{color:var(--danger)}
+.learnOut{display:grid;gap:16px}
+.learnActs{gap:8px}
+.qlList{list-style:none;margin:0;padding:0}
+.qlItem{display:flex;align-items:center;gap:16px;padding:12px 4px;border-top:1px solid var(--line)}
+.qlItem:first-child{border-top:0}
+.qlMain{flex:1;min-width:0}
+.qlQuery{margin:0;font-size:var(--fs-sm);overflow-wrap:anywhere}
+.qlMeta{margin:4px 0 0;color:var(--text-3);font-size:var(--fs-xs)}
+.qlMarks{display:flex;gap:12px;font-family:var(--font-mono);font-size:var(--fs-xs)}
+.qlMarks span{display:inline-flex;align-items:center;gap:4px}
+.qlMarks .i{width:14px;height:14px}
+@media (max-width:640px){
+  .wRow{grid-template-columns:minmax(0,1fr) 64px 56px;gap:10px}
+  .wRow>.wBars{display:none}
+  .wHeadRow>span:nth-child(2){display:none}
+  .vHead{flex-direction:column;gap:6px}
+  .qlItem{align-items:flex-start}
+}
+.vClaimText .chip,.qlMeta .chip{cursor:default}
+.tabsSeg button{display:inline-flex;align-items:center;white-space:nowrap;flex:none}
+.secHead > .row{flex-shrink:0}

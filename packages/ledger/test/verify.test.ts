@@ -105,6 +105,14 @@ describe("verification", () => {
     expect((await verify("any2", "OrderController handles GET /orders/import.")).state).toBe("drifted");
   });
 
+  it("names a removed method as the method, not as its class", async () => {
+    const refund = codeSymbol({ repo: "shop", kind: "method", fqn: "com.shop.OrderService", name: "refundOrder", member: "refundOrder", params: "", commit: "c1" });
+    await syncCodeRefs(store, "p1", new StaticCodeGraph([...Object.values(sym), refund]));
+    await syncCodeRefs(store, "p1", graph);
+    const r = await verify("rm", "To refund, call OrderService.refundOrder with the order id.");
+    expect(r.claims.map((c) => c.evidence)).toContain("com.shop.OrderService.refundOrder no longer exists");
+  });
+
   it("checks behaviour against the source with the three-way check and treats unknown code as unverifiable", async () => {
     expect((await verify("b1", "RetryPolicy retries the payment call 5 times with backoff.")).state).toBe("verified");
     expect((await verify("b2", "OrderService always rejects orders over the limit.")).state).toBe("unverifiable");

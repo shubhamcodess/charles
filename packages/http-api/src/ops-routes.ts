@@ -43,9 +43,9 @@ export function opsRoutes(deps: HttpApiDeps): Route[] {
   const learn = async (projectId: string) => learnWeights(await store.listQueryLogs(projectId, LEARN_LOGS), weights().weights(projectId) ?? DEFAULT_WEIGHTS);
 
   return [
-    route("GET", "/api/v1/rank", "read", { tag: "Ranking", summary: "The ranking weights in use", description: "Learned weights when some were applied, the defaults otherwise." }, async ({ projectId }) => {
+    route("GET", "/api/v1/rank", "read", { tag: "Ranking", summary: "The ranking weights in use", description: "Learned weights when some were applied, the defaults otherwise; the defaults are always included to compare against." }, async ({ projectId }) => {
       const a = weights().get(projectId);
-      return a ? { learned: true, ...a } : { learned: false, weights: DEFAULT_WEIGHTS };
+      return a ? { learned: true, ...a, defaults: DEFAULT_WEIGHTS } : { learned: false, weights: DEFAULT_WEIGHTS, defaults: DEFAULT_WEIGHTS };
     }),
     route("POST", "/api/v1/rank/learn", "admin", { tag: "Ranking", summary: "Propose weights from feedback (dry run)", description: "Fits weights to the helpful and unhelpful marks in the query log and reports how they do on held-out pairs. Changes nothing." }, async ({ projectId }) => learn(projectId)),
     route("POST", "/api/v1/rank/apply", "admin", { tag: "Ranking", summary: "Learn and apply weights", description: "Applies only a recommended proposal; 409 otherwise." }, async ({ projectId }) => {
@@ -58,7 +58,7 @@ export function opsRoutes(deps: HttpApiDeps): Route[] {
     route("POST", "/api/v1/rank/reset", "admin", { tag: "Ranking", summary: "Go back to the default weights" }, async ({ projectId }) => {
       await weights().reset(projectId);
       ranker.invalidate(projectId);
-      return { learned: false, weights: DEFAULT_WEIGHTS };
+      return { learned: false, weights: DEFAULT_WEIGHTS, defaults: DEFAULT_WEIGHTS };
     }),
 
     // The query log is what ranking learns from. Result ids the caller may not see are left out.

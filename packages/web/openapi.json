@@ -2313,6 +2313,80 @@
         }
       }
     },
+    "/api/v1/verification": {
+      "get": {
+        "operationId": "getApiV1Verification",
+        "summary": "Checked passages by state, with their claims and the commit each was checked at",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Verification"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "drifted|verified|unverifiable (default drifted)"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "at most 100 (default 30)"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
     "/api/v1/verify": {
       "post": {
         "operationId": "postApiV1Verify",
@@ -3159,7 +3233,7 @@
       "get": {
         "operationId": "getApiV1Rank",
         "summary": "The ranking weights in use",
-        "description": "Learned weights when some were applied, the defaults otherwise.\n\nA project key with read scope, or the operator naming the project.",
+        "description": "Learned weights when some were applied, the defaults otherwise; the defaults are always included to compare against.\n\nA project key with read scope, or the operator naming the project.",
         "tags": [
           "Ranking"
         ],

@@ -10,15 +10,17 @@ import { Admin } from "@kg/admin";
 import { SecretBox } from "@kg/config";
 import { newId, type Job } from "@kg/core";
 import { buildEstate, loadCorpus, seedDecisionChains } from "@kg/eval";
+import { codeSymbol } from "@kg/linking";
 import { loadPacks } from "@kg/connectors";
 import { createHttpApi } from "@kg/http-api";
 import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, NativeConverter } from "@kg/inference";
-import { Channel, Ledger, Verifier } from "@kg/ledger";
+import { Channel, Ledger } from "@kg/ledger";
 import { JobRunner } from "@kg/pipeline";
 import { Ranker } from "@kg/ranking";
 import { MemoryStore } from "@kg/store";
 import { seedDemoMedia } from "./demo-media.js";
 import { DemoTranscriber, seedDemoChannel } from "./demo-channel.js";
+import { MemoryWeights, demoDrift, seedQueryLog, seedVerification } from "./demo-verify.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 8790);
@@ -28,20 +30,29 @@ const store = new MemoryStore();
 await store.init();
 const admin = new Admin(store, new SecretBox(SecretBox.generateKey()), { enforcePermissions: false });
 const embedder = new HashingEmbedder(64);
-const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
+const decisions = new HeuristicDecisionModel();
+const weights = new MemoryWeights();
+const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions, weightsFor: (p) => weights.weights(p) });
 
 // The shop estate, in a project of the "Acme" organization.
-const { estate } = await loadCorpus(join(here, "../../../eval/corpora/synthetic"));
+const { estate, golden } = await loadCorpus(join(here, "../../../eval/corpora/synthetic"));
 // With a few of the evaluation's decision chains: one fact about one class that changed two to four
 // times across pages and commits, so the decisions page has versions to show.
 const chains = seedDecisionChains(8, []);
 const chainDocs = chains.estate.documents.filter((d) => d.source === "wiki" || d.source === "git");
 estate.documents.push(...chainDocs);
 estate.symbols.push(...chains.estate.symbols.filter((s) => chainDocs.some((d) => d.title.startsWith(s.name))));
-await buildEstate(store, embedder, estate, "prj_shop");
+// Pages that match the code and newer ones that describe it as it was, for the verification page.
+const drift = demoDrift();
+estate.documents.push(...drift.documents);
+const docToArtifact = await buildEstate(store, embedder, estate, "prj_shop");
 await store.upsertOrganization({ id: "eval-org", name: "Acme", createdAt: new Date().toISOString() });
 await store.upsertProject({ id: "prj_shop", organizationId: "eval-org", name: "Shop", description: "Orders, payments and inventory: the wiki, Jira, the repository, its pull requests and meeting notes.", createdAt: new Date().toISOString() });
 await admin.pairCodeGraph("prj_shop", "http://localhost:9090/mcp", "sample-code-graph-key", "shop");
+const shopSymbols = (estate.symbols ?? []).map((s) => codeSymbol({ ...s, commit: "head" }));
+const verifier = await seedVerification(store, "prj_shop", shopSymbols, drift, docToArtifact, decisions);
+// A query log with helpful and unhelpful marks, so the ranking page has something to learn from.
+await seedQueryLog(store, ranker, "prj_shop", golden, docToArtifact);
 
 // What syncs look like: recent syncs, one source failing, jobs in every state.
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -108,7 +119,7 @@ const channelDeps = { store, ledger, embedder, transcriber: new DemoTranscriber(
 await seedDemoChannel(channelDeps, join(dataDir, "uploads"), "prj_shop");
 const channel = new Channel(channelDeps);
 const server = createHttpApi({
-  store, ranker, admin, jobs: runner, ledger, channel, verifier: new Verifier({ store }),
+  store, ranker, admin, jobs: runner, ledger, channel, verifier, weights,
   uploadsDir: join(dataDir, "uploads"), dataDir, version: "0.1.0-demo",
   operator: { ...(token ? { token } : {}), open: !token, central: false },
   ui: { dir: join(here, "..", "dist") },

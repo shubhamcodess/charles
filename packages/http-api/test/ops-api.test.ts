@@ -348,7 +348,7 @@ describe("ranking and query log API", () => {
 
   it("shows, proposes, refuses to apply a weak proposal, and resets", async () => {
     const shown = await call("GET", "/api/v1/rank", { key: readKey });
-    expect(shown.json).toEqual({ learned: false, weights: DEFAULT_WEIGHTS });
+    expect(shown.json).toEqual({ learned: false, weights: DEFAULT_WEIGHTS, defaults: DEFAULT_WEIGHTS });
     expect((await call("POST", "/api/v1/rank/learn", { key: readKey })).status).toBe(401);
     const learned = await call("POST", "/api/v1/rank/learn", { key: adminKey });
     expect(learned.json.recommended).toBe(false);

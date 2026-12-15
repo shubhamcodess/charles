@@ -228,7 +228,44 @@ export function verifyRoutes(deps: HttpApiDeps): Route[] {
     return deps.verifier;
   };
   const VERDICTS = ["supported", "contradicted", "insufficient"];
+  const STATES = ["drifted", "verified", "unverifiable"] as const;
   return [
+    // What was checked and how it came out, a state at a time. A plain read of the store, so it answers
+    // on a server without a verifier too (everything shows as never checked there).
+    route("GET", "/api/v1/verification", "read", { tag: "Verification", summary: "Checked passages by state, with their claims and the commit each was checked at", query: { state: "string, drifted|verified|unverifiable (default drifted)", limit: "integer, at most 100 (default 30)", offset: "integer" } }, async ({ projectId, query, viewer }) => {
+      const state = (query.get("state") ?? "drifted") as (typeof STATES)[number];
+      if (!STATES.includes(state)) throw new InputError(`state must be one of ${STATES.join(", ")}`);
+      const p = paging(query, 30, 100);
+      const checked = await store.listSegments(projectId, { verification: [...STATES] });
+      const seen = await new VisibilityCheck(store, viewer).visibleSegments(checked.map((x) => x.id));
+      const visible = checked.filter((x) => seen.has(x.id));
+      const counts = Object.fromEntries(STATES.map((st) => [st, visible.filter((x) => x.verification === st).length])) as Record<(typeof STATES)[number], number>;
+      // Newest first: a stale page is often the newer one, so its date gives nothing away.
+      const one = page(visible.filter((x) => x.verification === state).sort((a, b) => b.validFrom.localeCompare(a.validFrom) || a.id.localeCompare(b.id)), p);
+      const claims = await store.listClaims(projectId, one.items.map((x) => x.id));
+      const titles = new Map<string, string>();
+      for (const id of new Set(one.items.map((x) => x.artifactId))) titles.set(id, (await store.getArtifact(id))?.title ?? "");
+      const items = [];
+      for (const sg of one.items) {
+        const verdict = await store.latestVerification(sg.id);
+        const mine = [];
+        for (const c of claims.filter((x) => x.segmentId === sg.id)) {
+          const v = await store.latestVerification(c.id);
+          mine.push({ id: c.id, subject: c.subject, predicate: c.predicate, ...(c.object ? { object: c.object } : {}), text: c.text, ...(v ? { verdict: v.verdict, method: v.method, at: v.at, ...(v.commit ? { commit: v.commit } : {}), ...(v.evidence ? { evidence: v.evidence } : {}) } : {}) });
+        }
+        // Contradicted claims first, then the ones nothing could check.
+        const order = { contradicted: 0, insufficient: 1, supported: 2 } as Record<string, number>;
+        mine.sort((a, b) => (order[a.verdict ?? "insufficient"] ?? 1) - (order[b.verdict ?? "insufficient"] ?? 1));
+        items.push({
+          segmentId: sg.id, artifactId: sg.artifactId, title: titles.get(sg.artifactId) ?? "", kind: sg.kind, ...(sg.repo ? { repo: sg.repo } : {}),
+          headingPath: sg.locator.headingPath ?? [], text: sg.text.length > 600 ? `${sg.text.slice(0, 597)}…` : sg.text, writtenAt: sg.validFrom,
+          state: sg.verification, ...(sg.verifiedAt ? { commit: sg.verifiedAt } : {}),
+          ...(verdict ? { verdict: { verdict: verdict.verdict, method: verdict.method, at: verdict.at, ...(verdict.commit ? { commit: verdict.commit } : {}), ...(verdict.evidence ? { evidence: verdict.evidence } : {}) } } : {}),
+          claims: mine,
+        });
+      }
+      return { ...one, items, counts, state };
+    }),
     // Run the checks for a segment or a claim.
     route("POST", "/api/v1/verify", "read", { tag: "Verification", summary: "Check a segment or claim against the code", body: { id: "*string, seg_... or clm_..." } }, async ({ projectId, body, viewer }) => {
       const b = await body();

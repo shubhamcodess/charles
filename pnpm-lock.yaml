@@ -402,6 +402,9 @@ importers:
       '@kg/ledger':
         specifier: workspace:*
         version: link:../ledger
+      '@kg/linking':
+        specifier: workspace:*
+        version: link:../linking
       '@kg/pipeline':
         specifier: workspace:*
         version: link:../pipeline
