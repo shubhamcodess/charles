@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, projectHeader, unwrap, type Health, type Job, type KnowledgeOverview, type Organization, type Paged, type Project, type WhoAmI } from "./client";
-import type { SecretKind, SourceRecord } from "../lib/sources";
+import { api, ApiError, projectHeader, unwrap, type Health, type Job, type JobState, type KnowledgeOverview, type Organization, type Paged, type Project, type WhoAmI } from "./client";
+import type { AccessRoute, SecretKind, SourceKind, SourceRecord } from "../lib/sources";
 import { useSession } from "./session";
 
 /** Organizations the signed-in caller can switch between: all of them for the operator, the key's own for a key. */
@@ -150,3 +150,67 @@ export function useCan(projectId?: string) {
   const scopes = s.kind === "operator" ? ["admin"] : s.who.projectId === projectId || s.who.project.id === projectId ? s.who.scopes : [];
   return { admin: scopes.includes("admin"), write: scopes.includes("admin") || scopes.includes("write") };
 }
+
+// ---- ingestion status, jobs and artifacts (part 6f) -------------------------------------------------
+
+export interface JobList extends Paged<Job> { counts: Record<JobState, number> }
+export interface SourceStatus {
+  source: { id: string; name: string; kind: SourceKind; route: AccessRoute; schedule: string; createdAt: string; lastSyncAt?: string; lastError?: string; partialFields: string[]; hasCredential: boolean };
+  counts?: { artifacts: number; segments: number };
+  kinds?: Record<string, number>;
+  modalities?: Record<string, number>;
+  syncs: Record<JobState, number>;
+  media: Record<JobState, number>;
+  syncing?: Job;
+}
+export interface ArtifactRow { id: string; sourceId: string; kind: string; title: string; url?: string; repo?: string; version: number; status: string; authority: number; updatedAt: string; media: boolean }
+
+const open = (c?: Partial<Record<JobState, number>>) => (c?.queued ?? 0) + (c?.running ?? 0) > 0;
+
+/** Jobs under a filter; polled every 2 s while any job under it is queued or running. */
+export const useJobList = (projectId: string | undefined, query: Record<string, string | number>) =>
+  useQuery({
+    queryKey: ["jobs", projectId, "list", query],
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+    refetchInterval: (q) => (open((q.state.data as JobList | undefined)?.counts) ? 2_000 : 15_000),
+    queryFn: () => unwrap<JobList>(api.GET("/api/v1/jobs", { params: { ...projectHeader(projectId!), query } } as never)),
+  });
+
+export const useJob = (projectId: string | undefined, id: string | undefined) =>
+  useQuery({
+    queryKey: ["jobs", projectId, "one", id],
+    enabled: !!projectId && !!id,
+    refetchInterval: (q) => {
+      const st = (q.state.data as Job | undefined)?.state;
+      return st === "queued" || st === "running" ? 2_000 : false;
+    },
+    queryFn: () => unwrap<Job>(api.GET("/api/v1/jobs/{id}", { params: { ...projectHeader(projectId!), path: { id: id! } } } as never)),
+  });
+
+export const useSourceStatus = (projectId?: string, sourceId?: string) =>
+  useQuery({
+    queryKey: ["source-status", projectId, sourceId],
+    enabled: !!projectId && !!sourceId,
+    refetchInterval: (q) => {
+      const d = q.state.data as SourceStatus | undefined;
+      return d && (d.syncing || open(d.media) || open(d.syncs)) ? 2_000 : 15_000;
+    },
+    queryFn: () => unwrap<SourceStatus>(api.GET("/api/v1/sources/{id}/status", { params: { ...projectHeader(projectId!), path: { id: sourceId! } } } as never)),
+  });
+
+export const useSourceHistory = (projectId?: string, sourceId?: string, limit = 10) =>
+  useQuery({
+    queryKey: ["jobs", projectId, "history", sourceId, limit],
+    enabled: !!projectId && !!sourceId,
+    refetchInterval: (q) => ((q.state.data as { syncs: Paged<Job> } | undefined)?.syncs.items.some((j) => j.state === "queued" || j.state === "running") ? 2_000 : 15_000),
+    queryFn: () => unwrap<{ syncs: Paged<Job> }>(api.GET("/api/v1/sources/{id}/history", { params: { ...projectHeader(projectId!), path: { id: sourceId! }, query: { limit } } } as never)),
+  });
+
+export const useArtifacts = (projectId: string | undefined, query: Record<string, string | number>) =>
+  useQuery({
+    queryKey: ["artifacts", projectId, query],
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<Paged<ArtifactRow>>(api.GET("/api/v1/artifacts", { params: { ...projectHeader(projectId!), query } } as never)),
+  });

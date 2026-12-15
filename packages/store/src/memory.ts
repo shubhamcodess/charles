@@ -194,6 +194,13 @@ export class MemoryStore implements KnowledgeStore {
     for (const s of this.segments.values()) if (s.projectId === projectId) (out[s.sourceId] ??= { artifacts: 0, segments: 0 }).segments++;
     return out;
   }
+  async sourceBreakdown(projectId: string, sourceId: string) {
+    const kinds: Record<string, number> = {};
+    const modalities: Record<string, number> = {};
+    for (const a of this.artifacts.values()) if (a.projectId === projectId && a.sourceId === sourceId) kinds[a.kind] = (kinds[a.kind] ?? 0) + 1;
+    for (const s of this.segments.values()) if (s.projectId === projectId && s.sourceId === sourceId) modalities[s.modality] = (modalities[s.modality] ?? 0) + 1;
+    return { kinds, modalities };
+  }
   private vecMap(model: string, dims: number) {
     const key = `${model}|${dims}`;
     let m = this.vectors.get(key);

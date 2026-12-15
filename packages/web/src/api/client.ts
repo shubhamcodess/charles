@@ -105,6 +105,7 @@ export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 export interface Job {
   id: string; kind: string; state: JobState; attempts: number; error?: string;
   createdAt: string; startedAt?: string; finishedAt?: string; notBefore?: string; leaseUntil?: string;
+  priority?: number; heavy?: boolean; heartbeatAt?: string;
   payload: { sourceId?: string; doc?: { title?: string; externalId?: string }; [k: string]: unknown };
 }
 export interface Paged<T> { items: T[]; total: number; limit: number; offset: number }

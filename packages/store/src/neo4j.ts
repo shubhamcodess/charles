@@ -322,6 +322,15 @@ export class Neo4jStore implements KnowledgeStore {
     return out;
   }
 
+  async sourceBreakdown(projectId: string, sourceId: string) {
+    const [arts, segs] = await Promise.all([
+      this.read((tx) => tx.run("MATCH (n:Artifact {projectId: $p, sourceId: $s}) RETURN n.kind AS k, count(n) AS c", { p: projectId, s: sourceId })),
+      this.read((tx) => tx.run("MATCH (n:Segment {projectId: $p, sourceId: $s}) RETURN n.modality AS k, count(n) AS c", { p: projectId, s: sourceId })),
+    ]);
+    const tally = (rs: typeof arts.records) => Object.fromEntries(rs.map((r) => [String(r.get("k")), Number(r.get("c"))]));
+    return { kinds: tally(arts.records), modalities: tally(segs.records) };
+  }
+
   private async ensureVectorIndex(model: string, dimensions: number): Promise<string> {
     const name = vectorIndexName(model, dimensions);
     if (this.knownVectorIndexes.has(name)) return name;

@@ -2,10 +2,10 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, ArrowLeft, CheckCircle2, DatabaseZap, FileText, FolderOpen, GitBranch, Github, KeyRound, LogIn, MessagesSquare,
-  Plus, RefreshCw, Upload, XCircle, type LucideIcon,
+  ChevronRight, Plus, RefreshCw, Upload, XCircle, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { api, AUTH_EVENT, authHeader, getToken, projectHeader, unwrap } from "../api/client";
 import { useCan, useIngestStatus, useServerInfo, useSources, type SignInState } from "../api/queries";
 import { useSession } from "../api/session";
@@ -106,6 +106,7 @@ export function SourcesPage() {
                   state={running.get(s.id)}
                   can={can}
                   syncing={sync.isPending && sync.variables?.source.id === s.id}
+                  base={orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : ""}
                   onSync={(full) => sync.mutate({ source: s, full })}
                   onOpen={(type) => setOpen(type === "token" ? { type: "route", source: s, tokenOnly: true } : { type, source: s })}
                 />
@@ -151,8 +152,9 @@ export function SourcesPage() {
   );
 }
 
-function SourceRow({ s, state, can, syncing, onSync, onOpen }: {
+function SourceRow({ s, state, can, syncing, onSync, onOpen, base }: {
   s: SourceRecord;
+  base: string;
   state?: string;
   can: { admin: boolean; write: boolean };
   syncing: boolean;
@@ -160,6 +162,8 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen }: {
   onOpen: (type: "signin" | "upload" | "route" | "remove" | "token") => void;
 }) {
   const Icon = SOURCE_ICONS[s.kind] ?? DatabaseZap;
+  const navigate = useNavigate();
+  const detail = `${base}/sources/${encodeURIComponent(s.id)}`;
   const step = nextStep(s);
   const partial = s.partialFields ?? [];
   const routes = routeChoices(s.kind, true);
@@ -181,7 +185,7 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen }: {
     <li>
       <span className="srcKind" aria-hidden><Icon /></span>
       <div className="srcMain">
-        <div className="srcTitle"><b>{s.name}</b>{pill}</div>
+        <div className="srcTitle"><button className="titleBtn" onClick={() => navigate(detail)}>{s.name}<ChevronRight className="i" aria-hidden /></button>{pill}</div>
         <small>{KINDS.find((k) => k.kind === s.kind)?.label ?? s.kind} · {routeLabel(s.kind, s.route)} · {scheduleLabel(s.schedule)}{s.hasCredential && s.route === "rest-token" ? " · token stored" : ""}</small>
         {partial.length > 0 && (
           <span className="partialLine"><AlertTriangle className="i" /> This route does not read {partialText(partial)}, so what it brings in counts for a little less in answers.</span>
@@ -189,7 +193,11 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen }: {
         {s.lastError && <span className="errLine" title={s.lastError}>{s.lastError}</span>}
       </div>
       <div className="srcNums">
-        {s.counts ? <span><b>{fmt(s.counts.artifacts)}</b> {s.counts.artifacts === 1 ? "item" : "items"} · {fmt(s.counts.segments)} {s.counts.segments === 1 ? "passage" : "passages"}</span> : null}
+        {s.counts && s.counts.artifacts > 0 ? (
+          <button className="numBtn" onClick={() => navigate(`${base}/artifacts?source=${encodeURIComponent(s.id)}`)} aria-label={`${fmt(s.counts.artifacts)} items from ${s.name}, open the list`}>
+            <b>{fmt(s.counts.artifacts)}</b> {s.counts.artifacts === 1 ? "item" : "items"} · {fmt(s.counts.segments)} {s.counts.segments === 1 ? "passage" : "passages"}
+          </button>
+        ) : s.counts ? <span><b>{fmt(s.counts.artifacts)}</b> {s.counts.artifacts === 1 ? "item" : "items"} · {fmt(s.counts.segments)} {s.counts.segments === 1 ? "passage" : "passages"}</span> : null}
         <small title={absolute(s.lastSyncAt)}>{s.lastSyncAt ? `synced ${timeAgo(s.lastSyncAt)}` : "never synced"}</small>
       </div>
       <div className="row tight srcActs">
@@ -204,6 +212,7 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen }: {
         ) : null}
         {(can.write || can.admin) && (
           <RowMenu label={`Actions for ${s.name}`}>
+            <DropdownMenu.Item className="opt" onSelect={() => navigate(detail)}>Status and history<span className="sub">counts, syncs, media</span></DropdownMenu.Item>
             {can.write && s.kind !== "channel" && !step && <DropdownMenu.Item className="opt" disabled={busy} onSelect={() => onSync(true)}>Full resync<span className="sub">from the start</span></DropdownMenu.Item>}
             {can.write && s.route === "export-upload" && !step && <DropdownMenu.Item className="opt" onSelect={() => onOpen("upload")}>Upload {s.kind === "upload" && !s.root.product ? "more files" : "a new export"}</DropdownMenu.Item>}
             {can.admin && s.route === "mcp-oauth" && !step && <DropdownMenu.Item className="opt" onSelect={() => onOpen("signin")}>Sign in again</DropdownMenu.Item>}

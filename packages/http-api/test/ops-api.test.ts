@@ -84,6 +84,75 @@ describe("jobs API", () => {
     expect((await call("GET", `/api/v1/jobs/${other.id}`, { key: readKey })).status).toBe(404);
     expect((await call("POST", `/api/v1/jobs/${other.id}/cancel`, { key })).status).toBe(404);
   });
+
+  it("counts jobs per state under the list's filters", async () => {
+    const all = await call("GET", "/api/v1/jobs", { key: readKey });
+    expect(all.json.counts).toMatchObject({ queued: 2, cancelled: 1, failed: 0 });
+    expect(Object.values(all.json.counts as Record<string, number>).reduce((a, b) => a + b, 0)).toBe(all.json.total);
+    const media = await call("GET", "/api/v1/jobs?kind=media&state=failed", { key: readKey });
+    expect(media.json.total).toBe(0);
+    expect(media.json.counts).toMatchObject({ cancelled: 1, queued: 0 });
+  });
+
+  it("tells one source's status: what it holds, its media work and the sync under way", async () => {
+    await seedPage(s, projectId, "Payout cutoff", "Payouts close at 17:00 IST.");
+    const st = await call("GET", `/api/v1/sources/${sourceId}/status`, { key: readKey });
+    expect(st.status).toBe(200);
+    expect(st.json.source).toMatchObject({ id: sourceId, name: "wiki", kind: "folder", partialFields: [], hasCredential: false });
+    expect(st.json.counts).toEqual({ artifacts: 1, segments: 1 });
+    expect(st.json.kinds).toEqual({ page: 1 });
+    expect(st.json.modalities).toEqual({ text: 1 });
+    expect(st.json.media).toMatchObject({ cancelled: 1, queued: 0 });
+    expect(st.json.syncs).toMatchObject({ queued: 1 });
+    expect(st.json.syncing.state).toBe("queued");
+    expect(st.json.source.root).toBeUndefined();
+    expect((await call("GET", "/api/v1/sources/src_missing/status", { key: readKey })).status).toBe(404);
+  });
+});
+
+describe("artifacts list", () => {
+  let s: TestServer;
+  let call: ReturnType<typeof caller>;
+  let projectId = "";
+  let all = "";
+  let some = "";
+  beforeAll(async () => {
+    s = await startServer({}, { central: true });
+    call = caller(s.base);
+    const org = await s.admin.createOrganization("Org");
+    projectId = (await s.admin.createProject(org.id, "Shop")).id;
+    all = (await s.admin.createApiKey(projectId, "all", ["read"], ["*"])).key;
+    some = (await s.admin.createApiKey(projectId, "some", ["read"], ["group:eng"])).key;
+    await seedPage(s, projectId, "Refund design", "Refunds post to the ledger.");
+    await seedPage(s, projectId, "Salary bands", "Bands by level.", ["group:hr"]);
+    await seedPage(s, projectId, "Refund runbook", "Retry the ledger call.", ["group:eng"]);
+  });
+  afterAll(() => s.close());
+
+  it("lists what the caller may read, paged, by source, kind and title words", async () => {
+    const everything = await call("GET", "/api/v1/artifacts", { key: all });
+    expect(everything.json.total).toBe(3);
+    expect(everything.json.items[0]).toMatchObject({ kind: "page", version: 1, status: "live", media: false });
+    expect(everything.json.items[0].acl).toBeUndefined();
+    const mine = await call("GET", "/api/v1/artifacts", { key: some });
+    expect(mine.json.total).toBe(2);
+    expect(mine.json.items.map((a: { title: string }) => a.title).sort()).toEqual(["Refund design", "Refund runbook"]);
+    expect((await call("GET", "/api/v1/artifacts?q=refund%20run", { key: some })).json.items.map((a: { title: string }) => a.title)).toEqual(["Refund runbook"]);
+    expect((await call("GET", "/api/v1/artifacts?kind=issue", { key: all })).json.total).toBe(0);
+    expect((await call("GET", "/api/v1/artifacts?kind=nonsense", { key: all })).status).toBe(400);
+    expect((await call("GET", "/api/v1/artifacts?source=src_none", { key: all })).json.total).toBe(0);
+    const paged = await call("GET", "/api/v1/artifacts?limit=1&offset=1", { key: all });
+    expect(paged.json).toMatchObject({ total: 3, limit: 1, offset: 1 });
+    expect(paged.json.items).toHaveLength(1);
+  });
+
+  it("gives a central-mode viewer a source's status without counts", async () => {
+    const src = (await s.store.listSources(projectId))[0]!;
+    const st = await call("GET", `/api/v1/sources/${src.id}/status`, { key: some });
+    expect(st.json.source.id).toBe(src.id);
+    expect(st.json.counts).toBeUndefined();
+    expect(st.json.kinds).toBeUndefined();
+  });
 });
 
 describe("media API without a data folder", () => {

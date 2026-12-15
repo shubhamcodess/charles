@@ -64,6 +64,22 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect(Object.keys(await store.countBySource(newId("prj")))).toEqual([]);
     });
 
+    it("breaks one source down by artifact kind and segment modality", async () => {
+      const p = newId("prj");
+      const a = { id: newId("art"), projectId: p, sourceId: "srcB", kind: "image" as const, externalId: "x.png", title: "x", authors: [], version: 1, contentHash: "h", status: "live" as const, authority: 0.5, recordedAt: T0 };
+      await store.upsertArtifact(a);
+      await store.upsertArtifact({ ...a, id: newId("art"), kind: "page", externalId: "p1" });
+      await store.upsertSegments([
+        seg(p, a.id, 0, "a whiteboard", { sourceId: "srcB", modality: "image" }),
+        seg(p, a.id, 1, "its caption", { sourceId: "srcB" }),
+        seg(p, a.id, 2, "more caption", { sourceId: "srcB" }),
+      ]);
+      const b = await store.sourceBreakdown(p, "srcB");
+      expect(b.kinds).toEqual({ image: 1, page: 1 });
+      expect(b.modalities).toEqual({ image: 1, text: 2 });
+      expect(await store.sourceBreakdown(p, "nothing")).toEqual({ kinds: {}, modalities: {} });
+    });
+
     it("searches text and vectors with current-time filtering", async () => {
       const a = seg(projectId, artifactId, 0, "The refund flow posts to the ledger service", { repo: "payments" });
       const b = seg(projectId, artifactId, 1, "Deploy with helm charts", { repo: "infra" });
