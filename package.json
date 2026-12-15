@@ -10,7 +10,7 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsc -b tsconfig.build.json",
+    "build": "tsc -b tsconfig.build.json && pnpm --filter @kg/web build",
     "typecheck": "tsc -b tsconfig.build.json --noEmit false && echo typecheck ok",
     "test": "vitest run",
     "test:watch": "vitest",

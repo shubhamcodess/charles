@@ -5,9 +5,10 @@ type Json = Record<string, unknown>;
 /** "*string, what it is" → a schema and whether it is required. */
 function field(spec: string): { schema: Json; required: boolean; description?: string } {
   const required = spec.startsWith("*");
-  const [type = "string", ...rest] = (required ? spec.slice(1) : spec).split(",");
-  const t = type.trim();
-  const description = rest.join(",").trim() || undefined;
+  // "type, description" or "type (description)": the type is the first word.
+  const m = /^\s*([A-Za-z]*(?:\[\])?)\s*,?\s*(.*)$/s.exec(required ? spec.slice(1) : spec)!;
+  const t = m[1] || "string";
+  const description = m[2]!.replace(/^\((.*)\)$/s, "$1").trim() || undefined;
   const schema: Json =
     t.endsWith("[]") ? { type: "array", items: { type: t.slice(0, -2) || "string" } } : ["string", "integer", "number", "boolean", "object"].includes(t) ? { type: t } : { type: "string" };
   return { schema, required, ...(description ? { description } : {}) };

@@ -1,0 +1,50 @@
+{
+  "name": "@kg/web",
+  "version": "0.1.0",
+  "description": "The web UI, served by kg serve on the API port.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "gen:api": "tsx --conditions=kg-source scripts/gen-api.ts && openapi-typescript openapi.json -o src/api/schema.d.ts",
+    "demo": "tsx --conditions=kg-source scripts/demo-server.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.2.5",
+    "@fontsource-variable/jetbrains-mono": "5.2.5",
+    "@radix-ui/react-dropdown-menu": "2.1.15",
+    "@radix-ui/react-tooltip": "1.2.7",
+    "@tanstack/react-query": "5.80.7",
+    "lucide-react": "0.515.0",
+    "openapi-fetch": "0.14.0",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-router-dom": "7.6.2"
+  },
+  "devDependencies": {
+    "@kg/admin": "workspace:*",
+    "@kg/config": "workspace:*",
+    "@kg/core": "workspace:*",
+    "@kg/eval": "workspace:*",
+    "@kg/http-api": "workspace:*",
+    "@kg/inference": "workspace:*",
+    "@kg/ledger": "workspace:*",
+    "@kg/pipeline": "workspace:*",
+    "@kg/ranking": "workspace:*",
+    "@kg/store": "workspace:*",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "@vitejs/plugin-react": "4.5.2",
+    "openapi-typescript": "7.8.0",
+    "vite": "6.3.5"
+  }
+}

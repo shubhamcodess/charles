@@ -27,7 +27,8 @@
     "@kg/mcp-server": "workspace:*",
     "@kg/http-api": "workspace:*",
     "@kg/ledger": "workspace:*",
-    "@kg/snapshot": "workspace:*"
+    "@kg/snapshot": "workspace:*",
+    "@kg/web": "workspace:*"
   },
   "bin": {
     "kg": "./dist/main.js"
