@@ -15,6 +15,12 @@ export function scopeFromPath(pathname: string, last: Scope): RouteScope {
     const params = p.params as Record<string, string | undefined>;
     return { orgId: params.orgId, projectId: params.projectId, page: params.page ?? "overview", admin: false };
   }
+  // The organization's project list works with no project chosen (an empty organization has none).
+  const op = matchPath("/o/:orgId/projects", pathname);
+  if (op) {
+    const orgId = op.params.orgId;
+    return { orgId, ...(last.orgId === orgId && last.projectId ? { projectId: last.projectId } : {}), page: "projects", admin: false };
+  }
   const o = matchPath("/o/:orgId", pathname);
   if (o) return { orgId: o.params.orgId, admin: false };
   const a = matchPath("/admin/:page/*", pathname);

@@ -25,7 +25,7 @@ export const NAV: NavGroup[] = [
     label: "Workspace",
     items: [
       { page: "overview", label: "Overview", icon: LayoutDashboard, scope: "project", summary: "Sources, what was ingested and recent jobs for this project." },
-      { page: "projects", label: "Projects", icon: Boxes, scope: "project", operator: true, part: "6d", summary: "Create, list and delete the projects of this organization." },
+      { page: "projects", label: "Projects", icon: Boxes, scope: "project", operator: true, summary: "Create, list and delete the projects of this organization." },
       { page: "sources", label: "Sources", icon: DatabaseZap, scope: "project", part: "6e", summary: "Add git, GitHub, Confluence, Jira, folder, upload and channel sources, pick each Atlassian route, sync and remove." },
       { page: "jobs", label: "Jobs", icon: Activity, scope: "project", part: "6f", summary: "Ingestion status per source and every job with its live state, attempts and lease; cancel and retry." },
     ],
@@ -44,18 +44,18 @@ export const NAV: NavGroup[] = [
   {
     label: "Connect",
     items: [
-      { page: "agent", label: "Agent setup", icon: PlugZap, scope: "project", part: "6d", summary: "The MCP endpoint, its headers for common agents, and the combined skill." },
-      { page: "keys", label: "API keys", icon: KeyRound, scope: "project", operator: true, part: "6d", summary: "Create, list and revoke the project's keys. A key is shown once, when it is made." },
-      { page: "code-graph", label: "Code graph", icon: Network, scope: "project", operator: true, part: "6d", summary: "Pair the project with a code-graph project, test the connection, or unpair." },
+      { page: "agent", label: "Agent setup", icon: PlugZap, scope: "project", summary: "The MCP endpoint, its headers for common agents, and the combined skill." },
+      { page: "keys", label: "API keys", icon: KeyRound, scope: "project", operator: true, summary: "Create, list and revoke the project's keys. A key is shown once, when it is made." },
+      { page: "code-graph", label: "Code graph", icon: Network, scope: "project", operator: true, summary: "Pair the project with a code-graph project, test the connection, or unpair." },
       { page: "credentials", label: "Credentials", icon: FileKey2, scope: "project", operator: true, part: "6e", summary: "Stored tokens and sign-ins for sources. Their values are never shown back." },
     ],
   },
   {
     label: "Admin",
     items: [
-      { page: "organizations", label: "Organizations", icon: Building2, scope: "admin", operator: true, part: "6d", summary: "Create, list and delete organizations." },
+      { page: "organizations", label: "Organizations", icon: Building2, scope: "admin", operator: true, summary: "Create, list and delete organizations." },
       { page: "ranking", label: "Ranking", icon: SlidersHorizontal, scope: "project", part: "6j", summary: "Learned ranking weights against the defaults: learn as a dry run, apply and reset." },
-      { page: "snapshots", label: "Snapshots", icon: Camera, scope: "project", operator: true, part: "6d", summary: "Download a project as a snapshot, or load one, with the model-version check." },
+      { page: "snapshots", label: "Snapshots", icon: Camera, scope: "project", operator: true, summary: "Download a project as a snapshot, or load one, with the model-version check." },
       { page: "system", label: "System", icon: Server, scope: "admin", summary: "Whether the API is answering, how you are signed in, and the API's own documentation." },
     ],
   },

@@ -71,6 +71,26 @@ describe("operator sign-in", () => {
     expect(who.json.principals).toEqual([]);
   });
 
+  it("tells the operator what this server offers, and no one else", async () => {
+    const local = await caller(open.base)("GET", "/api/v1/admin/server");
+    expect(local.status).toBe(200);
+    expect(local.json).toEqual({ mode: "local", snapshots: false, codeGraphTest: false });
+    const c = await caller(central.base)("GET", "/api/v1/admin/server", { key: TOKEN });
+    expect(c.json).toMatchObject({ mode: "central", snapshots: false });
+    expect((await caller(tokened.base)("GET", "/api/v1/admin/server")).status).toBe(401);
+    const withAll = await startServer({
+      operator: { open: true },
+      snapshots: { blobRoot: "/tmp/none", workDir: "/tmp/none" },
+      testCodeGraph: async () => ({}),
+      publicUrl: "https://knowledge.example",
+    });
+    try {
+      expect((await caller(withAll.base)("GET", "/api/v1/admin/server")).json).toEqual({ mode: "local", snapshots: true, codeGraphTest: true, publicUrl: "https://knowledge.example" });
+    } finally {
+      await withAll.close();
+    }
+  });
+
   it("has no operator at all without operator settings", async () => {
     const r = await caller(none.base)("GET", "/api/v1/admin/organizations");
     expect(r.status).toBe(401);

@@ -1947,6 +1947,40 @@
         }
       }
     },
+    "/api/v1/admin/server": {
+      "get": {
+        "operationId": "getApiV1AdminServer",
+        "summary": "What this server offers the operator: its mode, snapshots, the connection test and its public address",
+        "description": "Operator only (KG_ADMIN_TOKEN, or no token from this machine on a local loopback server).",
+        "tags": [
+          "Admin"
+        ],
+        "security": [
+          {
+            "operatorToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
     "/api/v1/admin/organizations": {
       "get": {
         "operationId": "getApiV1AdminOrganizations",

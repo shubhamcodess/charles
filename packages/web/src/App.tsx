@@ -5,7 +5,13 @@ import { AUTH_EVENT, getToken, probeSession, setToken, type Session } from "./ap
 import { SessionProvider } from "./api/session";
 import { useTheme } from "./lib/prefs";
 import { NotFound } from "./pages/NotFound";
+import { AgentPage } from "./pages/Agent";
+import { CodeGraphPage } from "./pages/CodeGraph";
+import { KeysPage } from "./pages/Keys";
+import { OrganizationsPage } from "./pages/Organizations";
 import { Overview } from "./pages/Overview";
+import { ProjectsPage } from "./pages/Projects";
+import { SnapshotsPage } from "./pages/Snapshots";
 import { Placeholder } from "./pages/Placeholder";
 import { OrgRedirect, RootRedirect } from "./pages/Redirects";
 import { SignIn, Unreachable } from "./pages/SignIn";
@@ -22,10 +28,17 @@ function makeRouter(signOut: () => void, canSignOut: () => boolean) {
       children: [
         { index: true, element: <RootRedirect /> },
         { path: "o/:orgId", element: <OrgRedirect /> },
+        { path: "o/:orgId/projects", element: <ProjectsPage /> },
         { path: "o/:orgId/p/:projectId", element: <Navigate to="overview" replace /> },
         { path: "o/:orgId/p/:projectId/overview", element: <Overview /> },
+        { path: "o/:orgId/p/:projectId/projects", element: <ProjectsPage /> },
+        { path: "o/:orgId/p/:projectId/keys", element: <KeysPage /> },
+        { path: "o/:orgId/p/:projectId/code-graph", element: <CodeGraphPage /> },
+        { path: "o/:orgId/p/:projectId/agent", element: <AgentPage /> },
+        { path: "o/:orgId/p/:projectId/snapshots", element: <SnapshotsPage /> },
         { path: "o/:orgId/p/:projectId/:page", element: <Placeholder /> },
         { path: "admin/system", element: <SystemPage /> },
+        { path: "admin/organizations", element: <OrganizationsPage /> },
         { path: "admin/:page", element: <Placeholder /> },
         { path: "*", element: <NotFound /> },
       ],

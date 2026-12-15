@@ -71,6 +71,9 @@ const server = createHttpApi({
   uploadsDir: join(dataDir, "uploads"), dataDir, version: "0.1.0-demo",
   operator: { ...(token ? { token } : {}), open: !token, central: false },
   ui: { dir: join(here, "..", "dist") },
+  snapshots: { embedding: { model: embedder.model, dimensions: embedder.dimensions }, blobRoot: dataDir, workDir: join(dataDir, "snapshot-work") },
+  // No real code graph runs beside the demo: the test answers as one with the shop's repositories would.
+  testCodeGraph: async () => ({ repositories: 2, sample: ["shop-api", "shop-web"] }),
 });
 await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
 console.log(`Demo on http://127.0.0.1:${port}/ (${token ? "operator token required" : "open: this machine is the operator"})`);

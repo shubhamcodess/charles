@@ -62,3 +62,41 @@ export const useJobs = (projectId?: string, limit = 8) =>
     refetchInterval: (q) => ((q.state.data as Paged<Job> | undefined)?.items.some((j) => j.state === "queued" || j.state === "running") ? 3_000 : false),
     queryFn: () => unwrap<Paged<Job>>(api.GET("/api/v1/jobs", { params: { ...projectHeader(projectId!), query: { limit } } })),
   });
+
+// ---- operator: organizations, projects, keys, pairing, server (part 6d) ----------------------------
+
+export interface ServerInfo { mode: "local" | "central"; snapshots: boolean; codeGraphTest: boolean; publicUrl?: string }
+export interface ProjectDetail extends Project {
+  counts: { sources: number; keys: number; credentials: number; segments: number; decisions: number };
+  jobs: Record<string, number>;
+}
+export interface ApiKeyRecord { id: string; projectId: string; name: string; prefix: string; scopes: Array<"read" | "write" | "admin">; principals?: string[]; createdAt: string; lastUsedAt?: string; revoked?: boolean }
+
+/** Operator only: what the server offers (mode, snapshots, connection test, public address). */
+export const useServerInfo = () => {
+  const s = useSession();
+  return useQuery({
+    queryKey: ["server"],
+    enabled: s.kind === "operator",
+    staleTime: 5 * 60_000,
+    queryFn: () => unwrap<ServerInfo>(api.GET("/api/v1/admin/server")),
+  });
+};
+
+/** Operator only: every project, for counts per organization. */
+export const useAllProjects = () =>
+  useQuery({ queryKey: ["projects", "operator", "all"], queryFn: () => unwrap<Project[]>(api.GET("/api/v1/admin/projects")) });
+
+export const useProjectDetail = (id?: string, enabled = true) =>
+  useQuery({
+    queryKey: ["project", id],
+    enabled: !!id && enabled,
+    queryFn: () => unwrap<ProjectDetail>(api.GET("/api/v1/admin/projects/{id}", { params: { path: { id: id! } } })),
+  });
+
+export const useKeys = (projectId?: string) =>
+  useQuery({
+    queryKey: ["keys", projectId],
+    enabled: !!projectId,
+    queryFn: () => unwrap<ApiKeyRecord[]>(api.GET("/api/v1/admin/projects/{id}/keys", { params: { path: { id: projectId! } } })),
+  });

@@ -22,6 +22,7 @@ function RailTip({ show, label, kbd, children }: { show: boolean; label: string;
 
 function hrefFor(item: NavItem, scope: RouteScope): string | undefined {
   if (item.scope === "admin") return `/admin/${item.page}`;
+  if (item.page === "projects" && scope.orgId) return `/o/${encodeURIComponent(scope.orgId)}/projects`;
   if (scope.orgId && scope.projectId) return projectPath(scope.orgId, scope.projectId, item.page);
   return undefined;
 }
