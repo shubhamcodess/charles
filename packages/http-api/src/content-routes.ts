@@ -401,6 +401,15 @@ export function ledgerRoutes(deps: HttpApiDeps): Route[] {
       ranker.invalidate(projectId);
       return r;
     }),
+    route("GET", "/api/v1/channel/posts", "read", { tag: "Channel", summary: "The channel's entries, newest first, with transcripts, attachments, links, recorded decisions and answered questions", query: { limit: "number", before: "string, an instant: entries posted before it" } }, async ({ projectId, query, viewer }) => {
+      const before = query.get("before") ?? undefined;
+      if (before && Number.isNaN(Date.parse(before))) throw new HttpError(400, "before is not a date");
+      return need(channel, "the channel").entries(projectId, {
+        limit: Number(query.get("limit")) || 30,
+        ...(before ? { before: new Date(before).toISOString() } : {}),
+        ...(viewer ? { viewer } : {}),
+      });
+    }),
     route("GET", "/api/v1/channel/questions", "read", { tag: "Channel", summary: "Open questions for people", query: { limit: "number" } }, async ({ projectId, query, viewer }) => need(channel, "the channel").questions(projectId, Number(query.get("limit")) || 20, viewer)),
     route("POST", "/api/v1/channel/questions/:id/answer", "write", { tag: "Channel", summary: "Answer an open question", body: { text: "*string", author: "string" } }, async ({ projectId, keyName, params, body, viewer }) => {
       const b = await body();

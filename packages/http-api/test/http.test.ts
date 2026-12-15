@@ -190,6 +190,12 @@ describe("HTTP API", () => {
     // Only files in the channel upload folder can be attached.
     expect((await call("POST", "/api/v1/channel/posts", writeKey, { author: "Asha", files: ["../../etc/passwd"] })).status).toBe(400);
     expect((await call("POST", "/api/v1/channel/posts", writeKey, { author: "Asha" })).status).toBe(400);
+    const feed = await call("GET", "/api/v1/channel/posts?limit=5", readKey);
+    expect(feed.status).toBe(200);
+    expect(feed.json.entries[0]).toMatchObject({ id: post.json.artifactId, author: "Asha", kind: "note", text: "Notes from the payments review." });
+    expect(feed.json.entries[0].attachments).toEqual([expect.objectContaining({ id: post.json.attachments[0] })]);
+    expect((await call("GET", "/api/v1/channel/posts?before=soon", readKey)).status).toBe(400);
+    expect((await call("GET", "/api/v1/channel/posts", otherKey)).json.entries ?? []).toEqual([]);
     const qs = await call("GET", "/api/v1/channel/questions", readKey);
     expect(Array.isArray(qs.json)).toBe(true);
     expect((await call("POST", "/api/v1/channel/questions/q_missing/answer", writeKey, { text: "yes" })).status).toBe(404);

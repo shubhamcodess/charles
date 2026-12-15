@@ -100,7 +100,7 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
     store, embedder: models.embedder, reranker: models.reranker, decisions: models.decisions, weightsFor: (projectId) => weights.weights(projectId),
     verify: async (projectId, segmentIds, deadline) => verifier.verifySegments(projectId, segmentIds, { deadline }),
   });
-  const channel = new Channel({ store, ledger, embedder: models.embedder, transcriber: models.transcriber, converters: models.converters, workDir: paths.channel });
+  const channel = new Channel({ store, ledger, embedder: models.embedder, transcriber: models.transcriber, converters: models.converters, workDir: paths.channel, dataDir: settings.dataDir });
   jobs = new JobRunner(store, { log: (msg, data) => console.error(`[jobs] ${msg} ${JSON.stringify(data ?? {})}`) });
   const conventionalCommit = packs.conventionalCommit();
   const mine = (projectId: string) => mineConventions(store, projectId, models.embedder, conventionalCommit ? { conventionalCommit } : {});

@@ -12,12 +12,13 @@ import { newId, type Job } from "@kg/core";
 import { buildEstate, loadCorpus, seedDecisionChains } from "@kg/eval";
 import { loadPacks } from "@kg/connectors";
 import { createHttpApi } from "@kg/http-api";
-import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker } from "@kg/inference";
-import { Ledger, Verifier } from "@kg/ledger";
+import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, NativeConverter } from "@kg/inference";
+import { Channel, Ledger, Verifier } from "@kg/ledger";
 import { JobRunner } from "@kg/pipeline";
 import { Ranker } from "@kg/ranking";
 import { MemoryStore } from "@kg/store";
 import { seedDemoMedia } from "./demo-media.js";
+import { DemoTranscriber, seedDemoChannel } from "./demo-channel.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 8790);
@@ -102,8 +103,12 @@ await ledger.record("prj_shop", { statement: "The outbox relay backs off for up 
 await ledger.record("prj_shop", { statement: "Refunds over 500 euros need a second approver from finance.", rationale: "Audit finding from the Q3 review.", scope: ["RefundService", "payments"], decidedAt: daysAgo(40), deciders: ["Meera"], author: "meera", origin: "human" });
 await ledger.record("prj_shop", { statement: "Stock is held for 15 minutes while a cart checks out.", scope: ["InventoryService"], decidedAt: daysAgo(62), deciders: ["Ankit", "Raj"], author: "ankit", origin: "human" });
 await ledger.record("prj_shop", { statement: "Session signing keys rotate every 30 days.", scope: ["identity", "IDN-3"], decidedAt: daysAgo(20), deciders: ["Sara"], status: "proposed", author: "sara", origin: "human" });
+// The interview channel: a short conversation, and a stand-in for the speech model.
+const channelDeps = { store, ledger, embedder, transcriber: new DemoTranscriber(), converters: [new NativeConverter()], workDir: join(dataDir, "channel-work"), dataDir };
+await seedDemoChannel(channelDeps, join(dataDir, "uploads"), "prj_shop");
+const channel = new Channel(channelDeps);
 const server = createHttpApi({
-  store, ranker, admin, jobs: runner, ledger, verifier: new Verifier({ store }),
+  store, ranker, admin, jobs: runner, ledger, channel, verifier: new Verifier({ store }),
   uploadsDir: join(dataDir, "uploads"), dataDir, version: "0.1.0-demo",
   operator: { ...(token ? { token } : {}), open: !token, central: false },
   ui: { dir: join(here, "..", "dist") },

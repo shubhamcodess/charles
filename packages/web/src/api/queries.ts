@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api, ApiError, projectHeader, unwrap, type Health, type Job, type JobState, type KnowledgeOverview, type Organization, type Paged, type Project, type WhoAmI } from "./client";
 import type { AccessRoute, SecretKind, SourceKind, SourceRecord } from "../lib/sources";
 import { askBody, type AskFilter, type Locator } from "../lib/evidence";
@@ -400,4 +400,41 @@ export const useChanges = (projectId: string | undefined, f: { by: string; bucke
     enabled: !!projectId,
     placeholderData: (prev) => prev,
     queryFn: () => unwrap<ChangeTimelineData>(api.GET("/api/v1/changes", { params: { ...projectHeader(projectId!), query: q({ by: f.by, bucket: f.bucket, limit: 12 }) } } as never)),
+  });
+
+// ---- Interview channel (6i) ----
+
+export interface ChannelEntry {
+  id: string;
+  at: string;
+  author: string;
+  kind: "note" | "decision" | "recording" | "answer";
+  title: string;
+  text: string;
+  moments: Array<{ segmentId: string; start: number; end: number; text: string }>;
+  playable: boolean;
+  attachments: Array<{ id: string; title: string; fileName?: string }>;
+  links: Array<{ url: string; artifactId?: string; title?: string }>;
+  decision?: { id: string; statement: string; status: string; scope: string[] };
+  answers?: { id: string; question: string };
+}
+export interface ChannelPage { entries: ChannelEntry[]; more: boolean }
+export interface ChannelQuestion { id: string; kind: "confirm-decision" | "gap"; text: string; targets: string[]; askedAt: string }
+
+/** The conversation, a page at a time from the newest; earlier pages load on request. */
+export const useChannel = (projectId: string | undefined) =>
+  useInfiniteQuery({
+    queryKey: ["channel", projectId],
+    enabled: !!projectId,
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: ChannelPage) => (last.more ? last.entries[last.entries.length - 1]?.at : undefined),
+    queryFn: ({ pageParam }) =>
+      unwrap<ChannelPage>(api.GET("/api/v1/channel/posts", { params: { ...projectHeader(projectId!), query: { limit: 20, ...(pageParam ? { before: pageParam } : {}) } } } as never)),
+  });
+
+export const useChannelQuestions = (projectId: string | undefined) =>
+  useQuery({
+    queryKey: ["channel-questions", projectId],
+    enabled: !!projectId,
+    queryFn: () => unwrap<ChannelQuestion[]>(api.GET("/api/v1/channel/questions", { params: { ...projectHeader(projectId!), query: { limit: 20 } } } as never)),
   });

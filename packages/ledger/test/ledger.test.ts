@@ -156,7 +156,7 @@ describe("interview channel", () => {
     await writeFile(join(dir, "retro.md"), "# Retro\n\nReservation timeouts caused most support tickets in November.\n");
     await writeFile(join(dir, "call.m4a"), "");
     await writeFile(join(dir, "call.vtt"), "WEBVTT\n\n00:00:02.000 --> 00:00:06.000\n<v Raj>We agreed InventoryClient holds stock for ten minutes from now on.\n");
-    const channel = new Channel({ store, ledger, embedder: m.embedder, transcriber: new SubtitleTranscriber(), converters: [new NativeConverter()], workDir: dir });
+    const channel = new Channel({ store, ledger, embedder: m.embedder, transcriber: new SubtitleTranscriber(), converters: [new NativeConverter()], workDir: dir, dataDir: dir });
 
     const note = await channel.post("p1", { author: "raj", text: "See the retro and the design page.", attachments: [join(dir, "retro.md")], links: ["https://wiki.example.com/pages/9/"] });
     expect(note.attachments).toHaveLength(1);
@@ -175,6 +175,25 @@ describe("interview channel", () => {
     expect(dec.decision!.status).toBe("accepted");
     expect(dec.decision!.evidence).toEqual(dec.segmentIds);
     await expect(channel.post("p1", { author: "", text: "x" })).rejects.toThrow(/author/);
+
+    // The conversation view: one entry per post, attachments under the post that brought them.
+    const { entries, more } = await channel.entries("p1");
+    expect(more).toBe(false);
+    expect(entries).toHaveLength(3);
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    const n = byId.get(note.artifactId)!;
+    expect(n).toMatchObject({ kind: "note", author: "raj", text: "See the retro and the design page.", playable: false });
+    expect(n.attachments).toEqual([expect.objectContaining({ id: note.attachments[0], fileName: "retro.md" })]);
+    expect(n.links).toEqual([{ url: "https://wiki.example.com/pages/9/", artifactId: note.linked[0], title: "Inventory design" }]);
+    const r = byId.get(rec.artifactId)!;
+    expect(r).toMatchObject({ kind: "recording", text: "", playable: true });
+    expect(r.moments).toEqual([expect.objectContaining({ segmentId: seg!.id, start: 2, end: 6 })]);
+    expect((await store.getArtifact(rec.artifactId))!.blob).toMatch(/^blobs\/sha256\//);
+    expect(byId.get(dec.artifactId)).toMatchObject({ kind: "decision", decision: { id: dec.decision!.id, status: "accepted", scope: ["InventoryClient"] } });
+    const page = await channel.entries("p1", { limit: 2 });
+    expect(page.entries).toHaveLength(2);
+    expect(page.more).toBe(true);
+    expect((await channel.entries("p1", { before: page.entries[1]!.at })).entries.every((e) => e.at < page.entries[1]!.at)).toBe(true);
   });
 
   it("asks about proposed decisions and gaps, and turns confirmed answers into decisions", async () => {
@@ -202,6 +221,10 @@ describe("interview channel", () => {
     // The answer itself is a channel entry with its author.
     const src = await channel.source("p1");
     expect((await store.findArtifact("p1", src.id, `answer:${gap.id}`))!.authors).toEqual(["mia"]);
+    // In the conversation, the answer shows the question it answers and the decision it became.
+    const shown = (await channel.entries("p1")).entries.find((e) => e.answers?.id === gap.id)!;
+    expect(shown).toMatchObject({ kind: "answer", author: "mia", answers: { question: gap.text }, decision: { id: rec.decision!.id } });
+    expect(shown.text).toMatch(/^OrderMailer only sends mail/);
   });
 });
 

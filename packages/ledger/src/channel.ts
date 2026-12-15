@@ -5,7 +5,7 @@ import { VisibilityCheck } from "./access.js";
 import type { DocumentConverter, Embedder, Transcriber } from "@kg/inference";
 import type { KnowledgeStore } from "@kg/store";
 import { convertFile, type CanonicalDocument, type DocumentBlock, type DocumentReference } from "@kg/connectors";
-import { Ingestor, IngestRun, embedPending } from "@kg/pipeline";
+import { Ingestor, IngestRun, embedPending, storeBlob } from "@kg/pipeline";
 import type { Ledger } from "./ledger.js";
 
 /**
@@ -28,6 +28,8 @@ export interface ChannelPost {
   scope?: string[];
   /** Answer to a channel question; set by `answer`. */
   answers?: string;
+  /** The question's wording, kept with the answer; set by `answer`. */
+  question?: string;
 }
 
 export interface PostResult {
@@ -36,6 +38,26 @@ export interface PostResult {
   attachments: string[];
   linked: string[];
   decision?: Decision;
+}
+
+/** One channel entry as the conversation view shows it. */
+export interface ChannelEntry {
+  id: string;
+  at: Instant;
+  author: string;
+  kind: "note" | "decision" | "recording" | "answer";
+  title: string;
+  /** What was typed, without the transcript. */
+  text: string;
+  /** The recording's transcript, one moment per segment, with its time in the recording. */
+  moments: Array<{ segmentId: string; start: number; end: number; text: string }>;
+  /** True when the recording itself is kept and can be played back. */
+  playable: boolean;
+  attachments: Array<{ id: string; title: string; fileName?: string }>;
+  links: Array<{ url: string; artifactId?: string; title?: string }>;
+  decision?: { id: string; statement: string; status: Decision["status"]; scope: string[] };
+  /** The question this entry answers, as it was asked. */
+  answers?: { id: string; question: string };
 }
 
 export type QuestionKind = "confirm-decision" | "gap";
@@ -57,6 +79,8 @@ export interface ChannelDeps {
   converters?: DocumentConverter[];
   /** Folder for figures extracted from attachments. */
   workDir: string;
+  /** Data directory: a recording is copied into its blob store, so the entry can play it back. */
+  dataDir?: string;
   clock?: () => Instant;
   /** A code symbol or entity needs this many linked artifacts before a missing decision is a gap. */
   gapMinArtifacts?: number;
@@ -107,8 +131,10 @@ export class Channel {
     const blocks: DocumentBlock[] = [];
     if (p.text?.trim()) blocks.push({ headingPath: [], text: p.text.trim(), author: p.author, at });
     let kind: CanonicalDocument["kind"] = p.decision ? "decision-record" : "message";
+    let blob: string | undefined;
     if (p.audio) {
       if (!this.d.transcriber) throw new InputError("no transcriber configured for recordings");
+      if (this.d.dataDir) blob = (await storeBlob(this.d.dataDir, p.audio)).blob;
       const pieces = await this.d.transcriber.transcribe(p.audio, { diarize: true });
       // The same 30 to 90 second moments as meeting recordings, so answers cite a point in the talk.
       for (const mo of buildMoments(pieces)) {
@@ -128,8 +154,13 @@ export class Channel {
     const title = p.answers ? `Answer from ${p.author}` : p.decision ? `Decision recorded by ${p.author}` : kind === "audio" ? `Recording from ${p.author}` : `Note from ${p.author}`;
     const r = await ingestor.ingest(run, source, {
       externalId, kind, title, authors: [p.author], createdAt: at, updatedAt: at, blocks, references: refs,
-      ...(p.audio ? { metadata: { recording: basename(p.audio) } } : {}),
-      ...(p.answers ? { metadata: { answers: p.answers } } : {}),
+      ...(blob ? { blob } : {}),
+      metadata: {
+        ...(p.audio ? { recording: basename(p.audio) } : {}),
+        ...(p.answers ? { answers: p.answers, ...(p.question ? { question: p.question } : {}) } : {}),
+        ...(p.links?.length ? { links: p.links } : {}),
+        ...(p.text?.trim() ? {} : { untyped: true }),
+      },
     });
     result.artifactId = r.artifactId;
     result.segmentIds = [...r.added, ...r.kept];
@@ -140,6 +171,73 @@ export class Channel {
       result.decision = landed.decision;
     }
     return result;
+  }
+
+  /**
+   * The conversation, newest first: every entry the viewer may read, with its transcript, attachments,
+   * links, the decision it recorded and the question it answers. Attachments are listed with the entry
+   * that brought them, not on their own.
+   */
+  async entries(projectId: string, o: { limit?: number; before?: Instant; viewer?: Viewer } = {}): Promise<{ entries: ChannelEntry[]; more: boolean }> {
+    const { store } = this.d;
+    const source = await this.source(projectId);
+    const vis = new VisibilityCheck(store, o.viewer);
+    const limit = Math.min(100, Math.max(1, o.limit ?? 30));
+    const all = (await store.listArtifacts(projectId, { sourceId: source.id }))
+      .filter((a) => !a.externalId.startsWith("file:") && a.status !== "deleted")
+      .map((a) => ({ a, at: a.createdAt ?? a.recordedAt }))
+      .filter((x) => !o.before || x.at < o.before)
+      .sort((x, y) => y.at.localeCompare(x.at) || y.a.id.localeCompare(x.a.id));
+    const shown: typeof all = [];
+    let more = false;
+    for (const x of all) {
+      if (!(await vis.artifactVisible(x.a.id))) continue;
+      if (shown.length === limit) {
+        more = true;
+        break;
+      }
+      shown.push(x);
+    }
+    const decisions = await store.listDecisions(projectId, {});
+    const out: ChannelEntry[] = [];
+    for (const { a, at } of shown) {
+      const segs = (await store.listSegmentsByArtifact(a.id)).sort((x, y) => (x.locator.timeStart ?? -1) - (y.locator.timeStart ?? -1));
+      const md = a.metadata ?? {};
+      const said = segs.filter((g) => g.modality !== "transcript").map((g) => g.text).join("\n\n");
+      const moments = segs.filter((g) => g.modality === "transcript" && g.locator.timeStart !== undefined).map((g) => ({ segmentId: g.id, start: g.locator.timeStart!, end: g.locator.timeEnd ?? g.locator.timeStart!, text: g.text }));
+      const linked = await store.linksFrom([a.id], ["LINKS_TO"]);
+      const attachments: ChannelEntry["attachments"] = [];
+      const linkedPages = new Map<string, { id: string; title: string }>();
+      for (const l of linked) {
+        const t = await store.getArtifact(l.to);
+        if (!t || !(await vis.artifactVisible(t.id))) continue;
+        if (t.sourceId === source.id && t.externalId.startsWith("file:")) {
+          const fileName = typeof t.metadata?.["fileName"] === "string" ? (t.metadata["fileName"] as string) : undefined;
+          attachments.push({ id: t.id, title: t.title, ...(fileName ? { fileName } : {}) });
+        } else if (l.evidence) linkedPages.set(l.evidence, { id: t.id, title: t.title });
+      }
+      const urls = Array.isArray(md["links"]) ? (md["links"] as unknown[]).filter((u): u is string => typeof u === "string") : [];
+      const norm = (u: string) => u.replace(/[#?].*$/, "").replace(/\/+$/, "").toLowerCase();
+      const links = urls.map((url) => {
+        const hit = [...linkedPages].find(([u]) => norm(u) === norm(url))?.[1];
+        return { url, ...(hit ? { artifactId: hit.id, title: hit.title } : {}) };
+      });
+      const segIds = new Set(segs.map((g) => g.id));
+      const d = decisions.find((x) => x.evidence.some((e) => segIds.has(e)) && x.origin === "human");
+      const visibleD = d ? await vis.decision(d) : undefined;
+      const answersId = typeof md["answers"] === "string" ? (md["answers"] as string) : undefined;
+      const question = typeof md["question"] === "string" ? (md["question"] as string) : undefined;
+      const kind: ChannelEntry["kind"] = answersId ? "answer" : a.kind === "decision-record" ? "decision" : moments.length ? "recording" : "note";
+      // An answer keeps "Q: ... A: ..." as its text; the view shows the question apart, so only the answer stays.
+      const text = answersId ? said.replace(/^Q: [\s\S]*?\nA: /, "") : md["untyped"] ? "" : said;
+      out.push({
+        id: a.id, at, author: a.authors[0] ?? "unknown", kind, title: a.title, text, moments,
+        playable: !!a.blob, attachments, links,
+        ...(visibleD ? { decision: { id: visibleD.id, statement: visibleD.statement, status: visibleD.status, scope: visibleD.scope } } : {}),
+        ...(answersId ? { answers: { id: answersId, question: question ?? said.match(/^Q: ([\s\S]*?)\nA: /)?.[1] ?? "" } } : {}),
+      });
+    }
+    return { entries: out, more };
   }
 
   /** Open questions: decisions recorded as proposed, and gaps. */
@@ -174,7 +272,7 @@ export class Channel {
     if ((q.kind !== "gap" && !yes && !no && !skip) || (q.kind === "gap" && !skip && text.trim().length < 8)) {
       throw new InputError(q.kind === "gap" ? "answer with the decision in a sentence, or 'skip'" : "answer yes, no or skip");
     }
-    await this.post(projectId, { author, text: `Q: ${q.text}\nA: ${text.trim()}`, answers: q.id });
+    await this.post(projectId, { author, text: `Q: ${q.text}\nA: ${text.trim()}`, answers: q.id, question: q.text });
     if (skip) return { question: q, outcome: "skipped" };
     if (q.kind === "confirm-decision") {
       const r = await this.d.ledger.confirm(q.targets[0]!, yes, author);

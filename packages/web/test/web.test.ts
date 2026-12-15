@@ -374,3 +374,36 @@ describe("decisions page", () => {
     expect(decisionStatus("accepted").tone).toBe("ok");
   });
 });
+
+describe("channel helpers", () => {
+  it("makes initials and a stable colour for an author", async () => {
+    const { initials, authorColor } = await import("../src/lib/channel.js");
+    expect(initials("Asha Rao")).toBe("AR");
+    expect(initials("meera")).toBe("ME");
+    expect(initials("  ")).toBe("?");
+    expect(authorColor("raj")).toBe(authorColor("Raj"));
+    expect(authorColor("raj")).toBeGreaterThanOrEqual(1);
+    expect(authorColor("raj")).toBeLessThanOrEqual(6);
+  });
+
+  it("finds links in typed text without trailing punctuation", async () => {
+    const { urlsIn, shortUrl } = await import("../src/lib/channel.js");
+    expect(urlsIn("See https://acme.atlassian.net/browse/PAY-12. Also (http://x.io/a), again https://acme.atlassian.net/browse/PAY-12")).toEqual([
+      "https://acme.atlassian.net/browse/PAY-12",
+      "http://x.io/a",
+    ]);
+    expect(shortUrl("https://acme.atlassian.net/browse/PAY-12/")).toBe("acme.atlassian.net/browse/PAY-12");
+    expect(shortUrl("not a url")).toBe("not a url");
+  });
+
+  it("formats times, orders pages oldest first and names recordings", async () => {
+    const { clock, conversation, recordingName } = await import("../src/lib/channel.js");
+    expect(clock(74)).toBe("1:14");
+    expect(clock(3725)).toBe("1:02:05");
+    const e = (id: string) => ({ id }) as never;
+    expect(conversation([{ entries: [e("c"), e("b")], more: true }, { entries: [e("a")], more: false }] as never).map((x) => (x as { id: string }).id)).toEqual(["a", "b", "c"]);
+    const at = new Date("2026-12-15T07:05:09Z");
+    expect(recordingName("audio/webm;codecs=opus", at)).toBe("voice-note-20261215T070509.webm");
+    expect(recordingName("audio/mp4", at)).toMatch(/\.m4a$/);
+  });
+});
