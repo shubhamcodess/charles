@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) built and green; 6f onwards in progress |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) built and green; 6g onwards in progress |
 
 ## 3. Decision ledger
 
@@ -562,6 +562,18 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   the ones before. The add form never prefills a secret, the token box is a password field, and the sign-in page
   opens only if its address is http or https.
 
+- **D-095 · 2026-12-15 · Status pages: a paged artifact list filtered by the viewer, one source's status, job counts per state.**
+  `GET /api/v1/artifacts` lists what the caller may read (filtered with `canSee` before paging, so the total
+  counts only readable items), newest first, by `source`, `kind` (checked against the artifact kinds, else 400)
+  and title words `q`; each row is the artifact's id, source, kind, title, address, version, status, authority,
+  last change and whether it holds a media file, never its body or ACL. `GET /api/v1/sources/:id/status` gives
+  the source (schedule, last sync and error, partial fields, whether a credential is held), per-state tallies of
+  its sync and media jobs, the open sync job if any, and, for callers who are not central-mode viewers, its
+  counts and its artifacts by kind and segments by modality (`sourceBreakdown` on the store, counted as
+  `countBySource`), so a viewer never learns how much there is that they cannot read. `GET /jobs` adds `counts`
+  per state under its kind and source filters, for the state tabs. Every count in the UI opens the list it
+  counts. The demo server runs a job runner with a fake six-second sync, so a sync can be followed in the cloud.
+
 ## 4. Architecture
 
 ```
@@ -716,7 +728,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f onwards planned (D-087). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g onwards planned (D-087). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -883,7 +895,7 @@ in by key).
 - [x] 6c App shell (D-092); checked in the cloud on sample data, still to open on the Mac with real data
 - [x] 6d Organizations, projects, keys and agent setup (D-093); checked in the cloud on sample data (created, keyed, paired, an agent key listed 13 tools), still to open on the Mac with real data
 - [x] 6e Sources, with the three Atlassian routes (D-094); checked in the cloud against fake servers (added each route, signed in through a fake MCP server, uploaded, switched, removed), still to try against real Atlassian on the Mac
-- [ ] 6f Ingestion status and jobs
+- [x] 6f Ingestion status and jobs (D-095); checked in the cloud with the demo's fake sync (started a sync and followed it to the end, retried a failed media file, followed each count to its list)
 - [ ] 6g Ask and search with citations
 - [ ] 6h Decisions and history
 - [ ] 6i Interview channel: chat and microphone
@@ -1127,3 +1139,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · 6c app shell: `packages/web` on the code graph's design system and stack, served by `kg serve` on the API port under a strict script policy; sign-in with the operator token or a project key, organization and project switchers, pairing link, overview and system pages, the rest as named placeholders; `whoami` returns scopes, project and pairing; generated API types with a freshness test (D-092).
 - 2026-12-15 · 6d admin pages: organizations and projects (create, delete with what goes), API keys (scopes, principals in central mode, shown once, revoke), code graph pairing with a connection test, agent setup with snippets and a live MCP tool check, snapshots download and load; `GET /api/v1/admin/server`; dialogs, toasts, tables and copy fields (D-093).
 - 2026-12-15 · 6e sources: add each kind with its roots, route and schedule; Atlassian REST token (Cloud or Data Center), MCP sign-in and export upload; sign in, upload with progress, switch route or replace a token, sync, full resync and remove with counts; partial-route notes; a credentials page; disk paths only for a local server's operator, git clone hardened, counts per source, route switch drops the old credential (D-094).
+- 2026-12-15 · 6f status and jobs: jobs page with state tabs and counts, kind and source filters, live refresh, cancel and retry, a job's detail (priority, lease, last sign of life, why it failed); a page per source with live sync, history, media work and counts that open their lists; an items list with search; `GET /artifacts`, `GET /sources/:id/status`, job counts (D-095).

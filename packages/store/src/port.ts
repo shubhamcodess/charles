@@ -128,6 +128,8 @@ export interface KnowledgeStore {
   countSegments(projectId: string): Promise<number>;
   /** What each source of a project holds, history included: what removing it would delete. */
   countBySource(projectId: string): Promise<Record<string, { artifacts: number; segments: number }>>;
+  /** What one source holds: its artifacts by kind and its segments by modality (counted as countBySource does). */
+  sourceBreakdown(projectId: string, sourceId: string): Promise<{ kinds: Record<string, number>; modalities: Record<string, number> }>;
   setEmbeddings(model: string, dimensions: number, records: EmbeddingRecord[]): Promise<void>;
   /** Segment ids that have no vector for this model yet. */
   segmentsMissingEmbedding(projectId: string, model: string, dimensions: number, limit: number): Promise<string[]>;

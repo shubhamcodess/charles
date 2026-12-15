@@ -49,7 +49,10 @@ export function jobRoutes(deps: HttpApiDeps): Route[] {
           .filter((j) => (!kinds.length || kinds.includes(j.kind)) && (!source || j.payload["sourceId"] === source))
           .sort(newestFirst);
         const p = page(all, paging(query));
-        return { ...p, items: p.items.map((j) => publicJob(j)) };
+        // How many jobs are in each state under the same kind and source filters, for the state tabs.
+        const counts: Record<string, number> = Object.fromEntries(STATES.map((st) => [st, 0]));
+        for (const j of await store.listJobs(projectId)) if ((!kinds.length || kinds.includes(j.kind)) && (!source || j.payload["sourceId"] === source)) counts[j.state] = (counts[j.state] ?? 0) + 1;
+        return { ...p, items: p.items.map((j) => publicJob(j)), counts };
       },
     ),
     route("GET", "/api/v1/jobs/:id", "read", { tag: "Jobs", summary: "One job: state, attempts, notBefore, lease, error" }, async ({ projectId, params }) => publicJob(await ownJob(projectId, params.id!))),
@@ -81,6 +84,32 @@ export function jobRoutes(deps: HttpApiDeps): Route[] {
         const p = page(syncs, paging(query, 20));
         const { id, name, kind, route: r, lastSyncAt, lastError } = s;
         return { source: { id, name, kind, route: r, lastSyncAt, lastError }, syncs: { ...p, items: p.items.map((j) => publicJob(j)) } };
+      },
+    ),
+    route(
+      "GET",
+      "/api/v1/sources/:id/status",
+      "read",
+      { tag: "Sources", summary: "One source: what it holds by kind and modality, its media work and its open jobs" },
+      async ({ projectId, params, viewer }) => {
+        const s = await ownSource(deps, projectId, params.id!);
+        const mine = (await store.listJobs(projectId)).filter((j) => j.payload["sourceId"] === s.id);
+        const tally = (kind: string) => {
+          const t: Record<string, number> = Object.fromEntries(STATES.map((st) => [st, 0]));
+          for (const j of mine) if (j.kind === kind) t[j.state] = (t[j.state] ?? 0) + 1;
+          return t;
+        };
+        const { id, name, kind, route: r, schedule, lastSyncAt, lastError, partialFields, createdAt } = s;
+        const syncing = mine.find((j) => j.kind === "sync-source" && (j.state === "running" || j.state === "queued"));
+        // Counts would include content a central-mode viewer may not read, so those callers get none (as GET /sources).
+        const held = viewer ? {} : { counts: (await store.countBySource(projectId))[s.id] ?? { artifacts: 0, segments: 0 }, ...(await store.sourceBreakdown(projectId, s.id)) };
+        return {
+          source: { id, name, kind, route: r, schedule, createdAt, lastSyncAt, lastError, partialFields: partialFields ?? [], hasCredential: !!s.credentialId },
+          ...held,
+          syncs: tally("sync-source"),
+          media: tally("media"),
+          ...(syncing ? { syncing: publicJob(syncing) } : {}),
+        };
       },
     ),
   ];

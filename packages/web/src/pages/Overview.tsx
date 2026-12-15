@@ -1,7 +1,9 @@
-import { Activity, DatabaseZap, FileText, FolderOpen, GitBranch, Github, MessagesSquare, Upload, type LucideIcon } from "lucide-react";
+import { Activity, ArrowRight, DatabaseZap, FileText, FolderOpen, GitBranch, Github, MessagesSquare, Upload, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { useJobs, useOverview } from "../api/queries";
 import { absolute, fmt, jobKindLabel, sourceKindLabel, timeAgo } from "../lib/format";
+import { artifactKindLabel } from "../lib/jobs";
 import { projectPath, useScope } from "../shell/useScope";
 import { Empty, ErrorState, jobStateLabel, jobTone, ListSkeleton, PageHead, PageLink, Pill, Skeleton } from "../ui/States";
 
@@ -11,14 +13,15 @@ const SOURCE_ICONS: Record<string, LucideIcon> = {
 
 const ROUTES: Record<string, string> = { "rest-token": "REST token", "mcp-oauth": "MCP sign-in", "export-upload": "Export upload", local: "Local" };
 
-function Stat({ k, n, d, loading }: { k: string; n?: string; d?: ReactNode; loading?: boolean }) {
-  return (
-    <div className="card stat">
-      <div className="k">{k}</div>
+function Stat({ k, n, d, loading, to }: { k: string; n?: string; d?: ReactNode; loading?: boolean; to?: () => void }) {
+  const body = (
+    <>
+      <div className="k">{k}{to && <ArrowRight className="i go" aria-hidden />}</div>
       <div className="n">{loading ? <Skeleton w={72} h={30} /> : n}</div>
       <div className="d">{loading ? <Skeleton w="60%" h={10} /> : d}</div>
-    </div>
+    </>
   );
+  return to ? <button className="card stat statBtn" onClick={to}>{body}</button> : <div className="card stat">{body}</div>;
 }
 
 export function Overview() {
@@ -26,6 +29,7 @@ export function Overview() {
   const ov = useOverview(projectId);
   const jobs = useJobs(projectId, 8);
   const base = (page: string) => (orgId && projectId ? projectPath(orgId, projectId, page) : "/");
+  const navigate = useNavigate();
 
   const kinds = Object.entries(ov.data?.artifactsByKind ?? {}).sort((a, b) => b[1].count - a[1].count);
   const artifacts = kinds.reduce((a, [, v]) => a + v.count, 0);
@@ -45,8 +49,8 @@ export function Overview() {
         <div className="card"><ErrorState error={ov.error} what="Project overview" onRetry={() => ov.refetch()} /></div>
       ) : (
         <div className="statGrid">
-          <Stat k="Sources" loading={ov.isLoading} n={fmt(sources.length)} d={failing ? <Pill tone="bad">{failing} with an error</Pill> : `${ov.data?.repositories.length ?? 0} repositories`} />
-          <Stat k="Artifacts" loading={ov.isLoading} n={fmt(artifacts)} d={ov.data?.segments !== undefined ? `${fmt(ov.data.segments)} segments` : "pages, issues, PRs, recordings…"} />
+          <Stat k="Sources" to={() => navigate(base("sources"))} loading={ov.isLoading} n={fmt(sources.length)} d={failing ? <Pill tone="bad">{failing} with an error</Pill> : `${ov.data?.repositories.length ?? 0} repositories`} />
+          <Stat k="Items" to={artifacts ? () => navigate(base("artifacts")) : undefined} loading={ov.isLoading} n={fmt(artifacts)} d={ov.data?.segments !== undefined ? `${fmt(ov.data.segments)} passages` : "pages, issues, PRs, recordings…"} />
           <Stat k="Decisions" loading={ov.isLoading} n={fmt(ov.data?.decisions.current ?? 0)} d="accepted and current" />
           <Stat k="Open questions" loading={ov.isLoading} n={fmt(ov.data?.openQuestions.count ?? 0)} d="waiting for a person to answer" />
         </div>
@@ -65,14 +69,14 @@ export function Overview() {
               <ErrorState error={ov.error} what="Sources" onRetry={() => ov.refetch()} />
             ) : sources.length === 0 ? (
               <Empty icon={<DatabaseZap className="i" />} title="No sources yet">
-                Add a repository, a Confluence space, a Jira project or a folder, and it is read into the project. Adding from here comes in part 6e.
+                Add a repository, a Confluence space, a Jira project or a folder, and it is read into the project. Add one from Sources.
               </Empty>
             ) : (
               <ul className="list">
                 {sources.map((s) => {
                   const Icon = SOURCE_ICONS[s.kind] ?? DatabaseZap;
                   return (
-                    <li key={s.id} className="withIcon">
+                    <li key={s.id} className="withIcon clickRow" onClick={() => navigate(`${base("sources")}/${encodeURIComponent(s.id)}`)}>
                       <span className="srcKind" aria-hidden><Icon /></span>
                       <div className="t">
                         {s.name}
@@ -104,7 +108,7 @@ export function Overview() {
               <>
                 <ul className="list">
                   {jobs.data!.items.map((j) => (
-                    <li key={j.id}>
+                    <li key={j.id} className="clickRow" onClick={() => navigate(`${base("jobs")}?job=${encodeURIComponent(j.id)}`)}>
                       <div className="t">
                         {jobKindLabel(j.kind)}{j.payload.doc?.title ? `: ${j.payload.doc.title}` : ""}
                         {j.error ? <span className="errLine" title={j.error}>{j.error}</span> : <small>{j.id}{j.attempts > 1 ? ` · attempt ${j.attempts}` : ""}</small>}
@@ -127,16 +131,16 @@ export function Overview() {
         <section className="tile sec" aria-labelledby="kinds-h">
           <div className="listHead">
             <h2 id="kinds-h">What was ingested</h2>
-            <span className="note">{fmt(artifacts)} artifacts by kind</span>
+            <span className="note">{fmt(artifacts)} items by kind</span>
           </div>
           <div className="screen">
             <div className="kindBars">
               {kinds.map(([k, v]) => (
-                <div className="kindBar" key={k}>
-                  <span>{k.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase())}</span>
-                  <span className="bar" role="img" aria-label={`${v.count} ${k}`}><i style={{ width: `${(v.count / maxKind) * 100}%` }} /></span>
+                <button className="kindBar barBtn" key={k} onClick={() => navigate(`${base("artifacts")}?kind=${encodeURIComponent(k)}`)} aria-label={`${fmt(v.count)} ${artifactKindLabel(k, v.count !== 1)}, open the list`}>
+                  <span>{artifactKindLabel(k, true)}</span>
+                  <span className="bar" aria-hidden><i style={{ width: `${(v.count / maxKind) * 100}%` }} /></span>
                   <span className="n">{fmt(v.count)}</span>
-                </div>
+                </button>
               ))}
             </div>
           </div>

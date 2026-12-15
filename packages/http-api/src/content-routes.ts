@@ -2,11 +2,11 @@ import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { pipeline as streamPipeline } from "node:stream/promises";
-import { InputError, NotFoundError, type AccessRoute, type Credential, type SourceKind } from "@kg/core";
+import { ARTIFACT_KINDS, InputError, NotFoundError, canSee, type AccessRoute, type ArtifactKind, type Credential, type SourceKind } from "@kg/core";
 import { ingestStatus, knowledgeOverview, readArtifact } from "@kg/mcp-server";
 import { PRIORITY } from "@kg/pipeline";
 import { VisibilityCheck, changeTimeline, history, recordLink, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
-import { HttpError, route, str, strs, type Route } from "./router.js";
+import { HttpError, page, paging, route, str, strs, type Route } from "./router.js";
 import type { HttpApiDeps } from "./server.js";
 
 /** Sources as callers see them: no sync cursor, no credential id. */
@@ -42,6 +42,27 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
       if (!b.nodeId && !b.symbolKey && !b.path) throw new HttpError(400, "pass nodeId, symbolKey, or repo and path");
       return ranker.forCode(projectId, b as { nodeId?: string; symbolKey?: string; repo?: string; path?: string }, { ...(b as object), viewer });
     }),
+    route(
+      "GET",
+      "/api/v1/artifacts",
+      "read",
+      { tag: "Knowledge", summary: "Artifacts the caller may read, newest first, paged; by source and kind", query: { source: "string, source id", kind: "string, comma separated artifact kinds", q: "string, words the title holds", limit: "number (default 50, max 200)", offset: "number" } },
+      async ({ projectId, query, viewer }) => {
+        const kinds = strs(query.get("kind"));
+        for (const k of kinds) if (!(ARTIFACT_KINDS as readonly string[]).includes(k)) throw new HttpError(400, `kind must be among ${ARTIFACT_KINDS.join(", ")}`);
+        const source = query.get("source") ?? undefined;
+        const words = (query.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+        // Filtered by what the viewer may read before paging, so the total counts only those.
+        const all = (await store.listArtifacts(projectId, { ...(source ? { sourceId: source } : {}), ...(kinds.length ? { kinds: kinds as ArtifactKind[] } : {}) }))
+          .filter((a) => canSee(a.acl, viewer) && words.every((w) => a.title.toLowerCase().includes(w)))
+          .sort((a, b) => (b.updatedAt ?? b.recordedAt).localeCompare(a.updatedAt ?? a.recordedAt) || a.id.localeCompare(b.id));
+        const p = page(all, paging(query));
+        return {
+          ...p,
+          items: p.items.map(({ id, sourceId, kind, title, url, repo, version, status, authority, updatedAt, recordedAt, blob }) => ({ id, sourceId, kind, title, url, repo, version, status, authority, updatedAt: updatedAt ?? recordedAt, media: !!blob })),
+        };
+      },
+    ),
     route("GET", "/api/v1/artifacts/:id", "read", { tag: "Knowledge", summary: "Read an artifact, by heading or offset", query: { heading: "string", offset: "number", maxTokens: "number", history: "boolean" } }, async ({ projectId, params, query, viewer }) => {
       const r = await readArtifact(store, projectId, {
         id: params.id!,

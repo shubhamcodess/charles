@@ -104,6 +104,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts the caller may read, newest first, paged; by source and kind
+         * @description A project key with read scope, or the operator naming the project.
+         */
+        get: operations["getApiV1Artifacts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/artifacts/{id}": {
         parameters: {
             query?: never;
@@ -340,6 +360,26 @@ export interface paths {
          * @description A project key with read scope, or the operator naming the project.
          */
         get: operations["getApiV1SourcesIdHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One source: what it holds by kind and modality, its media work and its open jobs
+         * @description A project key with read scope, or the operator naming the project.
+         */
+        get: operations["getApiV1SourcesIdStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1146,6 +1186,60 @@ export interface operations {
             };
         };
     };
+    getApiV1Artifacts: {
+        parameters: {
+            query?: {
+                /** @description source id */
+                source?: string;
+                /** @description comma separated artifact kinds */
+                kind?: string;
+                /** @description words the title holds */
+                q?: string;
+                /** @description default 50, max 200 */
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description The project, when the operator token is used instead of a project key (or ?project=). */
+                "x-kg-project"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key, a wrong key, or too little scope */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found, or not visible to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getApiV1ArtifactsId: {
         parameters: {
             query?: {
@@ -1755,6 +1849,52 @@ export interface operations {
                 limit?: number;
                 offset?: number;
             };
+            header?: {
+                /** @description The project, when the operator token is used instead of a project key (or ?project=). */
+                "x-kg-project"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key, a wrong key, or too little scope */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found, or not visible to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getApiV1SourcesIdStatus: {
+        parameters: {
+            query?: never;
             header?: {
                 /** @description The project, when the operator token is used instead of a project key (or ?project=). */
                 "x-kg-project"?: string;

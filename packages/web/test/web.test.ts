@@ -10,6 +10,12 @@ import {
   scheduleLabel, secretChoices, type AccessRoute, type SourceKind,
 } from "../src/lib/sources.js";
 import { ROUTES } from "../../admin/src/index.js";
+import { ARTIFACT_KINDS, MODALITIES } from "../../core/src/model.js";
+import { HEAVY_KINDS } from "../../pipeline/src/jobs.js";
+import {
+  ARTIFACT_KIND_LIST, HEAVY_JOB_KINDS, JOB_KINDS, artifactKindLabel, bars, canCancel, canRetry, jobDuration, jobFilterFrom, jobFilterParams,
+  jobQuery, jobSubject, jobTitle, modalityLabel, priorityLabel, rangeText, safeHttpUrl, waitingText,
+} from "../src/lib/jobs.js";
 import { navFor } from "../src/shell/nav.js";
 import { projectPath, scopeFromPath } from "../src/shell/useScope.js";
 import { currentOpenApi } from "../scripts/openapi-source.js";
@@ -164,5 +170,54 @@ describe("source forms (6e)", () => {
     expect(nextStep({ kind: "jira", route: "mcp-oauth", hasCredential: false, root: {} })).toBe("sign-in");
     expect(nextStep({ kind: "jira", route: "export-upload", hasCredential: false, root: {} })).toBe("upload");
     expect(nextStep({ kind: "jira", route: "export-upload", hasCredential: false, root: { path: "/data/up/x.csv" } })).toBeUndefined();
+  });
+});
+
+describe("jobs and items (6f)", () => {
+  it("knows every job kind, artifact kind and modality the server has, and which jobs are heavy", () => {
+    expect([...JOB_KINDS].sort()).toEqual(["conventions", "embed", "media", "reembed", "relink", "sync-source", "verify"]);
+    expect([...HEAVY_JOB_KINDS].sort()).toEqual([...HEAVY_KINDS].sort());
+    expect([...ARTIFACT_KIND_LIST].sort()).toEqual([...ARTIFACT_KINDS].sort());
+    for (const m of MODALITIES) expect(modalityLabel(m)).not.toBe(m);
+    expect(artifactKindLabel("pull-request", true)).toBe("Pull requests");
+    expect(artifactKindLabel("image")).toBe("Picture");
+    expect(artifactKindLabel("meeting")).toBe("Meeting");
+    expect(artifactKindLabel("design_doc")).toBe("Design doc");
+  });
+
+  it("reads and writes the jobs filter in the page address, dropping what it does not know", () => {
+    const f = jobFilterFrom(new URLSearchParams("state=failed&kind=media&source=src_1&offset=50"));
+    expect(f).toEqual({ state: "failed", kind: "media", source: "src_1", offset: 50 });
+    expect(jobFilterFrom(new URLSearchParams("state=sleeping&kind=dance&offset=-4"))).toEqual({ offset: 0 });
+    expect(jobFilterParams({ ...f, offset: 0 })).toEqual({ state: "failed", kind: "media", source: "src_1" });
+    expect(jobQuery(f, 25)).toEqual({ limit: 25, offset: 50, state: "failed", kind: "media", source: "src_1" });
+  });
+
+  it("describes a job in words", () => {
+    const names = (id: string) => (id === "src_1" ? "Engineering wiki" : undefined);
+    expect(jobSubject({ payload: { sourceId: "src_1" } }, names)).toBe("Engineering wiki");
+    expect(jobSubject({ payload: { sourceId: "src_1", doc: { title: "standup.m4a" } } }, names)).toBe("standup.m4a");
+    expect(jobSubject({ payload: {} })).toBeUndefined();
+    expect(jobTitle({ kind: "sync-source", payload: { sourceId: "src_9" } }, names)).toBe("Sync: src_9");
+    expect([priorityLabel(0), priorityLabel(50), priorityLabel(100)]).toEqual(["Started by hand", "Scheduled", "Backfill"]);
+    const t0 = Date.parse("2026-12-15T10:00:00Z");
+    expect(jobDuration({ startedAt: "2026-12-15T10:00:00Z", finishedAt: "2026-12-15T10:01:20Z" })).toBe("1 min 20 s");
+    expect(jobDuration({ startedAt: "2026-12-15T10:00:00Z" }, t0 + 9_000)).toBe("9 s");
+    expect(jobDuration({ startedAt: "2026-12-15T08:00:00Z", finishedAt: "2026-12-15T10:00:00Z" })).toBe("2 h");
+    expect(jobDuration({})).toBeUndefined();
+    expect(waitingText({ state: "queued", kind: "media" }, t0)).toMatch(/heavy/);
+    expect(waitingText({ state: "queued", kind: "embed", notBefore: "2026-12-15T10:05:00Z" }, t0)).toMatch(/waits/);
+    expect(waitingText({ state: "running", kind: "media" }, t0)).toBeUndefined();
+    expect([canCancel({ state: "queued" }), canCancel({ state: "running" }), canRetry({ state: "failed" }), canRetry({ state: "cancelled" }), canRetry({ state: "done" })]).toEqual([true, false, true, true, false]);
+  });
+
+  it("scales bars, counts pages and only links to web addresses", () => {
+    expect(bars({ page: 4, issue: 8, image: 0 })).toEqual([{ key: "issue", n: 8, share: 1 }, { key: "page", n: 4, share: 0.5 }]);
+    expect(bars(undefined)).toEqual([]);
+    expect(rangeText(25, 25, 230)).toBe("26–50 of 230");
+    expect(rangeText(0, 0, 0)).toBe("none");
+    expect(safeHttpUrl("https://acme.atlassian.net/wiki/x")).toBe("https://acme.atlassian.net/wiki/x");
+    expect(safeHttpUrl("javascript:alert(1)")).toBeUndefined();
+    expect(safeHttpUrl("not a url")).toBeUndefined();
   });
 });

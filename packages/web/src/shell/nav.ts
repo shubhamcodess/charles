@@ -27,7 +27,7 @@ export const NAV: NavGroup[] = [
       { page: "overview", label: "Overview", icon: LayoutDashboard, scope: "project", summary: "Sources, what was ingested and recent jobs for this project." },
       { page: "projects", label: "Projects", icon: Boxes, scope: "project", operator: true, summary: "Create, list and delete the projects of this organization." },
       { page: "sources", label: "Sources", icon: DatabaseZap, scope: "project", summary: "Add git, GitHub, Confluence, Jira, folder, upload and channel sources, pick each Atlassian route, sync and remove." },
-      { page: "jobs", label: "Jobs", icon: Activity, scope: "project", part: "6f", summary: "Ingestion status per source and every job with its live state, attempts and lease; cancel and retry." },
+      { page: "jobs", label: "Jobs", icon: Activity, scope: "project", summary: "Ingestion status per source and every job with its live state, attempts and lease; cancel and retry." },
     ],
   },
   {

@@ -65,9 +65,25 @@ await admin.createProject(other.id, "Data pipeline");
 await admin.createProject("eval-org", "Mobile app", "iOS and Android clients.");
 const key = await admin.createApiKey("prj_shop", "demo-reader", ["read"]);
 
+// No connectors run in the demo either: a sync takes a few seconds and marks its source synced, so a
+// sync can be started from the UI and followed to its end. An MCP source nobody signed in to fails.
+const runner = new JobRunner(store);
+runner.on("sync-source", async (j) => {
+  await new Promise((r) => setTimeout(r, 6_000));
+  const s = await store.getSource(String(j.payload["sourceId"]));
+  if (!s) return;
+  const { lastError: _e, ...rest } = s;
+  if (s.route === "mcp-oauth" && !s.credentialId) {
+    await store.upsertSource({ ...s, lastError: "not signed in to the MCP server; sign in and sync again" });
+    throw new Error("not signed in to the MCP server; sign in and sync again");
+  }
+  await store.upsertSource({ ...rest, lastSyncAt: new Date().toISOString() });
+});
+runner.startPolling();
+
 const dataDir = await mkdtemp(join(tmpdir(), "kg-demo-"));
 const server = createHttpApi({
-  store, ranker, admin, jobs: new JobRunner(store), ledger: new Ledger(store, embedder), verifier: new Verifier({ store }),
+  store, ranker, admin, jobs: runner, ledger: new Ledger(store, embedder), verifier: new Verifier({ store }),
   uploadsDir: join(dataDir, "uploads"), dataDir, version: "0.1.0-demo",
   operator: { ...(token ? { token } : {}), open: !token, central: false },
   ui: { dir: join(here, "..", "dist") },

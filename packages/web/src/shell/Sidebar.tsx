@@ -43,7 +43,7 @@ export function Sidebar({ scope, operator, collapsed, onToggle, onNavigate }: {
               <span className="label">{g.label}</span>
               {g.items.map((item) => {
                 const href = hrefFor(item, scope);
-                const current = item.scope === (scope.admin ? "admin" : "project") && item.page === scope.page;
+                const current = item.scope === (scope.admin ? "admin" : "project") && item.page === (scope.page === "artifacts" ? "sources" : scope.page);
                 const Icon = item.icon;
                 const body = (
                   <>
