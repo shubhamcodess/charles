@@ -8,6 +8,7 @@ import { timeAgo } from "../lib/format";
 import { artifactKindLabel } from "../lib/jobs";
 import { METHOD, PREDICATE, STATES, VERDICT, claimLine, claimOrder, readableEvidence, shortCommit, verdictNote } from "../lib/verify";
 import { AiMark } from "../ui/AiMark";
+import { CodeLink } from "../ui/CodeLink";
 import { Dialog } from "../ui/Dialog";
 import { ErrorText } from "../ui/ErrorText";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
@@ -136,13 +137,29 @@ function By({ v }: { v: Pick<VerdictInfo, "method" | "commit"> }) {
   );
 }
 
+/** The claim in words, with the code it names as links to the code graph and to the code view. */
+function ClaimText({ c }: { c: CheckedClaim }) {
+  const ref = (key?: string) => (key ? c.code?.find((m) => m.symbolKey === key) : undefined);
+  const subject = ref(c.subject);
+  if (!subject || (c.predicate === "exists" && c.object)) return <code>{claimLine(c)}</code>;
+  if (c.predicate === "exists") return <CodeLink code={subject} />;
+  if (c.predicate === "behaviour") return <span className="vClaimParts"><code>what</code> <CodeLink code={subject} /> <code>does</code></span>;
+  const object = ref(c.object);
+  return (
+    <span className="vClaimParts">
+      <CodeLink code={subject} /> <code>{(PREDICATE[c.predicate] ?? c.predicate).toLowerCase()}</code>{" "}
+      {object ? <CodeLink code={object} /> : c.object ? <code>{c.object}</code> : null}
+    </span>
+  );
+}
+
 function ClaimRow({ c }: { c: CheckedClaim }) {
   const verdict = VERDICT[c.verdict ?? "insufficient"]!;
   return (
     <li className={`vClaim ${c.verdict ?? "insufficient"}`}>
       <VerdictIcon v={c.verdict} />
       <div className="vClaimBody">
-        <p className="vClaimText"><span className="chip">{PREDICATE[c.predicate] ?? c.predicate}</span> <code>{claimLine(c)}</code></p>
+        <p className="vClaimText"><span className="chip">{PREDICATE[c.predicate] ?? c.predicate}</span> <ClaimText c={c} /></p>
         <p className="vEvidence">
           <span className={verdict.tone === "bad" ? "vBad" : undefined}>{c.verdict ? verdict.label : "Not checked yet"}</span>
           {c.evidence && (c.method === "human" || c.method === "agent" ? verdictNote(c.evidence) && <>: {verdictNote(c.evidence)}</> : <>: {readableEvidence(c.evidence)}</>)}

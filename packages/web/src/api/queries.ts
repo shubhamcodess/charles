@@ -1,3 +1,4 @@
+import type { CodeMention } from "../lib/code";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api, ApiError, projectHeader, unwrap, type Health, type Job, type JobState, type KnowledgeOverview, type Organization, type Paged, type Project, type WhoAmI } from "./client";
 import type { AccessRoute, SecretKind, SourceKind, SourceRecord } from "../lib/sources";
@@ -86,8 +87,8 @@ export const useServerInfo = () => {
 };
 
 /** Operator only: every project, for counts per organization. */
-export const useAllProjects = () =>
-  useQuery({ queryKey: ["projects", "operator", "all"], queryFn: () => unwrap<Project[]>(api.GET("/api/v1/admin/projects")) });
+export const useAllProjects = (enabled = true) =>
+  useQuery({ queryKey: ["projects", "operator", "all"], enabled, queryFn: () => unwrap<Project[]>(api.GET("/api/v1/admin/projects")) });
 
 export const useProjectDetail = (id?: string, enabled = true) =>
   useQuery({
@@ -235,6 +236,7 @@ export interface EvidenceItem {
   verification: string;
   needsVerification: boolean;
   missingSymbols?: string[];
+  code?: CodeMention[];
   why: string[];
   score: number;
   features: Record<string, number>;
@@ -385,13 +387,13 @@ export const useDecisionTimeline = (projectId: string | undefined, f: { query?: 
     queryFn: () => unwrap<DecisionTimeline>(api.GET("/api/v1/decisions", { params: { ...projectHeader(projectId!), query: q({ query: f.query?.trim(), scope: f.scope, asOf: f.asOf, limit: 30 }) } } as never)),
   });
 
-export const useHistory = (projectId: string | undefined, f: { name?: string; asOf?: string }) =>
+export const useHistory = (projectId: string | undefined, f: { name?: string; symbolKey?: string; asOf?: string }) =>
   useQuery({
     queryKey: ["history", projectId, f],
-    enabled: !!projectId && !!f.name?.trim(),
+    enabled: !!projectId && !!(f.name?.trim() || f.symbolKey),
     retry: false,
     placeholderData: (prev) => prev,
-    queryFn: () => unwrap<HistoryTimeline>(api.GET("/api/v1/history", { params: { ...projectHeader(projectId!), query: q({ name: f.name?.trim(), asOf: f.asOf, limit: 60 }) } } as never)),
+    queryFn: () => unwrap<HistoryTimeline>(api.GET("/api/v1/history", { params: { ...projectHeader(projectId!), query: q({ name: f.name?.trim(), symbolKey: f.symbolKey, asOf: f.asOf, limit: 60 }) } } as never)),
   });
 
 export const useChanges = (projectId: string | undefined, f: { by: string; bucket: string }) =>
@@ -444,7 +446,7 @@ export const useChannelQuestions = (projectId: string | undefined) =>
 export type VerificationStateName = "drifted" | "verified" | "unverifiable";
 export type VerdictName = "supported" | "contradicted" | "insufficient";
 export interface VerdictInfo { verdict: VerdictName; method: "code-graph" | "model" | "agent" | "human"; at: string; commit?: string; evidence?: string }
-export interface CheckedClaim extends Partial<VerdictInfo> { id: string; subject: string; predicate: string; object?: string; text: string }
+export interface CheckedClaim extends Partial<VerdictInfo> { id: string; subject: string; predicate: string; object?: string; text: string; code?: CodeMention[] }
 export interface CheckedPassage {
   segmentId: string;
   artifactId: string;
@@ -495,4 +497,27 @@ export const useQueryLog = (projectId: string | undefined, offset: number, enabl
     enabled: !!projectId && enabled,
     placeholderData: (prev) => prev,
     queryFn: () => unwrap<Paged<LoggedQuery>>(api.GET("/api/v1/queries", { params: { ...projectHeader(projectId!), query: { limit: 25, offset } } } as never)),
+  });
+
+// ---- Code view (6k) ----
+
+export interface CodeView extends EvidencePack { target?: CodeMention; related: CodeMention[]; relatedTotal: number }
+export interface CodeTarget { key?: string; nodeId?: string; repo?: string; path?: string }
+
+export const useCodeView = (projectId: string | undefined, t: CodeTarget, history: boolean) =>
+  useQuery({
+    queryKey: ["code", projectId, t, history],
+    enabled: !!projectId && !!(t.key || t.nodeId || t.path),
+    retry: false,
+    queryFn: () => unwrap<CodeView>(api.GET("/api/v1/code", { params: { ...projectHeader(projectId!), query: q({ ...t, history: history ? "true" : undefined }) } } as never)),
+  });
+
+export interface CodeSymbolPage { items: CodeMention[]; total: number; limit: number; offset: number; repos: string[] }
+
+export const useCodeSymbols = (projectId: string | undefined, f: { q: string; repo?: string; kind?: string; offset: number }) =>
+  useQuery({
+    queryKey: ["code-symbols", projectId, f],
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<CodeSymbolPage>(api.GET("/api/v1/code/symbols", { params: { ...projectHeader(projectId!), query: q({ q: f.q.trim() || undefined, repo: f.repo, kind: f.kind, limit: 30, offset: f.offset || undefined }) } } as never)),
   });

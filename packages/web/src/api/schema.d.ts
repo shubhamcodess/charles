@@ -104,6 +104,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Everything known about a piece of code: the symbol, the code around it, and ranked, cited evidence
+         * @description A project key with read scope, or the operator naming the project.
+         */
+        get: operations["getApiV1Code"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/symbols": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find code in the latest scan by name, paged
+         * @description A project key with read scope, or the operator naming the project.
+         */
+        get: operations["getApiV1CodeSymbols"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/artifacts": {
         parameters: {
             query?: never;
@@ -1515,9 +1555,127 @@ export interface operations {
                     symbolKey?: string;
                     repo?: string;
                     path?: string;
+                    /** @description artifact kinds */
+                    kinds?: string[];
+                    /** @description source ids */
+                    sourceIds?: string[];
+                    /** @description repositories */
+                    repos?: string[];
+                    /** @description ISO date: what was true then (valid time) */
+                    asOf?: string;
+                    /** @description keep superseded content */
+                    history?: boolean;
+                    budgetTokens?: number;
                 };
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key, a wrong key, or too little scope */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found, or not visible to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getApiV1Code: {
+        parameters: {
+            query?: {
+                /** @description symbol key */
+                key?: string;
+                /** @description code-graph node id */
+                nodeId?: string;
+                repo?: string;
+                /** @description file path in the repository */
+                path?: string;
+                history?: boolean;
+                budgetTokens?: number;
+            };
+            header?: {
+                /** @description The project, when the operator token is used instead of a project key (or ?project=). */
+                "x-kg-project"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key, a wrong key, or too little scope */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found, or not visible to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getApiV1CodeSymbols: {
+        parameters: {
+            query?: {
+                /** @description words the name holds */
+                q?: string;
+                repo?: string;
+                /** @description class, method, endpoint, ... */
+                kind?: string;
+                /** @description default 30, max 100 */
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description The project, when the operator token is used instead of a project key (or ?project=). */
+                "x-kg-project"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {

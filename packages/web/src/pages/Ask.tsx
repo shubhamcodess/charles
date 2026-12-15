@@ -9,7 +9,9 @@ import { ARTIFACT_KIND_LIST, artifactKindLabel } from "../lib/jobs";
 import { askFilterFrom, askFilterParams, citeWhere, clock, FEATURES, highlight, pct, SEARCH_PAGE, SEGMENT_STATUS, VERIFICATION, type AskFilter } from "../lib/evidence";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
+import { codeName } from "../lib/verify";
 import { AiMark } from "../ui/AiMark";
+import { CodeLinks } from "../ui/CodeLink";
 
 type Mark = "up" | "down";
 
@@ -130,7 +132,7 @@ export function AskPage() {
   );
 }
 
-function Insufficient({ tried, suggestions }: { tried: string[]; suggestions: string[] }) {
+export function Insufficient({ tried, suggestions }: { tried: string[]; suggestions: string[] }) {
   return (
     <div className="tile insuff">
       <div className="insuffHead">
@@ -159,7 +161,7 @@ function Tried({ tried, open }: { tried: string[]; open?: boolean }) {
   );
 }
 
-function EvidenceCard({ n, item, q, onOpen, projectId, queryId, canMark }: { n: number; item: EvidenceItem; q: string; onOpen: (it: EvidenceItem, play?: boolean) => void; projectId: string; queryId?: string; canMark: boolean }) {
+export function EvidenceCard({ n, item, q, onOpen, projectId, queryId, canMark }: { n: number; item: EvidenceItem; q: string; onOpen: (it: EvidenceItem, play?: boolean) => void; projectId: string; queryId?: string; canMark: boolean }) {
   const [why, setWhy] = useState(false);
   const [full, setFull] = useState(false);
   const [mark, setMark] = useState<Mark>();
@@ -198,9 +200,10 @@ function EvidenceCard({ n, item, q, onOpen, projectId, queryId, canMark }: { n: 
       {(item.needsVerification || item.missingSymbols?.length) && (
         <p className="evWarn">
           <AlertTriangle className="i" aria-hidden />
-          {item.missingSymbols?.length ? `Names code that is no longer in the latest scan: ${item.missingSymbols.join(", ")}.` : "Talks about code and hasn't been checked against it yet, so check before relying on it."}
+          {item.missingSymbols?.length ? `Names code that is no longer in the latest scan: ${item.missingSymbols.map(codeName).join(", ")}.` : "Talks about code and hasn't been checked against it yet, so check before relying on it."}
         </p>
       )}
+      {item.code?.length ? <CodeLinks code={item.code} /> : null}
       <div className="evFoot">
         <div className="row tight">
           {timed && <button className="btn secondary sm" onClick={() => onOpen(item, true)}><Play className="i" /> Play from {clock(item.locator.timeStart!)}</button>}

@@ -2,11 +2,11 @@ import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { pipeline as streamPipeline } from "node:stream/promises";
-import { ARTIFACT_KINDS, InputError, NotFoundError, canSee, type AccessRoute, type ArtifactKind, type Credential, type Decision, type SourceKind } from "@kg/core";
+import { ARTIFACT_KINDS, InputError, NotFoundError, canSee, type AccessRoute, type ArtifactKind, type CodeKind, type Credential, type Decision, type SourceKind } from "@kg/core";
 import { ingestStatus, knowledgeOverview, readArtifact } from "@kg/mcp-server";
 import { PRIORITY } from "@kg/pipeline";
 import { VisibilityCheck, changeTimeline, history, recordLink, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
-import type { RankFilters } from "@kg/ranking";
+import { codeMention, type RankFilters } from "@kg/ranking";
 import { SourceHttpError, listBranches, listReachableRepos } from "@kg/connectors";
 import { HttpError, page, paging, route, str, strs, type Route } from "./router.js";
 import type { HttpApiDeps } from "./server.js";
@@ -31,6 +31,18 @@ const FILTER_DOC = {
   asOf: "string, ISO date: what was true then (valid time)",
   history: "boolean, keep superseded content",
 };
+
+const CODE_KINDS: CodeKind[] = ["class", "interface", "enum", "method", "endpoint", "config-key", "topic", "service", "file"];
+
+/** Which code a request is about: a symbol key, a code-graph node id, or a repository and path. */
+function codeTarget(get: (k: "nodeId" | "symbolKey" | "repo" | "path") => string | undefined): { nodeId?: string; symbolKey?: string; repo?: string; path?: string } {
+  const t = Object.fromEntries((["nodeId", "symbolKey", "repo", "path"] as const).map((k) => [k, get(k)?.trim()]).filter(([, v]) => v)) as Record<string, string>;
+  for (const v of Object.values(t)) if (v.length > 1000) throw new HttpError(400, "a code reference is at most 1000 characters");
+  if (!t.nodeId && !t.symbolKey && !t.path) throw new HttpError(400, "pass a symbol key, a node id, or a repository and path");
+  return t;
+}
+
+const budgetOf = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? { budgetTokens: Math.min(Math.floor(v), 32_000) } : {});
 
 /** Only the documented filters reach the ranker; the viewer always comes from the key. */
 function rankFilters(b: Record<string, unknown>): RankFilters {
@@ -95,11 +107,53 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
       const offset = n(b.offset);
       return ranker.search(projectId, str(b.query, "query")!, { ...rankFilters(b), ...(limit ? { limit } : {}), ...(offset !== undefined ? { offset } : {}), viewer });
     }),
-    route("POST", "/api/v1/context-for-code", "read", { tag: "Knowledge", summary: "Evidence about a code symbol", body: { nodeId: "string", symbolKey: "string", repo: "string", path: "string" } }, async ({ projectId, body, viewer }) => {
+    route("POST", "/api/v1/context-for-code", "read", { tag: "Knowledge", summary: "Evidence about a code symbol", body: { nodeId: "string", symbolKey: "string", repo: "string", path: "string", ...FILTER_DOC, budgetTokens: "number" } }, async ({ projectId, body, viewer }) => {
       const b = await body();
-      if (!b.nodeId && !b.symbolKey && !b.path) throw new HttpError(400, "pass nodeId, symbolKey, or repo and path");
-      return ranker.forCode(projectId, b as { nodeId?: string; symbolKey?: string; repo?: string; path?: string }, { ...(b as object), viewer });
+      const t = codeTarget((k) => str(b[k], k, false));
+      return ranker.forCode(projectId, t, { ...rankFilters(b), ...budgetOf(b.budgetTokens), viewer });
     }),
+    route(
+      "GET",
+      "/api/v1/code",
+      "read",
+      {
+        tag: "Knowledge",
+        summary: "Everything known about a piece of code: the symbol, the code around it, and ranked, cited evidence",
+        query: { key: "string, symbol key", nodeId: "string, code-graph node id", repo: "string", path: "string, file path in the repository", history: "boolean", budgetTokens: "number" },
+      },
+      async ({ projectId, query, viewer }) => {
+        const t = codeTarget((k) => query.get(k === "symbolKey" ? "key" : k) || undefined);
+        const hist = query.get("history");
+        if (hist !== null && hist !== "true" && hist !== "false") throw new HttpError(400, "history must be true or false");
+        const refs = (await ranker.resolveCode(projectId, t)).map(codeMention);
+        const pack = await ranker.forCode(projectId, t, { ...(hist === "true" ? { history: true } : {}), ...budgetOf(query.get("budgetTokens") ? Number(query.get("budgetTokens")) : undefined), viewer });
+        const { symbols: _keys, ...rest } = pack;
+        return { ...rest, ...(refs[0] ? { target: refs[0] } : {}), related: refs.slice(1, 60), relatedTotal: Math.max(0, refs.length - 1) };
+      },
+    ),
+    route(
+      "GET",
+      "/api/v1/code/symbols",
+      "read",
+      { tag: "Knowledge", summary: "Find code in the latest scan by name, paged", query: { q: "string, words the name holds", repo: "string", kind: "string, class, method, endpoint, ...", limit: "number (default 30, max 100)", offset: "number" } },
+      async ({ projectId, query }) => {
+        const kind = query.get("kind") || undefined;
+        if (kind && !CODE_KINDS.includes(kind as CodeKind)) throw new HttpError(400, `kind must be one of ${CODE_KINDS.join(", ")}`);
+        const words = (query.get("q") ?? "").toLowerCase().split(/[\s.#:]+/).filter(Boolean).slice(0, 8);
+        const all = (await store.listCodeRefs(projectId)).filter((r) => r.exists);
+        const repos = [...new Set(all.map((r) => r.repo))].sort();
+        const repo = query.get("repo") || undefined;
+        const first = words[0] ?? "";
+        const found = all
+          .filter((r) => (!repo || r.repo === repo) && (!kind || r.kind === kind))
+          .map((r) => ({ r, m: codeMention(r) }))
+          .filter(({ r, m }) => words.every((w) => m.name.toLowerCase().includes(w) || r.fqn.toLowerCase().includes(w) || (r.path ?? "").toLowerCase().includes(w)))
+          .map(({ m }) => ({ m, rank: m.name.toLowerCase() === first ? 0 : m.name.toLowerCase().startsWith(first) ? 1 : 2 }))
+          .sort((a, b) => a.rank - b.rank || a.m.name.localeCompare(b.m.name) || a.m.symbolKey.localeCompare(b.m.symbolKey))
+          .map((x) => x.m);
+        return { ...page(found, paging(query, 30, 100)), repos };
+      },
+    ),
     route(
       "GET",
       "/api/v1/artifacts",
@@ -245,13 +299,23 @@ export function verifyRoutes(deps: HttpApiDeps): Route[] {
       const claims = await store.listClaims(projectId, one.items.map((x) => x.id));
       const titles = new Map<string, string>();
       for (const id of new Set(one.items.map((x) => x.artifactId))) titles.set(id, (await store.getArtifact(id))?.title ?? "");
+      // The code a claim is about, and whether it is still in the latest scan, so the page can link to it.
+      const mentionOf = async (key: string) => {
+        const ref = await store.getCodeRef(projectId, key);
+        if (ref) return codeMention(ref);
+        const [repo = "", kind = "", fqn = "", member] = key.split("::");
+        const cls = fqn.split(".").pop() ?? fqn;
+        return { symbolKey: key, name: member ? `${cls}.${member.replace(/\(.*$/, "")}` : cls, kind, repo, exists: false };
+      };
       const items = [];
       for (const sg of one.items) {
         const verdict = await store.latestVerification(sg.id);
         const mine = [];
         for (const c of claims.filter((x) => x.segmentId === sg.id)) {
           const v = await store.latestVerification(c.id);
-          mine.push({ id: c.id, subject: c.subject, predicate: c.predicate, ...(c.object ? { object: c.object } : {}), text: c.text, ...(v ? { verdict: v.verdict, method: v.method, at: v.at, ...(v.commit ? { commit: v.commit } : {}), ...(v.evidence ? { evidence: v.evidence } : {}) } : {}) });
+          const code = [];
+          for (const key of [c.subject, c.object]) if (key?.includes("::")) code.push(await mentionOf(key));
+          mine.push({ id: c.id, subject: c.subject, predicate: c.predicate, ...(c.object ? { object: c.object } : {}), text: c.text, ...(code.length ? { code } : {}), ...(v ? { verdict: v.verdict, method: v.method, at: v.at, ...(v.commit ? { commit: v.commit } : {}), ...(v.evidence ? { evidence: v.evidence } : {}) } : {}) });
         }
         // Contradicted claims first, then the ones nothing could check.
         const order = { contradicted: 0, insufficient: 1, supported: 2 } as Record<string, number>;
