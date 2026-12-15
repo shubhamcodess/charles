@@ -692,6 +692,16 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   remote project, stored key, connection test) and every MCP and API route are unchanged. Supersedes the UI
   link parts of D-092 and D-101; Cerebro needs no node page for this app.
 
+- **D-104 · 2026-12-15 · The UI shows the name "Charles", and the header's states drop the green-dot pills.**
+  Shubham asked for the app name in the header to be "Charles", and found the header's green-dot status pills
+  out of keeping with the design. The display name lives in one place, `packages/web/src/brand.ts`
+  (`APP_NAME`), read by the sidebar brand, the sign-in page and the browser tab title (Vite fills
+  `%APP_NAME%` in `index.html`); no package, module or identifier is renamed (rule 1). The header's states
+  are plain icon and text with no pill or dot: the API is a quiet pulse icon with its version in the tooltip,
+  and only when it stops answering does it take colour, saying "API down"; the code-graph pairing is an icon
+  and "Code graph" (for the operator, a link to the pairing page), or "Pair code graph" / "No code graph" in
+  muted text. Cerebro is changing its header the same way so the two match.
+
 ## 4. Architecture
 
 ```
@@ -846,7 +856,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l built (D-102); no links into the code graph's UI (D-103). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l built (D-102); no links into the code graph's UI (D-103); the name Charles and calmer header states (D-104). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -1263,3 +1273,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · 6k Code view: `GET /code` and `GET /code/symbols`, code mentioned by each evidence item and claim, code references linking to the node in the paired code graph by symbol key, a stable address for the view; `context_for_code` checks its target (D-101).
 - 2026-12-15 · 6l Conventions: per-repository page to confirm, reword, reject or reopen mined rules; `reopen` verdict; commit rules can't be confirmed or reworded; mining reports only new rules; placeholder page removed (D-102).
 - 2026-12-15 · No links into the code graph's UI: code references open this app's code view, the header shows the pairing as a status, the `codeProject=` address is gone; pairing and MCP unchanged (D-103).
+- 2026-12-15 · The UI shows the name Charles (from `brand.ts`), and the header's API and code-graph states are plain icon and text, with colour only when the API is down (D-104).

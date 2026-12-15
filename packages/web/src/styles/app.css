@@ -165,8 +165,6 @@ a{color:inherit;text-decoration:none}
 .collapseBtn{width:100%;justify-content:flex-start;gap:10px;padding:0 9px;height:34px;color:var(--text-2)}
 .app.collapsed .collapseBtn span{opacity:0}
 .crumbs .crumbBtn .v{max-width:180px;overflow:hidden;text-overflow:ellipsis}
-.statusPill{cursor:default}
-.statusPill.loading::before{opacity:.4}
 .hdrSearch form{margin:0}
 
 /* Tooltip (Radix) */
@@ -240,10 +238,18 @@ a{color:inherit;text-decoration:none}
 .menuNote{padding:0 8px 8px;color:var(--text-2);font-size:var(--fs-sm);max-width:280px}
 
 /* The header's code-graph pairing. */
-.pairBtn{margin-left:6px;color:var(--text-2)}
-.pairBtn .i:not(.arrow){width:15px;height:15px}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--text-3);flex:none}
-.dot.ok{background:var(--ok)}
+/* Header states: plain icon and text, no pill or dot; colour only for a problem, with words */
+.hdrState{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:var(--radius-sm);color:var(--text-2);font-size:var(--fs-xs);font-weight:var(--weight-medium);white-space:nowrap;cursor:default}
+.hdrState .i{width:15px;height:15px;flex:none;color:var(--text-3)}
+.hdrState.icon{width:30px;padding:0;justify-content:center}
+.hdrState.link{cursor:pointer;transition:background var(--duration-fast) var(--ease),color var(--duration-fast) var(--ease)}
+.hdrState.link:hover{background:var(--hover);color:var(--text)}
+.hdrState.link:hover .i{color:var(--text-2)}
+.hdrState.muted{color:var(--text-3)}
+.hdrState.bad,.hdrState.bad .i{color:var(--danger)}
+.hdrState.bad{background:var(--danger-soft)}
+.hdrState.loading .i{animation:hdrPulse 1.4s var(--ease) infinite}
+@keyframes hdrPulse{50%{opacity:.35}}
 
 /* Overview */
 .srcKind{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:var(--radius-sm);background:var(--bar);color:var(--text-2);flex:none}
