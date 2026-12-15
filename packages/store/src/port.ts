@@ -93,11 +93,15 @@ export interface KnowledgeStore {
   upsertProject(project: Project): Promise<void>;
   getProject(id: string): Promise<Project | undefined>;
   listProjects(organizationId?: string): Promise<Project[]>;
+  /** Removes an organization node only; callers delete its projects first. */
+  deleteOrganization(id: string): Promise<void>;
 
   // secrets and keys
   putCredential(c: Credential): Promise<void>;
   getCredential(id: string): Promise<Credential | undefined>;
   deleteCredential(id: string): Promise<void>;
+  /** A project's credentials, ciphertext included; callers strip it before anything leaves the process. */
+  listCredentials(projectId: string): Promise<Credential[]>;
   putApiKey(k: ApiKey): Promise<void>;
   findApiKeyByHash(hash: string): Promise<ApiKey | undefined>;
   listApiKeys(projectId: string): Promise<ApiKey[]>;
@@ -178,6 +182,14 @@ export interface KnowledgeStore {
    */
   reclaimStaleJobs(options: { staleBefore: Instant; policy: JobRetryPolicy; at?: Instant }): Promise<Job[]>;
   listJobs(projectId: string, states?: Job["state"][]): Promise<Job[]>;
+  getJob(id: string): Promise<Job | undefined>;
+  /** Cancels a job only while it is still queued. False when it was claimed or ended meanwhile. */
+  cancelQueuedJob(id: string, at?: Instant): Promise<boolean>;
+  /**
+   * Queues a failed or cancelled job again, as new: attempts back to 0, error, claim and lease
+   * cleared, payload kept. Returns the job as written, or undefined when it is in another state.
+   */
+  retryJob(id: string, at?: Instant): Promise<Job | undefined>;
 
   // logs
   logQuery(q: QueryLog): Promise<void>;

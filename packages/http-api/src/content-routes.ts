@@ -1,0 +1,269 @@
+import { createWriteStream } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { basename, join, resolve, sep } from "node:path";
+import { pipeline as streamPipeline } from "node:stream/promises";
+import { InputError, NotFoundError, type AccessRoute, type Credential, type SourceKind } from "@kg/core";
+import { ingestStatus, knowledgeOverview, readArtifact } from "@kg/mcp-server";
+import { PRIORITY } from "@kg/pipeline";
+import { VisibilityCheck, changeTimeline, history, recordLink, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
+import { HttpError, route, str, strs, type Route } from "./router.js";
+import type { HttpApiDeps } from "./server.js";
+
+/** Sources as callers see them: no sync cursor, no credential id. */
+export function publicSource<T extends { cursor?: unknown; credentialId?: string }>(s: T): Omit<T, "cursor" | "credentialId"> & { hasCredential: boolean } {
+  const { cursor: _c, credentialId, ...rest } = s;
+  return { ...rest, hasCredential: !!credentialId };
+}
+
+export async function ownSource(deps: HttpApiDeps, projectId: string, sourceId: string) {
+  const s = await deps.store.getSource(sourceId);
+  if (!s || s.projectId !== projectId) throw new HttpError(404, `no source ${sourceId} in this project`);
+  return s;
+}
+
+/** Content, sources and uploads: every route is scoped to the caller's project. */
+export function contentRoutes(deps: HttpApiDeps): Route[] {
+  const { store, ranker, admin, jobs } = deps;
+  const own = (projectId: string, sourceId: string) => ownSource(deps, projectId, sourceId);
+  return [
+    route("GET", "/api/v1/overview", "read", { tag: "Knowledge", summary: "What the project knows: sources, counts, recent decisions and open questions" }, async ({ projectId, viewer }) => knowledgeOverview(store, projectId, deps.channel, viewer)),
+    route("GET", "/api/v1/status", "read", { tag: "Sources", summary: "Ingestion status per source" }, async ({ projectId }) => ingestStatus(store, projectId)),
+    // The viewer always comes from the key, never from the request body.
+    route("POST", "/api/v1/ask", "read", { tag: "Knowledge", summary: "Ranked, cited evidence for a question", body: { question: "*string", anchors: "string[], code-graph node ids or symbol keys", asOf: "string, ISO date (valid time)", limit: "number", history: "boolean" } }, async ({ projectId, body, viewer }) => {
+      const b = await body();
+      return ranker.ask(projectId, { ...(b as object), question: str(b.question, "question")!, viewer });
+    }),
+    route("POST", "/api/v1/search", "read", { tag: "Knowledge", summary: "Search segments", body: { query: "*string", limit: "number", offset: "number", kinds: "string[]" } }, async ({ projectId, body, viewer }) => {
+      const b = await body();
+      return ranker.search(projectId, str(b.query, "query")!, { ...(b as object), viewer });
+    }),
+    route("POST", "/api/v1/context-for-code", "read", { tag: "Knowledge", summary: "Evidence about a code symbol", body: { nodeId: "string", symbolKey: "string", repo: "string", path: "string" } }, async ({ projectId, body, viewer }) => {
+      const b = await body();
+      if (!b.nodeId && !b.symbolKey && !b.path) throw new HttpError(400, "pass nodeId, symbolKey, or repo and path");
+      return ranker.forCode(projectId, b as { nodeId?: string; symbolKey?: string; repo?: string; path?: string }, { ...(b as object), viewer });
+    }),
+    route("GET", "/api/v1/artifacts/:id", "read", { tag: "Knowledge", summary: "Read an artifact, by heading or offset", query: { heading: "string", offset: "number", maxTokens: "number", history: "boolean" } }, async ({ projectId, params, query, viewer }) => {
+      const r = await readArtifact(store, projectId, {
+        id: params.id!,
+        ...(query.get("heading") ? { heading: query.get("heading")! } : {}),
+        ...(query.get("offset") ? { offset: Number(query.get("offset")) } : {}),
+        ...(query.get("maxTokens") ? { maxTokens: Number(query.get("maxTokens")) } : {}),
+        includeHistory: query.get("history") === "true",
+      }, viewer);
+      if (!r) throw new HttpError(404, `no artifact ${params.id}`);
+      return r;
+    }),
+    route("POST", "/api/v1/feedback", "write", { tag: "Knowledge", summary: "Mark results of a logged query helpful or unhelpful", body: { queryId: "*string", helpful: "string[], segment ids", unhelpful: "string[], segment ids" } }, async ({ body }) => {
+      const b = await body();
+      const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+      await store.updateQueryFeedback(str(b.queryId, "queryId")!, arr(b.helpful), arr(b.unhelpful));
+      return { ok: true };
+    }),
+    route("GET", "/api/v1/sources", "read", { tag: "Sources", summary: "List sources (no cursor, no credential id)" }, async ({ projectId }) => (await store.listSources(projectId)).map(publicSource)),
+    route("POST", "/api/v1/sources", "admin", { tag: "Sources", summary: "Add a source; a secret is stored encrypted and never returned", body: { kind: "*string, git|github|confluence|jira|folder|upload|channel", name: "*string", route: "string, rest-token|mcp-oauth|export-upload|local", root: "object, string values", schedule: "string", secret: "object {kind, value}" } }, async ({ projectId, body }) => {
+      const b = await body();
+      const secret = b.secret as { kind?: string; value?: string } | undefined;
+      const s = await admin.addSource({
+        projectId,
+        kind: str(b.kind, "kind") as SourceKind,
+        name: str(b.name, "name")!,
+        ...(b.route ? { route: str(b.route, "route") as AccessRoute } : {}),
+        root: (b.root ?? {}) as Record<string, string>,
+        ...(b.schedule ? { schedule: str(b.schedule, "schedule")! } : {}),
+        ...(secret?.value ? { secret: { kind: secretKind(secret.kind), value: secret.value } } : {}),
+      });
+      return publicSource(s);
+    }),
+    route("PUT", "/api/v1/sources/:id/route", "admin", { tag: "Sources", summary: "Switch a source to another access route", body: { route: "*string", secret: "object {kind, value}" } }, async ({ projectId, params, body }) => {
+      await own(projectId, params.id!);
+      const b = await body();
+      const secret = b.secret as { kind?: string; value?: string } | undefined;
+      return publicSource(await admin.switchRoute(params.id!, str(b.route, "route") as AccessRoute, secret?.value ? { kind: secretKind(secret.kind), value: secret.value } : undefined));
+    }),
+    route("DELETE", "/api/v1/sources/:id", "admin", { tag: "Sources", summary: "Remove a source and everything ingested from it" }, async ({ projectId, params }) => {
+      await own(projectId, params.id!);
+      return admin.removeSource(params.id!);
+    }),
+    route("POST", "/api/v1/sources/:id/sync", "write", { tag: "Sources", summary: "Queue a sync", query: { full: "boolean" } }, async ({ projectId, params, query }) => {
+      const s = await own(projectId, params.id!);
+      const job = await jobs.enqueueSync(s, PRIORITY.interactive, query.get("full") === "true");
+      return job ? { queued: true, jobId: job.id } : { queued: false, reason: "a sync for this source is already queued or running" };
+    }),
+    route("POST", "/api/v1/sources/:id/upload", "write", { tag: "Sources", summary: "Upload an export for a source on the export-upload route", query: { filename: "string" }, upload: "the export file" }, async ({ req, projectId, params, query }) => {
+      const s = await own(projectId, params.id!);
+      if (s.route !== "export-upload") throw new HttpError(400, "uploads go to sources on the export-upload route");
+      const name = basename(query.get("filename") ?? (req.headers["x-filename"] as string | undefined) ?? "export.zip").replace(/[^\w.-]/g, "_");
+      const dir = join(deps.uploadsDir, s.id);
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, name);
+      const max = deps.maxUploadBytes ?? 2 * 1024 ** 3;
+      let size = 0;
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > max) req.destroy(new HttpError(413, "upload too large"));
+      });
+      await streamPipeline(req, createWriteStream(path));
+      await store.upsertSource({ ...s, root: { ...s.root, path } });
+      const job = await jobs.enqueueSync({ ...s, root: { ...s.root, path } }, PRIORITY.interactive);
+      return { stored: name, bytes: size, jobId: job?.id };
+    }),
+  ];
+}
+
+export function verifyRoutes(deps: HttpApiDeps): Route[] {
+  const { verifier, store, ranker } = deps;
+  if (!verifier) return [];
+  const VERDICTS = ["supported", "contradicted", "insufficient"];
+  return [
+    // Run the checks for a segment or a claim.
+    route("POST", "/api/v1/verify", "read", { tag: "Verification", summary: "Check a segment or claim against the code", body: { id: "*string, seg_... or clm_..." } }, async ({ projectId, body, viewer }) => {
+      const b = await body();
+      const id = str(b.id, "id")!;
+      let segmentId = id;
+      if (id.startsWith("clm_")) {
+        const c = (await store.listClaims(projectId)).find((x) => x.id === id);
+        if (!c) throw new NotFoundError("claim", id);
+        segmentId = c.segmentId;
+      }
+      if (!(await new VisibilityCheck(store, viewer).visibleSegments([segmentId])).has(segmentId)) throw new NotFoundError("segment", segmentId);
+      const [r] = await verifier.verifySegments(projectId, [segmentId]);
+      if (!r) throw new NotFoundError("segment", segmentId);
+      return r;
+    }),
+    // Record a person's or an agent's verdict.
+    route("POST", "/api/v1/verdicts", "write", { tag: "Verification", summary: "Record a verdict on a segment or claim", body: { id: "*string", verdict: "*string, supported|contradicted|insufficient", by: "string, human|agent", evidence: "string" } }, async ({ projectId, keyName, body, viewer }) => {
+      const b = await body();
+      const target = String(b.id ?? "");
+      const seg = target.startsWith("clm_") ? (await store.listClaims(projectId)).find((c) => c.id === target)?.segmentId : target;
+      if (seg && !(await new VisibilityCheck(store, viewer).visibleSegments([seg])).has(seg)) throw new NotFoundError("segment or claim", target);
+      const verdict = str(b.verdict, "verdict")!;
+      if (!VERDICTS.includes(verdict)) throw new InputError(`verdict must be one of ${VERDICTS.join(", ")}`);
+      const by = b.by === "human" ? "human" : "agent";
+      const evidence = [keyName ? `${by}:${keyName}` : by, typeof b.evidence === "string" ? b.evidence : ""].filter(Boolean).join(": ");
+      try {
+        const v = await verifier.recordVerdict(projectId, str(b.id, "id")!, verdict as "supported", by, evidence);
+        ranker.invalidate(projectId);
+        return v;
+      } catch {
+        throw new NotFoundError("segment or claim", String(b.id));
+      }
+    }),
+  ];
+}
+
+export function ledgerRoutes(deps: HttpApiDeps): Route[] {
+  const { ledger, channel, store, ranker } = deps;
+  if (!ledger) return [];
+  const need = <T>(v: T | undefined, what: string): T => {
+    if (!v) throw new HttpError(501, `${what} is not available on this server`);
+    return v;
+  };
+  const channelDir = (projectId: string) => join(deps.uploadsDir, "channel", projectId);
+  const channelFile = (projectId: string, name: string) => {
+    const dir = resolve(channelDir(projectId));
+    const p = resolve(dir, basename(name));
+    if (!p.startsWith(dir + sep)) throw new HttpError(400, `bad file name ${name}`);
+    return p;
+  };
+  return [
+    route("GET", "/api/v1/decisions", "read", { tag: "Decisions", summary: "Decision timeline for a question or scope", query: { query: "string", scope: "string, comma separated", asOf: "string", limit: "number" } }, async ({ projectId, query, viewer }) => {
+      if (!query.get("query") && !strs(query.get("scope")).length) throw new HttpError(400, "pass query or scope");
+      return ledger.timeline(ranker, projectId, {
+        viewer,
+        ...(query.get("query") ? { query: query.get("query")! } : {}),
+        ...(strs(query.get("scope")).length ? { scope: strs(query.get("scope")) } : {}),
+        ...(query.get("asOf") ? { asOf: query.get("asOf")! } : {}),
+        ...(query.get("limit") ? { limit: Math.min(50, Number(query.get("limit")) || 20) } : {}),
+      });
+    }),
+    route("POST", "/api/v1/decisions", "write", { tag: "Decisions", summary: "Record a decision", body: { statement: "*string", rationale: "string", scope: "string[]", evidence: "string[]", decidedAt: "string", deciders: "string[]", alternatives: "string[]", supersedes: "string[]", author: "string" } }, async ({ projectId, keyName, body }) => {
+      const b = await body();
+      const r = await ledger.record(projectId, {
+        statement: str(b.statement, "statement")!, author: str(b.author, "author", false) ?? keyName, origin: "human",
+        ...(b.rationale ? { rationale: str(b.rationale, "rationale")! } : {}), scope: strs(b.scope), evidence: strs(b.evidence),
+        ...(b.decidedAt ? { decidedAt: str(b.decidedAt, "decidedAt")! } : {}), deciders: strs(b.deciders), alternatives: strs(b.alternatives), supersedes: strs(b.supersedes),
+      });
+      ranker.invalidate(projectId);
+      return r;
+    }),
+    route("GET", "/api/v1/history", "read", { tag: "Decisions", summary: "History of a code symbol, file or name", query: { nodeId: "string", symbolKey: "string", repo: "string", path: "string", name: "string", asOf: "string", limit: "number" } }, async ({ projectId, query, viewer }) => {
+      const t = Object.fromEntries(["nodeId", "symbolKey", "repo", "path", "name"].filter((k) => query.get(k)).map((k) => [k, query.get(k)!]));
+      if (!t.nodeId && !t.symbolKey && !t.path && !t.name) throw new HttpError(400, "pass nodeId, symbolKey, repo and path, or name");
+      return history(store, ranker, projectId, t, { ...(query.get("asOf") ? { asOf: query.get("asOf")! } : {}), ...(query.get("limit") ? { limit: Number(query.get("limit")) } : {}), viewer });
+    }),
+    route("GET", "/api/v1/changes", "read", { tag: "Decisions", summary: "Change timeline (counts only)", query: { by: "string, repo|epic|component", bucket: "string, week|month", from: "string", to: "string", only: "string", limit: "number" } }, async ({ projectId, query, viewer }) => {
+      const by = query.get("by") ?? "repo";
+      const bucket = query.get("bucket") ?? "week";
+      if (!["repo", "epic", "component"].includes(by)) throw new HttpError(400, "by must be repo, epic or component");
+      if (!["week", "month"].includes(bucket)) throw new HttpError(400, "bucket must be week or month");
+      for (const k of ["from", "to"]) if (query.get(k) && Number.isNaN(Date.parse(query.get(k)!))) throw new HttpError(400, `${k} is not a date`);
+      return changeTimeline(store, projectId, {
+        viewer,
+        by: by as ChangeGrouping, bucket: bucket as ChangeBucketSize,
+        ...(query.get("from") ? { from: query.get("from")! } : {}), ...(query.get("to") ? { to: query.get("to")! } : {}),
+        ...(strs(query.get("only")).length ? { only: strs(query.get("only")) } : {}), ...(query.get("limit") ? { limit: Math.min(50, Number(query.get("limit")) || 12) } : {}),
+      });
+    }),
+    route("GET", "/api/v1/conventions", "read", { tag: "Conventions", summary: "List mined conventions", query: { repo: "string" } }, async ({ projectId, query }) => store.listConventions(projectId, query.get("repo") ?? undefined)),
+    route("POST", "/api/v1/conventions/mine", "write", { tag: "Conventions", summary: "Mine conventions again" }, async ({ projectId }) => {
+      const r = await need(deps.mineConventions, "convention mining")(projectId);
+      ranker.invalidate(projectId);
+      return r;
+    }),
+    // Only a person confirms or rejects a convention, so this is REST and CLI only, never an MCP tool.
+    route("POST", "/api/v1/conventions/:id/review", "write", { tag: "Conventions", summary: "Confirm or reject a convention (people only)", body: { verdict: "*string, confirm|reject", rule: "string", author: "string" } }, async ({ projectId, keyName, params, body }) => {
+      const b = await body();
+      const verdict = str(b.verdict, "verdict")!;
+      if (verdict !== "confirm" && verdict !== "reject") throw new HttpError(400, "verdict must be confirm or reject");
+      return reviewConvention(store, projectId, params.id!, verdict, str(b.author, "author", false) ?? keyName, b.rule ? str(b.rule, "rule")! : undefined);
+    }),
+    route("POST", "/api/v1/links", "write", { tag: "Decisions", summary: "Record a link a person made", body: { from: "*string", to: "*string", note: "string", author: "string" } }, async ({ projectId, keyName, body }) => {
+      const b = await body();
+      const r = await recordLink(store, ranker, projectId, { from: str(b.from, "from")!, to: str(b.to, "to")!, author: str(b.author, "author", false) ?? keyName, ...(b.note ? { note: str(b.note, "note")! } : {}) });
+      return r;
+    }),
+    route("POST", "/api/v1/channel/files", "write", { tag: "Channel", summary: "Upload a file for a channel post", query: { filename: "string" }, upload: "the file" }, async ({ req, projectId, query }) => {
+      const name = basename(query.get("filename") ?? (req.headers["x-filename"] as string | undefined) ?? "file").replace(/[^\w.-]/g, "_");
+      await mkdir(channelDir(projectId), { recursive: true });
+      const stamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
+      const stored = `${stamp}-${name}`;
+      const max = deps.maxUploadBytes ?? 2 * 1024 ** 3;
+      let size = 0;
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > max) req.destroy(new HttpError(413, "upload too large"));
+      });
+      await streamPipeline(req, createWriteStream(channelFile(projectId, stored)));
+      return { file: stored, bytes: size };
+    }),
+    route("POST", "/api/v1/channel/posts", "write", { tag: "Channel", summary: "Post to the interview channel", body: { text: "string", links: "string[]", files: "string[], names from the upload route", audio: "string, a name from the upload route", decision: "boolean", scope: "string[]", author: "string" } }, async ({ projectId, keyName, body }) => {
+      const b = await body();
+      const ch = need(channel, "the channel");
+      const r = await ch.post(projectId, {
+        author: str(b.author, "author", false) ?? keyName,
+        ...(b.text ? { text: str(b.text, "text")! } : {}),
+        links: strs(b.links),
+        attachments: strs(b.files).map((f) => channelFile(projectId, f)),
+        ...(b.audio ? { audio: channelFile(projectId, str(b.audio, "audio")!) } : {}),
+        decision: b.decision === true,
+        scope: strs(b.scope),
+      });
+      ranker.invalidate(projectId);
+      return r;
+    }),
+    route("GET", "/api/v1/channel/questions", "read", { tag: "Channel", summary: "Open questions for people", query: { limit: "number" } }, async ({ projectId, query, viewer }) => need(channel, "the channel").questions(projectId, Number(query.get("limit")) || 20, viewer)),
+    route("POST", "/api/v1/channel/questions/:id/answer", "write", { tag: "Channel", summary: "Answer an open question", body: { text: "*string", author: "string" } }, async ({ projectId, keyName, params, body, viewer }) => {
+      const b = await body();
+      const r = await need(channel, "the channel").answer(projectId, params.id!, str(b.author, "author", false) ?? keyName, str(b.text, "text")!, viewer);
+      ranker.invalidate(projectId);
+      return r;
+    }),
+  ];
+}
+
+const SECRET_KINDS: Credential["kind"][] = ["github-pat", "atlassian-token", "atlassian-pat", "mcp-oauth", "code-graph-key", "other"];
+function secretKind(k: string | undefined): Credential["kind"] {
+  if (!k) return "other";
+  if (!(SECRET_KINDS as string[]).includes(k)) throw new HttpError(400, `secret.kind must be one of ${SECRET_KINDS.join(", ")}`);
+  return k as Credential["kind"];
+}

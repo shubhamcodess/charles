@@ -15,6 +15,22 @@ describe("settings", () => {
     expect(loadSettings({ KG_VECTOR_BACKEND: "qdrant", KG_QDRANT_URL: "http://q:6333", KG_QDRANT_API_KEY: "k" }).vectors).toEqual({ backend: "qdrant", url: "http://q:6333", apiKey: "k" });
     expect(() => loadSettings({ KG_VECTOR_BACKEND: "lancedb" })).toThrow(/KG_VECTOR_BACKEND/);
   });
+  it("reads the operator token and public address, and never echoes a short token", () => {
+    const token = "x".repeat(32);
+    const s = loadSettings({ KG_ADMIN_TOKEN: token, KG_PUBLIC_URL: "https://kg.example.com/some/path" });
+    expect(s.http.adminToken).toBe(token);
+    expect(s.http.publicUrl).toBe("https://kg.example.com");
+    expect(loadSettings({}).http.adminToken).toBeUndefined();
+    let message = "";
+    try {
+      loadSettings({ KG_ADMIN_TOKEN: "short-secret" });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/at least 24/);
+    expect(message).not.toContain("short-secret");
+    expect(() => loadSettings({ KG_PUBLIC_URL: "ftp://x" })).toThrow(/KG_PUBLIC_URL/);
+  });
   it("rejects bad numbers", () => {
     expect(() => loadSettings({ KG_HTTP_PORT: "abc" })).toThrow(/number/);
   });

@@ -66,7 +66,7 @@ Verification
   kg verify <projectId> <id> --verdict supported|contradicted|insufficient --author <name> [--evidence text]
   kg snapshot export <projectId> [--out <folder>]
   kg snapshot import <folder> [--org <orgId>] [--replace]   vectors from another model are embedded again
-  kg serve                                       HTTP API, MCP endpoint, job runner and scheduler
+  kg serve                                       HTTP API, MCP endpoint, job runner and scheduler; API docs at /api/v1/docs
 
 Secrets are never taken as command-line arguments; pass them through an environment variable or stdin.`;
 
@@ -512,8 +512,24 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       break;
     }
     case "serve": {
-      const http = createHttpApi({ store, ranker: rt.ranker, admin, jobs: rt.jobs, mineConventions: rt.mineConventions, ledger: rt.ledger, channel: rt.channel, verifier: rt.verifier, uploadsDir: rt.paths.uploads, ...(rt.audit ? { audit: rt.audit } : {}) });
-      const { host, port } = rt.settings.http;
+      const { host, port, adminToken, publicUrl } = rt.settings.http;
+      const central = rt.settings.mode === "central";
+      const http = createHttpApi({
+        store, ranker: rt.ranker, admin, jobs: rt.jobs, mineConventions: rt.mineConventions, ledger: rt.ledger, channel: rt.channel, verifier: rt.verifier, uploadsDir: rt.paths.uploads,
+        ...(rt.audit ? { audit: rt.audit } : {}),
+        // Without a token, only a local server on a loopback address lets this machine act as the operator.
+        operator: { ...(adminToken ? { token: adminToken } : {}), open: !adminToken && !central && isLoopback(host), central },
+        dataDir: rt.settings.dataDir,
+        ...(publicUrl ? { publicUrl } : {}),
+        weights: rt.weights,
+        snapshots: { embedding: { model: rt.models.embedder.model, dimensions: rt.models.embedder.dimensions }, blobRoot: rt.settings.dataDir, workDir: join(rt.settings.dataDir, "snapshot-work") },
+        testCodeGraph: async (projectId) => {
+          const graph = await rt.sync.codeGraph(projectId);
+          if (!graph) throw new Error("this project is not paired with a code-graph server");
+          const repos = await graph.repositories();
+          return { repositories: repos.length, sample: repos.slice(0, 5).map((r) => r.repo) };
+        },
+      });
       await new Promise<void>((r) => http.listen(port, host, r));
       rt.jobs.startPolling();
       const schedule = async () => {
@@ -522,6 +538,8 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       await schedule().catch((e) => io.err(`[schedule] ${String(e)}`));
       const timer = setInterval(() => void schedule().catch((e) => io.err(`[schedule] ${String(e)}`)), 60_000);
       io.out(`Listening on http://${host}:${port} (MCP at /mcp, REST at /api/v1). Mode: ${rt.settings.mode}. Data: ${rt.settings.dataDir}. Models: ${rt.settings.inference.mode}.`);
+      io.out(`API docs: ${publicUrl ?? `http://${host.includes(":") ? `[${host}]` : host}:${port}`}/api/v1/docs`);
+      io.out(adminToken ? "Operator routes need KG_ADMIN_TOKEN." : central ? "No KG_ADMIN_TOKEN: the operator routes are off on this central server." : "No KG_ADMIN_TOKEN: requests from this machine act as the operator.");
       await new Promise<void>((resolve) => {
         const stop = () => {
           clearInterval(timer);

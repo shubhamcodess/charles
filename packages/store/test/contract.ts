@@ -206,6 +206,42 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       await store.finishJob(id, "done", undefined, claimed!.claimId);
     });
 
+    it("cancels only queued jobs and runs failed or cancelled ones again as new", async () => {
+      const job = (id: string, state: Job["state"], extra: Partial<Job> = {}): Job => ({ id, projectId, kind: "verify", priority: 5, heavy: false, state, payload: { segmentIds: [] }, createdAt: T0, attempts: 0, ...extra });
+      const [q, r, f] = [newId("job"), newId("job"), newId("job")];
+      await store.enqueueJob(job(q, "queued", { notBefore: "2099-01-01T00:00:00.000Z" }));
+      await store.enqueueJob(job(r, "running", { attempts: 1, claimId: "c1", heartbeatAt: "2099-01-01T00:00:00.000Z" }));
+      await store.enqueueJob(job(f, "failed", { attempts: 3, error: "worker down", finishedAt: T0, startedAt: T0 }));
+      expect(await store.cancelQueuedJob(q, "2025-05-01T00:00:00.000Z")).toBe(true);
+      expect(await store.cancelQueuedJob(q)).toBe(false);
+      expect(await store.cancelQueuedJob(r)).toBe(false);
+      expect(await store.cancelQueuedJob("job_missing")).toBe(false);
+      expect(await store.getJob(q)).toMatchObject({ state: "cancelled", finishedAt: "2025-05-01T00:00:00.000Z" });
+      expect((await store.getJob(q))?.notBefore).toBeUndefined();
+      expect(await store.retryJob(r)).toBeUndefined();
+      const again = await store.retryJob(f);
+      expect(again).toMatchObject({ id: f, state: "queued", attempts: 0, payload: { segmentIds: [], lastError: "worker down" } });
+      expect(again?.error).toBeUndefined();
+      expect(await store.getJob(f)).toEqual(again);
+      expect((await store.listJobs(projectId, ["queued"])).some((j) => j.id === f)).toBe(true);
+      expect((await store.retryJob(q))?.state).toBe("queued");
+      for (const id of [q, f]) await store.cancelQueuedJob(id);
+      await store.finishJob(r, "done", undefined, "c1");
+      expect(await store.getJob("job_missing")).toBeUndefined();
+    });
+
+    it("lists a project's credentials and deletes an empty organization", async () => {
+      await store.putCredential({ id: "cred-list-1", projectId, kind: "github-pat", label: "git: shop", ciphertext: "x", createdAt: T0 });
+      await store.putCredential({ id: "cred-list-2", projectId: "prj_elsewhere", kind: "other", label: "other", ciphertext: "y", createdAt: T0 });
+      expect((await store.listCredentials(projectId)).map((c) => c.id)).toContain("cred-list-1");
+      expect((await store.listCredentials(projectId)).map((c) => c.id)).not.toContain("cred-list-2");
+      await store.deleteCredential("cred-list-2");
+      await store.upsertOrganization({ id: "org-empty", name: "Empty", createdAt: T0 });
+      await store.deleteOrganization("org-empty");
+      expect((await store.listOrganizations()).map((o) => o.id)).not.toContain("org-empty");
+      expect((await store.listOrganizations()).map((o) => o.id)).toContain("org1");
+    });
+
     it("keeps reviewed conventions when mining replaces candidates", async () => {
       const c = (id: string, rule: string): Convention => ({ id, projectId, repo: "shop", rule, kind: "review", support: 3, total: 3, examples: [], confirmed: false });
       await store.replaceConventions(projectId, "shop", "review", [c("cv1", "Log with the order id"), c("cv2", "Avoid field injection"), c("cv3", "Name tests after behaviour")]);

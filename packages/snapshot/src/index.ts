@@ -223,3 +223,5 @@ async function* gzipLines(path: string): AsyncIterable<string> {
   const rl = createInterface({ input: createReadStream(path).pipe(createGunzip()), crlfDelay: Infinity });
   for await (const line of rl) if (line.trim()) yield line;
 }
+
+export { packDirectory, unpackArchive } from "./archive.js";

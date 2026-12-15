@@ -45,6 +45,16 @@ By default (`KG_MODE=local`) the server listens only on this machine. For a shar
 is then shown only to keys that hold a matching principal. For very large projects, vectors can move
 to Qdrant: `docker compose --profile qdrant up -d qdrant` and `KG_VECTOR_BACKEND=qdrant`.
 
+## Admin API and the docs page
+
+`kg serve` serves the REST API, the MCP endpoint and a plain docs page at
+`http://127.0.0.1:8790/api/v1/docs` (the OpenAPI document is at `/api/v1/openapi.json`). The admin routes
+(`/api/v1/admin/...`: organizations, projects, keys, the code-graph pairing, credentials, snapshots) take
+the operator token, `KG_ADMIN_TOKEN` (at least 24 characters, e.g. `openssl rand -hex 24`). Without it, a
+local server on a loopback address lets requests from this machine act as the operator; a central server
+needs it. The operator can call any project route by naming the project with the `x-kg-project` header.
+Behind a proxy, set `KG_PUBLIC_URL` so MCP sign-ins come back to the right address.
+
 ## Licence
 
 Apache 2.0. See [`LICENSE`](LICENSE).

@@ -1,5 +1,5 @@
 import {
-  ConfigError, ForbiddenError, InputError, NotFoundError, isPrincipal, newId, now,
+  ConfigError, ConflictError, ForbiddenError, InputError, NotFoundError, isPrincipal, newId, now,
   type AccessRoute, type ApiKey, type Viewer, type CodeGraphPairing, type Credential, type KeyScope, type Organization, type Project,
   type Source, type SourceKind,
 } from "@kg/core";
@@ -53,6 +53,20 @@ export class Admin {
     return p;
   }
 
+  /** Deletes an organization that has no projects left; projects are deleted one by one, on purpose. */
+  async deleteOrganization(id: string): Promise<void> {
+    if (!(await this.store.listOrganizations()).some((o) => o.id === id)) throw new NotFoundError("organization", id);
+    const projects = await this.store.listProjects(id);
+    if (projects.length) throw new ConflictError(`organization ${id} still has ${projects.length} project(s); delete them first`);
+    await this.store.deleteOrganization(id);
+  }
+
+  /** Deletes a project and everything in it: sources, content, keys, credentials, jobs and logs. */
+  async deleteProject(id: string): Promise<void> {
+    await this.project(id);
+    await this.store.deleteProject(id);
+  }
+
   async project(id: string): Promise<Project> {
     const p = await this.store.getProject(id);
     if (!p) throw new NotFoundError("project", id);
@@ -62,6 +76,14 @@ export class Admin {
   /** Pair a project with a code-graph project over MCP. The key is stored encrypted. */
   async pairCodeGraph(projectId: string, url: string, apiKey: string, remoteProjectId?: string): Promise<Project> {
     const p = await this.project(projectId);
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new ConfigError(`not a URL: ${url}`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ConfigError("the code graph's MCP URL must be http or https");
+    if (!apiKey.trim()) throw new ConfigError("the code graph's API key is empty");
     const cred = await this.putSecret(projectId, "code-graph-key", `code graph at ${new URL(url).host}`, apiKey);
     if (p.codeGraph?.credentialId) await this.store.deleteCredential(p.codeGraph.credentialId);
     const pairing: CodeGraphPairing = { url, credentialId: cred.id, ...(remoteProjectId ? { remoteProjectId } : {}) };
@@ -85,6 +107,28 @@ export class Admin {
     const c: Credential = { id: newId("cred"), projectId, kind, label, ciphertext: this.secrets.encrypt(plaintext), createdAt: now() };
     await this.store.putCredential(c);
     return c;
+  }
+
+  /**
+   * A project's credentials without their values, each with what uses it: a source or the code-graph
+   * pairing. An unused one is left over (a source removed elsewhere) and can be deleted.
+   */
+  async listCredentials(projectId: string): Promise<PublicCredential[]> {
+    const p = await this.project(projectId);
+    const sources = await this.store.listSources(projectId);
+    return (await this.store.listCredentials(projectId)).map((c) => {
+      const usedBy: PublicCredential["usedBy"] = sources.filter((s) => s.credentialId === c.id).map((s) => ({ type: "source" as const, id: s.id, name: s.name }));
+      if (p.codeGraph?.credentialId === c.id) usedBy.push({ type: "code-graph", id: p.id, name: p.codeGraph.url });
+      return { id: c.id, kind: c.kind, label: c.label, createdAt: c.createdAt, usedBy };
+    });
+  }
+
+  /** Deletes a credential nothing uses any more. One in use is removed with its source or by unpairing. */
+  async deleteCredential(projectId: string, credentialId: string): Promise<void> {
+    const c = (await this.listCredentials(projectId)).find((x) => x.id === credentialId);
+    if (!c) throw new NotFoundError("credential", credentialId);
+    if (c.usedBy.length) throw new ConflictError(`credential ${credentialId} is used by ${c.usedBy.map((u) => `${u.type} ${u.name}`).join(", ")}`);
+    await this.store.deleteCredential(credentialId);
   }
 
   /** Decrypts a credential for internal use (connectors, code-graph client). */
@@ -180,6 +224,27 @@ export class Admin {
     await this.store.touchApiKey(key.id, now());
     return { key, projectId: key.projectId, ...(this.opts.enforcePermissions ? { viewer: { principals: key.principals ?? [] } } : {}) };
   }
+}
+
+/** A credential as callers see it: never the value, only what it is and what uses it. */
+export interface PublicCredential {
+  id: string;
+  kind: Credential["kind"];
+  label: string;
+  createdAt: string;
+  usedBy: Array<{ type: "source" | "code-graph"; id: string; name: string }>;
+}
+
+/** An API key as callers see it: no hash. The plaintext exists only in the create response. */
+export function publicApiKey(k: ApiKey): Omit<ApiKey, "hash"> {
+  const { hash: _h, ...rest } = k;
+  return rest;
+}
+
+/** A project as callers see it: the pairing says whether a key is stored, never which credential. */
+export function publicProject(p: Project): Omit<Project, "codeGraph"> & { codeGraph?: { url: string; remoteProjectId?: string; hasKey: boolean } } {
+  const { codeGraph, ...rest } = p;
+  return { ...rest, ...(codeGraph ? { codeGraph: { url: codeGraph.url, ...(codeGraph.remoteProjectId ? { remoteProjectId: codeGraph.remoteProjectId } : {}), hasKey: !!codeGraph.credentialId } } : {}) };
 }
 
 /** admin ⊃ write ⊃ read. */

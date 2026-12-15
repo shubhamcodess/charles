@@ -9,6 +9,26 @@ export interface OAuthState {
   clientInformation?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
   codeVerifier?: string;
+  /** The redirect the client was registered with; a later refresh must present the same one. */
+  redirectUrl?: string;
+}
+
+/** Where the command line's sign-in listens; states saved before `redirectUrl` existed used it. */
+export const CLI_REDIRECT = "http://127.0.0.1:8791/callback";
+
+/**
+ * Prepare saved state for a new interactive sign-in at `redirect`. A client registered for another
+ * redirect (the command line's loopback port, or the API port) is registered again, because the
+ * provider would refuse the new redirect; the tokens are kept until the new ones replace them.
+ */
+export function stateForRedirect(initial: string | undefined, redirect: string): string {
+  const s = (initial ? JSON.parse(initial) : {}) as OAuthState;
+  if ((s.redirectUrl ?? CLI_REDIRECT) !== redirect) {
+    delete s.clientInformation;
+    delete s.codeVerifier;
+  }
+  s.redirectUrl = redirect;
+  return JSON.stringify(s);
 }
 
 export class SignInRequiredError extends Error {
@@ -24,24 +44,29 @@ export class SignInRequiredError extends Error {
  */
 export class StoredOAuthProvider implements OAuthClientProvider {
   private stored: OAuthState;
+  /** Sent as the OAuth `state` and checked on the redirect, so a forged redirect cannot finish a sign-in. */
+  state?: () => string;
 
   constructor(
     initial: string | undefined,
     private readonly persist: (json: string) => Promise<void>,
     private readonly redirect: string,
     private readonly onAuthorize?: (url: URL) => void | Promise<void>,
+    state?: string,
   ) {
     this.stored = initial ? (JSON.parse(initial) as OAuthState) : {};
+    if (state) this.state = () => state;
   }
 
+  /** The registered redirect wins over the one this provider was made with (a sync refreshing tokens). */
   get redirectUrl(): string {
-    return this.redirect;
+    return this.stored.redirectUrl ?? this.redirect;
   }
 
   get clientMetadata(): OAuthClientMetadata {
     return {
       client_name: "knowledge-layer (local)",
-      redirect_uris: [this.redirect],
+      redirect_uris: [this.redirectUrl],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
@@ -53,6 +78,7 @@ export class StoredOAuthProvider implements OAuthClientProvider {
   }
   async saveClientInformation(info: OAuthClientInformationMixed) {
     this.stored.clientInformation = info;
+    this.stored.redirectUrl = this.redirectUrl;
     await this.persist(JSON.stringify(this.stored));
   }
   tokens() {
@@ -136,7 +162,7 @@ export async function signInWithBrowser(opts: {
 }): Promise<string[]> {
   const port = opts.port ?? 8791;
   const redirect = `http://127.0.0.1:${port}/callback`;
-  const provider = new StoredOAuthProvider(opts.initialState, opts.persist, redirect, opts.open);
+  const provider = new StoredOAuthProvider(stateForRedirect(opts.initialState, redirect), opts.persist, redirect, opts.open);
   const code = new Promise<string>((resolve, reject) => {
     const server = createServer((req, res) => {
       const u = new URL(req.url ?? "/", redirect);
@@ -162,6 +188,51 @@ export async function signInWithBrowser(opts: {
     await again.close();
     return tools;
   }
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  await client.close();
+  return tools;
+}
+
+/**
+ * First half of a sign-in driven over HTTP (the UI): starts the authorization flow and returns the
+ * provider's address for the person to open, or the server's tools when the saved tokens still work.
+ * PKCE verifier and client registration are saved through `persist` before this returns.
+ */
+export async function startSignIn(opts: {
+  url: string;
+  initialState: string | undefined;
+  persist: (json: string) => Promise<void>;
+  redirectUrl: string;
+  state: string;
+}): Promise<{ authorizationUrl: string } | { tools: string[] }> {
+  let authorizationUrl: string | undefined;
+  const provider = new StoredOAuthProvider(stateForRedirect(opts.initialState, opts.redirectUrl), opts.persist, opts.redirectUrl, (u) => {
+    authorizationUrl = u.href;
+  }, opts.state);
+  const client = new Client({ name: "knowledge-layer", version: "0.1.0" });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(opts.url), { authProvider: provider }));
+  } catch (e) {
+    if (e instanceof UnauthorizedError && authorizationUrl) return { authorizationUrl };
+    throw e;
+  }
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  await client.close();
+  return { tools };
+}
+
+/** Second half: exchanges the code from the redirect for tokens (saved through `persist`) and lists the tools. */
+export async function finishSignIn(opts: {
+  url: string;
+  initialState: string | undefined;
+  persist: (json: string) => Promise<void>;
+  redirectUrl: string;
+  code: string;
+}): Promise<string[]> {
+  const provider = new StoredOAuthProvider(opts.initialState, opts.persist, opts.redirectUrl);
+  await new StreamableHTTPClientTransport(new URL(opts.url), { authProvider: provider }).finishAuth(opts.code);
+  const client = new Client({ name: "knowledge-layer", version: "0.1.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(opts.url), { authProvider: provider }));
   const tools = (await client.listTools()).tools.map((t) => t.name);
   await client.close();
   return tools;

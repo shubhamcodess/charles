@@ -1,8 +1,10 @@
 import {
   FOREVER,
+  cancelledJob,
   isStaleRunningJob,
   newId,
   reclaimedJob,
+  retriedJob,
   tokenize,
   type ApiKey,
   type Artifact,
@@ -68,6 +70,9 @@ export class MemoryStore implements KnowledgeStore {
   async listOrganizations() {
     return [...this.orgs.values()].map(clone);
   }
+  async deleteOrganization(id: string) {
+    this.orgs.delete(id);
+  }
   async upsertProject(p: Project) {
     this.projects.set(p.id, clone(p));
   }
@@ -88,6 +93,9 @@ export class MemoryStore implements KnowledgeStore {
   }
   async deleteCredential(id: string) {
     this.credentials.delete(id);
+  }
+  async listCredentials(projectId: string) {
+    return [...this.credentials.values()].filter((c) => c.projectId === projectId).map(clone);
   }
   async putApiKey(k: ApiKey) {
     this.apiKeys.set(k.id, clone(k));
@@ -374,6 +382,23 @@ export class MemoryStore implements KnowledgeStore {
   }
   async listJobs(projectId: string, states?: Job["state"][]) {
     return [...this.jobs.values()].filter((j) => j.projectId === projectId && (!states?.length || states.includes(j.state))).map(clone);
+  }
+  async getJob(id: string) {
+    const j = this.jobs.get(id);
+    return j && clone(j);
+  }
+  async cancelQueuedJob(id: string, at?: Instant) {
+    const j = this.jobs.get(id);
+    if (!j || j.state !== "queued") return false;
+    this.jobs.set(id, cancelledJob(j, at ?? new Date().toISOString()));
+    return true;
+  }
+  async retryJob(id: string, _at?: Instant) {
+    const j = this.jobs.get(id);
+    if (!j || (j.state !== "failed" && j.state !== "cancelled")) return undefined;
+    const next = retriedJob(j);
+    this.jobs.set(id, next);
+    return clone(next);
   }
 
   async logQuery(q: QueryLog) {

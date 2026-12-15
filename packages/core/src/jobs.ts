@@ -39,3 +39,19 @@ export function reclaimedJob(job: Job, policy: JobRetryPolicy, at: Instant): Job
     payload: { ...job.payload, lastError: reason },
   };
 }
+
+/** A queued job a person cancelled before any process claimed it. */
+export function cancelledJob(job: Job, at: Instant): Job {
+  const { notBefore: _n, ...rest } = job;
+  return { ...rest, state: "cancelled", finishedAt: at };
+}
+
+/**
+ * A failed or cancelled job a person asked to run again: queued as new, with a fresh attempt count so
+ * the lease's attempt limit (D-086) starts over. The last error moves into the payload, like a
+ * re-queued media job's (D-082), so it stays visible until the next run.
+ */
+export function retriedJob(job: Job): Job {
+  const { claimId: _c, heartbeatAt: _h, notBefore: _n, startedAt: _s, finishedAt: _f, error, ...rest } = job;
+  return { ...rest, state: "queued", attempts: 0, payload: { ...job.payload, ...(error ? { lastError: error } : {}) } };
+}

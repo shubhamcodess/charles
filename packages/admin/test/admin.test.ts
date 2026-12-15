@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@kg/store";
 import { SecretBox } from "@kg/config";
-import { ForbiddenError, ConfigError } from "@kg/core";
-import { Admin, hasScope } from "../src/index.js";
+import { ForbiddenError, ConfigError, ConflictError, NotFoundError } from "@kg/core";
+import { Admin, hasScope, publicApiKey, publicProject } from "../src/index.js";
 
 async function setup() {
   const store = new MemoryStore();
@@ -42,5 +42,42 @@ describe("admin", () => {
     const p = await admin.pairCodeGraph(project.id, "http://localhost:8080/mcp", "cg_secret");
     expect(await admin.revealSecret(p.codeGraph!.credentialId)).toBe("cg_secret");
     expect((await admin.unpairCodeGraph(project.id)).codeGraph).toBeUndefined();
+  });
+
+  it("lists credentials without values, with what uses them, and deletes only unused ones", async () => {
+    const { admin, project, store } = await setup();
+    const s = await admin.addSource({ projectId: project.id, kind: "github", name: "shop", root: { repo: "acme/shop" }, secret: { kind: "github-pat", value: "ghp_secretvalue" } });
+    await admin.pairCodeGraph(project.id, "http://localhost:8080/mcp", "cg_secret");
+    const loose = await admin.putSecret(project.id, "other", "left over", "loose_secret");
+    const list = await admin.listCredentials(project.id);
+    expect(JSON.stringify(list)).not.toMatch(/ghp_secretvalue|cg_secret|loose_secret|ciphertext/);
+    expect(list.find((c) => c.id === s.credentialId)?.usedBy).toEqual([{ type: "source", id: s.id, name: "shop" }]);
+    expect(list.find((c) => c.kind === "code-graph-key")?.usedBy[0]?.type).toBe("code-graph");
+    await expect(admin.deleteCredential(project.id, s.credentialId!)).rejects.toBeInstanceOf(ConflictError);
+    await admin.deleteCredential(project.id, loose.id);
+    expect(await store.getCredential(loose.id)).toBeUndefined();
+    await expect(admin.deleteCredential(project.id, loose.id)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("shows keys and pairings without secrets, refuses a bad code-graph URL", async () => {
+    const { admin, project } = await setup();
+    const { record } = await admin.createApiKey(project.id, "agent", ["read"]);
+    expect(publicApiKey(record)).not.toHaveProperty("hash");
+    const p = await admin.pairCodeGraph(project.id, "http://localhost:8080/mcp", "cg_secret", "remote-1");
+    expect(publicProject(p).codeGraph).toEqual({ url: "http://localhost:8080/mcp", remoteProjectId: "remote-1", hasKey: true });
+    await expect(admin.pairCodeGraph(project.id, "not a url", "k")).rejects.toBeInstanceOf(ConfigError);
+    await expect(admin.pairCodeGraph(project.id, "file:///etc/passwd", "k")).rejects.toBeInstanceOf(ConfigError);
+  });
+
+  it("deletes an organization only once its projects are gone", async () => {
+    const { admin, project, store } = await setup();
+    await expect(admin.deleteOrganization(project.organizationId)).rejects.toBeInstanceOf(ConflictError);
+    await admin.createApiKey(project.id, "agent", ["read"]);
+    await admin.deleteProject(project.id);
+    expect(await store.getProject(project.id)).toBeUndefined();
+    expect(await store.listApiKeys(project.id)).toEqual([]);
+    await admin.deleteOrganization(project.organizationId);
+    expect(await store.listOrganizations()).toEqual([]);
+    await expect(admin.deleteOrganization(project.organizationId)).rejects.toBeInstanceOf(NotFoundError);
   });
 });

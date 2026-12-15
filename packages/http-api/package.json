@@ -22,11 +22,12 @@
     "@kg/admin": "workspace:*",
     "@kg/mcp-server": "workspace:*",
     "@kg/pipeline": "workspace:*",
-    "@kg/ledger": "workspace:*"
+    "@kg/ledger": "workspace:*",
+    "@kg/connectors": "workspace:*",
+    "@kg/snapshot": "workspace:*"
   },
   "devDependencies": {
     "@kg/inference": "workspace:*",
-    "@kg/connectors": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2"
   }
 }
