@@ -21,8 +21,8 @@ import { AskPage } from "./pages/Ask";
 import { ReaderPage } from "./pages/Reader";
 import { DecisionsPage } from "./pages/Decisions";
 import { InterviewPage } from "./pages/Interview";
-import { Placeholder } from "./pages/Placeholder";
 import { CodePage } from "./pages/Code";
+import { ConventionsPage } from "./pages/Conventions";
 import { RankingPage } from "./pages/Ranking";
 import { VerificationPage } from "./pages/Verification";
 import { OrgRedirect, RootRedirect, CodeRedirect } from "./pages/Redirects";
@@ -56,15 +56,14 @@ function makeRouter(signOut: () => void, canSignOut: () => boolean) {
         { path: "o/:orgId/p/:projectId/verification", element: <VerificationPage /> },
         { path: "o/:orgId/p/:projectId/ranking", element: <RankingPage /> },
         { path: "o/:orgId/p/:projectId/code", element: <CodePage /> },
+        { path: "o/:orgId/p/:projectId/conventions", element: <ConventionsPage /> },
         { path: "o/:orgId/p/:projectId/credentials", element: <CredentialsPage /> },
         { path: "o/:orgId/p/:projectId/keys", element: <KeysPage /> },
         { path: "o/:orgId/p/:projectId/code-graph", element: <CodeGraphPage /> },
         { path: "o/:orgId/p/:projectId/agent", element: <AgentPage /> },
         { path: "o/:orgId/p/:projectId/snapshots", element: <SnapshotsPage /> },
-        { path: "o/:orgId/p/:projectId/:page", element: <Placeholder /> },
         { path: "admin/system", element: <SystemPage /> },
         { path: "admin/organizations", element: <OrganizationsPage /> },
-        { path: "admin/:page", element: <Placeholder /> },
         { path: "*", element: <NotFound /> },
       ],
     },

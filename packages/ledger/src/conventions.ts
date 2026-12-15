@@ -1,4 +1,4 @@
-import { NotFoundError, now, stableId, type Convention, type Instant, type Segment } from "@kg/core";
+import { NotFoundError, InputError, now, stableId, type Convention, type Instant, type Segment } from "@kg/core";
 import type { Embedder } from "@kg/inference";
 import type { KnowledgeStore } from "@kg/store";
 
@@ -273,12 +273,14 @@ export async function mineConventions(store: KnowledgeStore, projectId: string, 
     commentsByRepo.set(a.repo, list);
   }
   const existing = await store.listConventions(projectId);
+  // A rule whose id a person already reviewed keeps that verdict, so it is neither replaced nor counted as new.
+  const reviewedIds = new Set(existing.filter((c) => c.confirmed || c.rejected).map((c) => c.id));
   for (const repo of new Set([...commitsByRepo.keys(), ...commentsByRepo.keys()])) {
     const commits = commitsByRepo.get(repo) ?? [];
     const comments = commentsByRepo.get(repo) ?? [];
-    const commitRules = mineCommitConventions(projectId, repo, commits, o);
     const reviewed = existing.filter((c) => c.repo === repo && c.kind === "review" && (c.confirmed || c.rejected));
-    const reviewRules = await mineReviewConventions(projectId, repo, comments, embedder, o, reviewed);
+    const commitRules = mineCommitConventions(projectId, repo, commits, o).filter((r) => !reviewedIds.has(r.id));
+    const reviewRules = (await mineReviewConventions(projectId, repo, comments, embedder, o, reviewed)).filter((r) => !reviewedIds.has(r.id));
     await store.replaceConventions(projectId, repo, "commit", commitRules);
     await store.replaceConventions(projectId, repo, "review", reviewRules);
     report.repos.push({ repo, commits: commits.length, commitRules: commitRules.length, reviewComments: comments.length, reviewCandidates: reviewRules.length });
@@ -286,10 +288,19 @@ export async function mineConventions(store: KnowledgeStore, projectId: string, 
   return report;
 }
 
-/** A person's verdict on a convention. */
-export async function reviewConvention(store: KnowledgeStore, projectId: string, id: string, verdict: "confirm" | "reject", by: string, rule?: string, clock: () => Instant = now): Promise<Convention> {
+/**
+ * A person's verdict on a convention: confirm (optionally in better words), reject, or reopen a
+ * verdict given by mistake, which makes it a candidate again. Commit rules are counted from history,
+ * so they can be rejected or reopened but not confirmed or reworded: a confirmed rule is never
+ * re-mined, and its count would stop following the history.
+ */
+export async function reviewConvention(store: KnowledgeStore, projectId: string, id: string, verdict: "confirm" | "reject" | "reopen", by: string, rule?: string, clock: () => Instant = now): Promise<Convention> {
   const c = (await store.listConventions(projectId)).find((x) => x.id === id);
   if (!c) throw new NotFoundError("convention", id);
-  const updated = await store.reviewConvention(id, { confirmed: verdict === "confirm", rejected: verdict === "reject", reviewedBy: by, reviewedAt: clock(), ...(rule?.trim() ? { rule: rule.trim() } : {}) });
+  const wording = rule?.trim();
+  if (c.kind === "commit" && verdict === "confirm") throw new InputError("a commit rule is counted from history; it can be rejected or reopened, not confirmed");
+  if (wording && verdict !== "confirm") throw new InputError("only a confirmed rule takes new wording");
+  if (wording && wording.length > 300) throw new InputError("the rule's wording must be 300 characters or fewer");
+  const updated = await store.reviewConvention(id, { confirmed: verdict === "confirm", rejected: verdict === "reject", reviewedBy: by, reviewedAt: clock(), ...(wording ? { rule: wording } : {}) });
   return updated!;
 }

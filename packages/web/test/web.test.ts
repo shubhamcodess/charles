@@ -482,3 +482,37 @@ describe("code view helpers (6k)", () => {
     expect(codeKindLabel("weird")).toBe("weird");
   });
 });
+
+describe("conventions helpers (6l)", () => {
+  const base = { id: "c", repo: "shop", examples: [], support: 3, total: 3, confirmed: false } as const;
+  it("sorts a convention into waiting, rule or not a rule", async () => {
+    const { conventionState } = await import("../src/lib/conventions.js");
+    expect(conventionState({ kind: "review", confirmed: false })).toBe("waiting");
+    expect(conventionState({ kind: "review", confirmed: true })).toBe("rule");
+    expect(conventionState({ kind: "commit", confirmed: false })).toBe("rule");
+    expect(conventionState({ kind: "commit", confirmed: false, rejected: true })).toBe("rejected");
+    expect(conventionState({ kind: "review", confirmed: false, rejected: true })).toBe("rejected");
+  });
+  it("reads the reviewers' words, the support and the examples", async () => {
+    const { reviewAsk, supportLine, share, reviewExample } = await import("../src/lib/conventions.js");
+    expect(reviewAsk('Reviewers ask: "Log the order id."')).toBe("Log the order id.");
+    expect(reviewAsk("Log the order id with every error.")).toBeUndefined();
+    expect(supportLine({ kind: "commit", support: 19, total: 27 })).toBe("Followed by 19 of 27 commits");
+    expect(supportLine({ kind: "review", support: 1, total: 1 })).toBe("Asked on 1 pull request");
+    expect(share({ support: 19, total: 27 })).toBe(70);
+    expect(share({ support: 0, total: 0 })).toBe(0);
+    expect(reviewExample("#67 Priya: Please add a test.")).toEqual({ pr: "67", reviewer: "Priya", text: "Please add a test." });
+    expect(reviewExample("#67: Please add a test.")).toEqual({ pr: "67", text: "Please add a test." });
+    expect(reviewExample("free text")).toEqual({ text: "free text" });
+  });
+  it("orders repositories and rules", async () => {
+    const { reposOf, byStrength } = await import("../src/lib/conventions.js");
+    expect(reposOf([{ repo: "b" }, { repo: "a" }, { repo: "b" }, {}])).toEqual(["b", "a"]);
+    const list = [
+      { ...base, id: "1", kind: "commit" as const, rule: "x", support: 5, total: 10 },
+      { ...base, id: "2", kind: "commit" as const, rule: "y", support: 9, total: 10 },
+      { ...base, id: "3", kind: "review" as const, rule: "z" },
+    ];
+    expect([...list].sort(byStrength).map((c) => c.id)).toEqual(["3", "2", "1"]);
+  });
+});

@@ -482,7 +482,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Confirm or reject a convention (people only)
+         * Confirm, reject or reopen a convention (people only)
          * @description A project key with write scope, or the operator naming the project.
          */
         post: operations["postApiV1ConventionsIdReview"];
@@ -2645,8 +2645,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description confirm|reject */
+                    /** @description confirm|reject|reopen */
                     verdict: string;
+                    /** @description new wording when confirming */
                     rule?: string;
                     author?: string;
                 };

@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { now } from "@kg/core";
 import { Admin } from "@kg/admin";
 import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker } from "@kg/inference";
-import { Channel, Ledger, Verifier } from "@kg/ledger";
+import { Channel, Ledger, Verifier, reviewConvention } from "@kg/ledger";
 import { MemoryStore } from "@kg/store";
 import { StaticCodeGraph, codeSymbol, syncCodeRefs } from "@kg/linking";
 import { Ingestor, IngestRun, embedPending } from "@kg/pipeline";
@@ -183,6 +183,12 @@ describe("MCP server", () => {
     expect(out).toMatch(/Log the order id.*candidate/);
     expect(out).toMatch(/constructor injection.*confirmed/);
     expect(out).not.toContain("Add a comment");
+    // A person's verdict shows at once: the candidate confirmed in better words, the counted rule rejected.
+    await reviewConvention(store, projectId, "cnv_b", "confirm", "ana", "Log the order id with every payment error.");
+    await reviewConvention(store, projectId, "cnv_a", "reject", "ana");
+    const after = textOf(await c.callTool({ name: "conventions", arguments: { repo: "shop" } }));
+    expect(after).toMatch(/Log the order id with every payment error\. \[review, shop, confirmed\]/);
+    expect(after).not.toContain("72 characters");
     const ch = await c.callTool({ name: "changes", arguments: { by: "repo", bucket: "month" } });
     expect(textOf(ch)).toContain("Changes by repo, per month");
     await c.close();
