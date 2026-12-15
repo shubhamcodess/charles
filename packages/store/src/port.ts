@@ -22,6 +22,7 @@ import type {
   Segment,
   Source,
   Verification,
+  VerificationState,
 } from "@kg/core";
 
 export interface SegmentFilter {
@@ -34,6 +35,8 @@ export interface SegmentFilter {
   asOf?: Instant;
   /** Include superseded, contradicted and removed segments (history questions). */
   includeHistory?: boolean;
+  /** Only segments in these verification states (the verification page). */
+  verification?: VerificationState[];
 }
 
 export interface ScoredId {

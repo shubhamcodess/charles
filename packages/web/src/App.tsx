@@ -22,6 +22,8 @@ import { ReaderPage } from "./pages/Reader";
 import { DecisionsPage } from "./pages/Decisions";
 import { InterviewPage } from "./pages/Interview";
 import { Placeholder } from "./pages/Placeholder";
+import { RankingPage } from "./pages/Ranking";
+import { VerificationPage } from "./pages/Verification";
 import { OrgRedirect, RootRedirect } from "./pages/Redirects";
 import { SignIn, Unreachable } from "./pages/SignIn";
 import { SystemPage } from "./pages/System";
@@ -49,6 +51,8 @@ function makeRouter(signOut: () => void, canSignOut: () => boolean) {
         { path: "o/:orgId/p/:projectId/ask", element: <AskPage /> },
         { path: "o/:orgId/p/:projectId/decisions", element: <DecisionsPage /> },
         { path: "o/:orgId/p/:projectId/channel", element: <InterviewPage /> },
+        { path: "o/:orgId/p/:projectId/verification", element: <VerificationPage /> },
+        { path: "o/:orgId/p/:projectId/ranking", element: <RankingPage /> },
         { path: "o/:orgId/p/:projectId/credentials", element: <CredentialsPage /> },
         { path: "o/:orgId/p/:projectId/keys", element: <KeysPage /> },
         { path: "o/:orgId/p/:projectId/code-graph", element: <CodeGraphPage /> },

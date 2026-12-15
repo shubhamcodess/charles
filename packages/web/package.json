@@ -39,6 +39,7 @@
     "@kg/http-api": "workspace:*",
     "@kg/inference": "workspace:*",
     "@kg/ledger": "workspace:*",
+    "@kg/linking": "workspace:*",
     "@kg/pipeline": "workspace:*",
     "@kg/ranking": "workspace:*",
     "@kg/store": "workspace:*",

@@ -407,3 +407,42 @@ describe("channel helpers", () => {
     expect(recordingName("audio/mp4", at)).toMatch(/\.m4a$/);
   });
 });
+
+import { claimLine, claimOrder, codeName, learnSummary, readableEvidence, signed, verdictNote, weightRows } from "../src/lib/verify.js";
+
+describe("verification and ranking helpers", () => {
+  it("reads symbol keys as short code names", () => {
+    expect(codeName("shop::method::com.shop.OrderService::refund(String)")).toBe("OrderService.refund(String)");
+    expect(codeName("shop::class::com.shop.OrderService")).toBe("OrderService");
+    expect(codeName("plain")).toBe("plain");
+  });
+
+  it("says evidence in words, without packages", () => {
+    expect(readableEvidence("calls: com.shop.LedgerClient.send")).toBe("in the code it calls LedgerClient.send");
+    expect(readableEvidence("com.shop.LegacyReturnGateway no longer exists")).toBe("LegacyReturnGateway no longer exists");
+  });
+
+  it("states a claim from its parts", () => {
+    expect(claimLine({ subject: "shop::class::com.shop.A", predicate: "exists" })).toBe("A");
+    expect(claimLine({ subject: "shop::class::com.shop.A", predicate: "behaviour" })).toBe("what A does");
+    expect(claimLine({ subject: "shop::class::com.shop.A", predicate: "calls", object: "shop::class::com.shop.B" })).toMatch(/^A .* B$/);
+  });
+
+  it("drops the stored prefix from a person's note and sorts contradicted first", () => {
+    expect(verdictNote("human:ops-key: page needs a rewrite")).toBe("page needs a rewrite");
+    expect(verdictNote("human")).toBeUndefined();
+    const c = (verdict?: "supported" | "contradicted" | "insufficient") => ({ verdict }) as never;
+    expect([c("supported"), c(), c("contradicted")].sort(claimOrder).map((x: { verdict?: string }) => x.verdict)).toEqual(["contradicted", undefined, "supported"]);
+  });
+
+  it("compares weights and explains a dry run", () => {
+    const base = { rerank: 0.5, fusion: 0.1, freshness: 0.1, authority: 0.1, proximity: 0.1, popularity: 0.05, verified: 0.05, statusPenalty: 0.3 };
+    const rows = weightRows({ ...base, rerank: 0.6 }, base);
+    expect(rows[0]).toMatchObject({ key: "rerank", now: 0.6, other: 0.5, nowBar: 1 });
+    expect(signed(rows[0]!.change)).toBe("+0.100");
+    expect(signed(0)).toBe("0");
+    const report = { heldOut: { pairs: 20, before: 0.5, after: 0.6 }, reason: "better" } as never;
+    expect(learnSummary(report)).toBe("On 20 held-back pairs, the proposal orders 10% more correctly (50% now, 60% proposed).");
+    expect(learnSummary({ heldOut: { pairs: 0, before: 0, after: 0 }, reason: "not enough marks yet" } as never)).toBe("Not enough marks yet");
+  });
+});

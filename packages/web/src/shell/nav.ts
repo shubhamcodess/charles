@@ -36,7 +36,7 @@ export const NAV: NavGroup[] = [
       { page: "ask", label: "Ask and search", icon: Search, scope: "project", summary: "Ask a question or search, and get ranked, cited evidence that opens at the cited place." },
       { page: "decisions", label: "Decisions", icon: Scale, scope: "project", summary: "Decisions over time, every version dated, the history of anything by name, and how much changed when." },
       { page: "channel", label: "Interview", icon: MessagesSquare, scope: "project", summary: "Tell the project what you know: post notes, files and voice notes, and answer its questions." },
-      { page: "verification", label: "Verification", icon: CheckCheck, scope: "project", part: "6j", summary: "Claims checked against the code, what drifted or was contradicted, and helpful marks." },
+      { page: "verification", label: "Verification", icon: CheckCheck, scope: "project", summary: "What the pages say about the code, checked against the latest scan: what is out of date and why." },
       { page: "code", label: "Code view", icon: Code2, scope: "project", part: "6k", summary: "Everything known about a piece of code, linked to its node in the code graph." },
       { page: "conventions", label: "Conventions", icon: Ruler, scope: "project", part: "6l", summary: "Mined conventions per repository; confirm, reject or reword the candidates." },
     ],
@@ -54,7 +54,7 @@ export const NAV: NavGroup[] = [
     label: "Admin",
     items: [
       { page: "organizations", label: "Organizations", icon: Building2, scope: "admin", operator: true, summary: "Create, list and delete organizations." },
-      { page: "ranking", label: "Ranking", icon: SlidersHorizontal, scope: "project", part: "6j", summary: "Learned ranking weights against the defaults: learn as a dry run, apply and reset." },
+      { page: "ranking", label: "Ranking", icon: SlidersHorizontal, scope: "project", summary: "Ranking weights against the defaults, learning them from feedback, and the query log they learn from." },
       { page: "snapshots", label: "Snapshots", icon: Camera, scope: "project", operator: true, summary: "Download a project as a snapshot, or load one, with the model-version check." },
       { page: "system", label: "System", icon: Server, scope: "admin", summary: "Whether the API is answering, how you are signed in, and the API's own documentation." },
     ],

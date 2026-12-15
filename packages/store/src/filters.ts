@@ -9,6 +9,7 @@ export function segmentMatches(s: Segment, f: SegmentFilter | undefined): boolea
   if (f.repos?.length && (!s.repo || !f.repos.includes(s.repo))) return false;
   if (f.sourceIds?.length && !f.sourceIds.includes(s.sourceId)) return false;
   if (f.artifactIds?.length && !f.artifactIds.includes(s.artifactId)) return false;
+  if (f.verification?.length && !f.verification.includes(s.verification)) return false;
   if (f.includeHistory) return f.asOf ? s.validFrom <= f.asOf : true;
   // asOf is valid time: what was true then, including text that was later edited (D-051).
   if (f.asOf) return s.validFrom <= f.asOf && f.asOf < s.validTo;

@@ -556,6 +556,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Checked passages by state, with their claims and the commit each was checked at
+         * @description A project key with read scope, or the operator naming the project.
+         */
+        get: operations["getApiV1Verification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/verify": {
         parameters: {
             query?: never;
@@ -811,7 +831,7 @@ export interface paths {
         };
         /**
          * The ranking weights in use
-         * @description Learned weights when some were applied, the defaults otherwise.
+         * @description Learned weights when some were applied, the defaults otherwise; the defaults are always included to compare against.
          *
          *     A project key with read scope, or the operator naming the project.
          */
@@ -2782,6 +2802,56 @@ export interface operations {
                 };
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key, a wrong key, or too little scope */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found, or not visible to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getApiV1Verification: {
+        parameters: {
+            query?: {
+                /** @description drifted|verified|unverifiable (default drifted) */
+                state?: string;
+                /** @description at most 100 (default 30) */
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description The project, when the operator token is used instead of a project key (or ?project=). */
+                "x-kg-project"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {

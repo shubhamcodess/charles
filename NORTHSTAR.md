@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099); 6j onwards in progress |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099) and 6j (verification and ranking, D-100); 6k onwards in progress |
 
 ## 3. Decision ledger
 
@@ -634,6 +634,23 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   rules, so they carry a question icon, not the AI mark. In the demo, the seeded voice note is found by ask
   with a citation to its seconds (0:00 to 1:14).
 
+- **D-100 · 2026-12-15 · Verification as a list of checked passages, and ranking weights shown against the defaults.**
+  A new route, `GET /verification?state=drifted|verified|unverifiable` (default drifted, paged, at most 100),
+  lists the passages the verifier has checked, newest first, with counts per state. Each item carries its
+  title, heading path, the passage text, the commit it was checked at, the latest verdict on the whole passage
+  and its claims with their own latest verdicts, contradicted claims first. Passages the key cannot read are
+  left out, and so are their counts. The store's segment filter gains `verification`, matched in memory like
+  the other derived fields. The page has tabs for out of date, matches the code and can't be checked; a claim
+  is shown as what it says ("A calls B", "what X does"), with the evidence in plain words and who decided it.
+  Only a model or agent verdict carries the AI mark (D-098); a verdict from rules or a person does not.
+  "Check again" runs `verify` for the passage, and a write key can record a person's verdict on the passage or
+  one claim with a note. The verifier now names a removed method as the method, not its class.
+  `GET /rank` and `POST /rank/reset` also return the default weights, so the ranking page shows the weights in
+  use against the defaults; learn is a dry run first, showing the held-back score before and after and each
+  weight's change, and is applied or discarded from there; reset asks first. The query log lists recent
+  questions with their helpful and unhelpful marks (admin keys). The demo seeds eight drifted services checked
+  against an older and a current code scan, and a query log from the golden questions asked three ways.
+
 ## 4. Architecture
 
 ```
@@ -788,7 +805,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j onwards planned (D-087). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k onwards planned (D-087). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -959,7 +976,7 @@ in by key).
 - [x] 6g Ask and search with citations (D-096); checked in the cloud with the demo (golden questions opened at their citations, a recording played from the cited moment, a picture region marked, an edited page's diff)
 - [x] 6h Decisions and history (D-098); checked in the cloud on 8 seeded chains and 5 recorded decisions in the demo (timeline in order, moving the date restores the decision that held then, a replacement recorded through the dialog), still to see on the Mac with real data
 - [x] 6i Interview channel: chat and microphone (D-099); checked in the cloud on the demo channel (a voice note plays and seeks, a fake-microphone recording posts and comes back with a transcript, ask cites the seeded note at 0:00 to 1:14, answered gap and confirmation questions appear in the decisions list), still to see on the Mac with a real microphone and Whisper
-- [ ] 6j Verification, feedback and ranking
+- [x] 6j Verification, feedback and ranking (D-100); checked in the cloud on the demo (six planted stale passages each show the commit they were checked at and why, check again and a person's verdict show on the card, a learn dry run shows before and after and the change per weight, apply and reset work), still to see on the Mac
 - [ ] 6k Code view and the link with Cerebro
 - [ ] 6l Conventions
 
@@ -1204,3 +1221,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · Review feedback: grid sign-in background fading out at the bottom, errors as a headline with an eye that shows the parsed details, repository and branch pickers from a GitHub token, every page checked at phone width (D-097).
 - 2026-12-15 · 6h Decisions and history: recorded list, timeline and history as of a date, record a decision with what it replaces, change counts over time; the AI mark replaces the sparkle (D-098).
 - 2026-12-15 · 6i Interview channel: conversation from `GET /channel/posts`, recordings stored and played with transcript seek, composer with files, links, microphone and decision marking, questions answered beside it; the AI mark is now the one shared with Cerebro (D-098, D-099).
+- 2026-12-15 · 6j Verification, feedback and ranking: `GET /verification` with out of date, matches and can't-check tabs, claims with their verdicts, evidence and the commit checked at, check again and a person's verdict; ranking weights against the defaults, learn as a dry run, apply and reset, the query log with marks; the verifier names a removed method (D-100).

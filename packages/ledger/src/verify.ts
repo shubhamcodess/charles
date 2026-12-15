@@ -155,9 +155,11 @@ export class Verifier {
 
   private async check(ctx: Awaited<ReturnType<Verifier["context"]>>, claim: Claim): Promise<{ verdict: Verdict; method: Verification["method"]; evidence?: string }> {
     const ref: CodeRef | undefined = ctx.byKey.get(claim.subject);
+    // A method's ref carries its class as the fqn; name the method itself when it is gone.
+    const gone = (r: CodeRef) => `${r.kind === "method" ? memberName(r) : r.fqn} no longer exists`;
     if (claim.predicate === "exists") {
       if (!ref) return { verdict: "insufficient", method: "code-graph", evidence: "not in the code graph" };
-      if (!ref.exists) return { verdict: "contradicted", method: "code-graph", evidence: `${ref.fqn} no longer exists` };
+      if (!ref.exists) return { verdict: "contradicted", method: "code-graph", evidence: gone(ref) };
       if (claim.object) {
         // "Class.member" where the member was not found: contradicted only if members of the class were scanned.
         if (ctx.index.hasMembers.has(claim.subject)) return { verdict: "contradicted", method: "code-graph", evidence: `${ref.fqn} has no member ${claim.object}` };
@@ -165,7 +167,7 @@ export class Verifier {
       }
       return { verdict: "supported", method: "code-graph" };
     }
-    if (ref && !ref.exists) return { verdict: "contradicted", method: "code-graph", evidence: `${ref.fqn} no longer exists` };
+    if (ref && !ref.exists) return { verdict: "contradicted", method: "code-graph", evidence: gone(ref) };
     const relation = RELATIONS[claim.predicate];
     if (relation) {
       if (!ctx.graph?.related || !ctx.kinds.has(relation) || !claim.object) return { verdict: "insufficient", method: "code-graph", evidence: `no ${relation} data in the code graph` };
@@ -188,6 +190,12 @@ export class Verifier {
     if (r.verdict === "contradicted" && p < (this.deps.contradictAt ?? 0.7)) return { verdict: "insufficient", method: "model", evidence: "weak contradiction" };
     return { verdict: r.verdict, method: "model", evidence: `source of ${claim.subject}` };
   }
+}
+
+/** "com.shop.OrderService.cancelOrder" for a method ref, read from its symbol key. */
+function memberName(r: CodeRef): string {
+  const member = r.symbolKey.split("::")[3]?.replace(/\(.*$/, "");
+  return member ? `${r.fqn}.${member}` : r.fqn;
 }
 
 function parentSymbolKeySafe(key: string): string | undefined {

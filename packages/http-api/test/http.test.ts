@@ -142,6 +142,13 @@ describe("HTTP API", () => {
     expect(v.json).toMatchObject({ targetId: seg, verdict: "supported", method: "human" });
     expect((await call("POST", "/api/v1/verify", readKey, { id: seg })).json.state).toBe("verified");
     expect((await call("POST", "/api/v1/verify", otherKey, { id: seg })).status).toBe(404);
+    // The verification list: by state, with counts, the person's verdict and nothing for another project.
+    const list = await call("GET", "/api/v1/verification?state=verified", readKey);
+    expect(list.json.counts.verified).toBeGreaterThanOrEqual(1);
+    expect(list.json.items.find((x: { segmentId: string }) => x.segmentId === seg)).toMatchObject({ state: "verified", verdict: { verdict: "supported", method: "human" }, claims: [] });
+    expect((await call("GET", "/api/v1/verification", readKey)).json).toMatchObject({ state: "drifted", items: [], counts: { drifted: 0 } });
+    expect((await call("GET", "/api/v1/verification?state=stale", readKey)).status).toBe(400);
+    expect((await call("GET", "/api/v1/verification?state=verified", otherKey)).json.items).toEqual([]);
   });
 
   it("takes an export upload and ingests it", async () => {
