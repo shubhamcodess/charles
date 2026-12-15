@@ -16,6 +16,7 @@ import { Ledger, Verifier } from "@kg/ledger";
 import { JobRunner } from "@kg/pipeline";
 import { Ranker } from "@kg/ranking";
 import { MemoryStore } from "@kg/store";
+import { seedDemoMedia } from "./demo-media.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 8790);
@@ -82,6 +83,9 @@ runner.on("sync-source", async (j) => {
 runner.startPolling();
 
 const dataDir = await mkdtemp(join(tmpdir(), "kg-demo-"));
+// A recording and a picture in the meeting notes, so their citations can be played and shown.
+const notes = sources.find((s) => s.kind === "folder");
+if (notes) await seedDemoMedia(store, embedder, dataDir, notes);
 const server = createHttpApi({
   store, ranker, admin, jobs: runner, ledger: new Ledger(store, embedder), verifier: new Verifier({ store }),
   uploadsDir: join(dataDir, "uploads"), dataDir, version: "0.1.0-demo",

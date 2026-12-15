@@ -194,15 +194,37 @@
                     },
                     "description": "code-graph node ids or symbol keys"
                   },
+                  "kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "artifact kinds"
+                  },
+                  "sourceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "source ids"
+                  },
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "repositories"
+                  },
                   "asOf": {
                     "type": "string",
-                    "description": "ISO date (valid time)"
-                  },
-                  "limit": {
-                    "type": "number"
+                    "description": "ISO date: what was true then (valid time)"
                   },
                   "history": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "keep superseded content"
+                  },
+                  "budgetTokens": {
+                    "type": "number"
                   }
                 },
                 "required": [
@@ -217,7 +239,7 @@
     "/api/v1/search": {
       "post": {
         "operationId": "postApiV1Search",
-        "summary": "Search segments",
+        "summary": "Search segments, paged",
         "description": "A project key with read scope, or the operator naming the project.",
         "tags": [
           "Knowledge"
@@ -270,17 +292,41 @@
                   "query": {
                     "type": "string"
                   },
-                  "limit": {
-                    "type": "number"
-                  },
-                  "offset": {
-                    "type": "number"
-                  },
                   "kinds": {
                     "type": "array",
                     "items": {
                       "type": "string"
-                    }
+                    },
+                    "description": "artifact kinds"
+                  },
+                  "sourceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "source ids"
+                  },
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "repositories"
+                  },
+                  "asOf": {
+                    "type": "string",
+                    "description": "ISO date: what was true then (valid time)"
+                  },
+                  "history": {
+                    "type": "boolean",
+                    "description": "keep superseded content"
+                  },
+                  "limit": {
+                    "type": "number",
+                    "description": "default 10, max 50"
+                  },
+                  "offset": {
+                    "type": "number"
                   }
                 },
                 "required": [
@@ -397,7 +443,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "comma separated artifact kinds"
+            "description": "comma separated artifact kinds (page, issue, ...)"
           },
           {
             "name": "q",

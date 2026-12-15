@@ -169,14 +169,16 @@ export class Ranker {
     const history = input.history ?? q.history;
     const asOf = input.asOf ?? q.asOf;
     const tried: string[] = [];
+    const scope = { ...(input.viewer ? { viewer: input.viewer } : {}), ...(input.sourceIds?.length ? { sourceIds: input.sourceIds } : {}) };
 
     const first = await this.rank(projectId, input.question, anchors, { ...input, history, ...(asOf ? { asOf } : {}) }, tried);
     let passing = await this.gate(withAnchorTerms(input.question, explicit), first);
     let ranked = first;
     if (passing.length < 2) {
-      // Retry once: widen with names from the graph and drop the kind and repo filters.
+      // Retry once: widen with names from the graph and drop the kind and repo filters. The sources
+      // asked for stay, like the viewer: they say where to look, not what shape the answer has.
       const widened = widenQuery(input.question, anchors);
-      const second = await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...(input.viewer ? { viewer: input.viewer } : {}) }, tried);
+      const second = await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...scope }, tried);
       const passing2 = await this.gate(withAnchorTerms(input.question, explicit), second);
       if (passing2.length > passing.length) {
         passing = passing2;
@@ -190,7 +192,7 @@ export class Ranker {
       const head = passing.slice(0, 3);
       if (head.length && head.every((c) => c.segment.verification === "drifted")) {
         const widened = widenQuery(input.question, anchors);
-        const again = await this.gate(withAnchorTerms(input.question, explicit), await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...(input.viewer ? { viewer: input.viewer } : {}) }, tried));
+        const again = await this.gate(withAnchorTerms(input.question, explicit), await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...scope }, tried));
         const checked = await this.checkAgainstCode(projectId, again.filter((c) => !passing.some((p) => p.segment.id === c.segment.id)), !!history, tried);
         const holding = checked.filter((c) => c.segment.verification !== "drifted");
         tried.push(holding.length ? `retried because the top results had drifted from the code; ${holding.length} found that still hold` : "retried because the top results had drifted from the code; nothing newer found");

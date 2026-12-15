@@ -139,7 +139,8 @@ describe("artifacts list", () => {
     expect(mine.json.items.map((a: { title: string }) => a.title).sort()).toEqual(["Refund design", "Refund runbook"]);
     expect((await call("GET", "/api/v1/artifacts?q=refund%20run", { key: some })).json.items.map((a: { title: string }) => a.title)).toEqual(["Refund runbook"]);
     expect((await call("GET", "/api/v1/artifacts?kind=issue", { key: all })).json.total).toBe(0);
-    expect((await call("GET", "/api/v1/artifacts?kind=nonsense", { key: all })).status).toBe(400);
+    expect((await call("GET", "/api/v1/artifacts?kind=nonsense", { key: all })).json.total).toBe(0);
+    expect((await call("GET", "/api/v1/artifacts?kind=Not%20a%20kind", { key: all })).status).toBe(400);
     expect((await call("GET", "/api/v1/artifacts?source=src_none", { key: all })).json.total).toBe(0);
     const paged = await call("GET", "/api/v1/artifacts?limit=1&offset=1", { key: all });
     expect(paged.json).toMatchObject({ total: 3, limit: 1, offset: 1 });

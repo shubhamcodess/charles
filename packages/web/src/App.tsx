@@ -17,6 +17,8 @@ import { SourcesPage } from "./pages/Sources";
 import { SourceDetailPage } from "./pages/SourceDetail";
 import { JobsPage } from "./pages/Jobs";
 import { ArtifactsPage } from "./pages/Artifacts";
+import { AskPage } from "./pages/Ask";
+import { ReaderPage } from "./pages/Reader";
 import { Placeholder } from "./pages/Placeholder";
 import { OrgRedirect, RootRedirect } from "./pages/Redirects";
 import { SignIn, Unreachable } from "./pages/SignIn";
@@ -41,6 +43,8 @@ function makeRouter(signOut: () => void, canSignOut: () => boolean) {
         { path: "o/:orgId/p/:projectId/sources/:sourceId", element: <SourceDetailPage /> },
         { path: "o/:orgId/p/:projectId/jobs", element: <JobsPage /> },
         { path: "o/:orgId/p/:projectId/artifacts", element: <ArtifactsPage /> },
+        { path: "o/:orgId/p/:projectId/artifacts/:artifactId", element: <ReaderPage /> },
+        { path: "o/:orgId/p/:projectId/ask", element: <AskPage /> },
         { path: "o/:orgId/p/:projectId/credentials", element: <CredentialsPage /> },
         { path: "o/:orgId/p/:projectId/keys", element: <KeysPage /> },
         { path: "o/:orgId/p/:projectId/code-graph", element: <CodeGraphPage /> },

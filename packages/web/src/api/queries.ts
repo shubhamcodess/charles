@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, projectHeader, unwrap, type Health, type Job, type JobState, type KnowledgeOverview, type Organization, type Paged, type Project, type WhoAmI } from "./client";
 import type { AccessRoute, SecretKind, SourceKind, SourceRecord } from "../lib/sources";
+import { askBody, type AskFilter, type Locator } from "../lib/evidence";
 import { useSession } from "./session";
 
 /** Organizations the signed-in caller can switch between: all of them for the operator, the key's own for a key. */
@@ -213,4 +214,109 @@ export const useArtifacts = (projectId: string | undefined, query: Record<string
     enabled: !!projectId,
     placeholderData: (prev) => prev,
     queryFn: () => unwrap<Paged<ArtifactRow>>(api.GET("/api/v1/artifacts", { params: { ...projectHeader(projectId!), query } } as never)),
+  });
+
+// ---- ask, search and the reader (part 6g) -----------------------------------------------------------
+
+export interface EvidenceItem {
+  segmentId: string;
+  artifactId: string;
+  title: string;
+  kind: string;
+  url?: string;
+  repo?: string;
+  locator: Locator;
+  citation: string;
+  text: string;
+  validFrom: string;
+  updatedAt?: string;
+  authority: number;
+  status: string;
+  verification: string;
+  needsVerification: boolean;
+  missingSymbols?: string[];
+  why: string[];
+  score: number;
+  features: Record<string, number>;
+  context?: { after?: string };
+}
+
+export interface EvidencePack {
+  queryId: string;
+  status: "ok" | "insufficient";
+  items: EvidenceItem[];
+  tried: string[];
+  suggestions: string[];
+  usedTokens: number;
+  budgetTokens: number;
+  truncated: boolean;
+  query: { intent: string; anchors: string[]; history: boolean; asOf?: string };
+}
+
+export interface SearchPage { queryId: string; items: EvidenceItem[]; nextOffset?: number }
+
+export interface ReaderSegment {
+  id: string;
+  ordinal: number;
+  text: string;
+  locator: Locator;
+  status: string;
+  verification: string;
+  validFrom: string;
+  validTo?: string;
+  tokenCount: number;
+  modality: string;
+  media: boolean;
+}
+
+export interface ReaderPage {
+  artifact: { id: string; kind: string; title: string; url?: string; repo?: string; updatedAt?: string; status: string; authority: number; version: number; media: boolean };
+  segments: ReaderSegment[];
+  total: number;
+  offset: number;
+  nextOffset?: number;
+}
+
+export interface MediaLink { url: string; expiresAt: string; contentType: string; timeStart?: number }
+
+/** One evidence pack per filter; asked again only when the filter changes. */
+export const useAsk = (projectId: string | undefined, f: AskFilter) =>
+  useQuery({
+    queryKey: ["ask", projectId, askBody(f)],
+    enabled: !!projectId && f.mode === "ask" && !!f.q.trim(),
+    staleTime: 60_000,
+    retry: false,
+    queryFn: () => unwrap<EvidencePack>(api.POST("/api/v1/ask", { params: projectHeader(projectId!), body: askBody(f) } as never)),
+  });
+
+export const useSearch = (projectId: string | undefined, f: AskFilter) =>
+  useQuery({
+    queryKey: ["search", projectId, askBody(f)],
+    enabled: !!projectId && f.mode === "search" && !!f.q.trim(),
+    staleTime: 60_000,
+    retry: false,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<SearchPage>(api.POST("/api/v1/search", { params: projectHeader(projectId!), body: askBody(f) } as never)),
+  });
+
+/** A page of an artifact: from a segment (its neighbour first), from an offset, with or without history. */
+export const useReader = (projectId: string | undefined, id: string | undefined, o: { offset?: number; history: boolean }) =>
+  useQuery({
+    queryKey: ["reader", projectId, id, o],
+    enabled: !!projectId && !!id,
+    placeholderData: (prev) => prev,
+    queryFn: () =>
+      unwrap<ReaderPage>(api.GET("/api/v1/artifacts/{id}", {
+        params: { ...projectHeader(projectId!), path: { id: id! }, query: { ...(o.offset !== undefined ? { offset: o.offset } : {}), ...(o.history ? { history: true } : {}) } },
+      } as never)),
+  });
+
+/** A signed link a browser's img, audio or video can load; renewed well before its hour runs out. */
+export const useMediaLink = (projectId: string | undefined, id: string | undefined) =>
+  useQuery({
+    queryKey: ["media-link", projectId, id],
+    enabled: !!projectId && !!id,
+    staleTime: 45 * 60_000,
+    retry: false,
+    queryFn: () => unwrap<MediaLink>(api.POST("/api/v1/blobs/{id}/link", { params: { ...projectHeader(projectId!), path: { id: id! } } } as never)),
   });
