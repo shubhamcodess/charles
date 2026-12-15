@@ -1,3 +1,4 @@
+import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Network, PlugZap, XCircle } from "lucide-react";
 import { useState } from "react";
@@ -100,7 +101,7 @@ function Paired({ project }: { project: Project }) {
                 </>
               ) : (
                 <>
-                  <b>Could not connect.</b> {result.error}
+                  <b>Could not connect.</b> <ErrorText error={result.error} />
                 </>
               )}
             </div>
@@ -175,7 +176,7 @@ function PairForm({ projectId }: { projectId: string }) {
           <input id="cgRemote" className="input mono" value={remote} onChange={(e) => setRemote(e.target.value)} autoComplete="off" />
           <span className="help">Leave empty to use the project the key belongs to.</span>
         </div>
-        {m.isError && <p className="formErr" role="alert">{(m.error as Error).message}</p>}
+        {m.isError && <p className="formErr" role="alert"><ErrorText error={m.error} /></p>}
         <div className="row">
           <button type="submit" className="btn primary" disabled={!urlOk || !apiKey.trim() || m.isPending} aria-busy={m.isPending}>
             {m.isPending && <span className="spin" />} Pair

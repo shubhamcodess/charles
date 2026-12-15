@@ -1,41 +1,23 @@
 /**
- * The sign-in page's background: a slow-moving tonal wash, a faint dot grid, and a small knowledge
- * graph (sources joined to what they say) drawn in the graph colours, with a few edges carrying a
- * pulse. All from the tokens; static when the reader prefers reduced motion.
+ * The sign-in page's background: a fine grid under a soft glow, strongest at the top and fading to
+ * nothing towards the bottom, with a few cells lit in the graph colours. All from the tokens; the lit
+ * cells hold still when the reader prefers reduced motion.
  */
-const NODES: Array<[x: number, y: number, r: number, kind: number]> = [
-  [140, 170, 5, 1], [290, 110, 3.5, 2], [250, 300, 4, 3], [90, 430, 3.5, 4], [230, 560, 5, 5], [130, 690, 3, 6],
-  [380, 690, 4, 2], [330, 430, 3, 7], [1060, 140, 5, 4], [920, 90, 3.5, 6], [980, 290, 4, 1], [1120, 400, 3.5, 3],
-  [880, 470, 3, 8], [1000, 580, 5, 2], [1110, 700, 3.5, 5], [840, 690, 4, 7], [560, 90, 3, 5], [660, 730, 3.5, 1],
-];
-const EDGES: Array<[a: number, b: number, pulse?: boolean]> = [
-  [0, 1], [0, 2, true], [2, 3], [2, 7], [3, 4], [4, 5], [4, 6, true], [7, 4], [1, 16],
-  [8, 9], [8, 10, true], [10, 11], [10, 12], [12, 13], [13, 14, true], [13, 15], [15, 17], [9, 16], [6, 17],
+/** Lit cells: [column from the centre line, row from the top, graph colour, delay in seconds]. */
+const CELLS: Array<[col: number, row: number, colour: number, delay: number]> = [
+  [-7, 1, 1, 0], [-4, 3, 4, 2.4], [-9, 4, 2, 4.1], [5, 1, 4, 1.2], [8, 3, 1, 3.3], [3, 5, 2, 5.2], [-2, 0, 2, 6], [10, 6, 1, 0.8],
 ];
 
 export function SignInBackdrop() {
   return (
     <div className="backdrop" aria-hidden>
-      <div className="wash a" />
-      <div className="wash b" />
-      <div className="dots" />
-      <svg className="constellation" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
-        <g className="edges">
-          {EDGES.map(([a, b, pulse], i) => {
-            const [x1, y1] = NODES[a]!;
-            const [x2, y2] = NODES[b]!;
-            return (
-              <g key={i}>
-                <line x1={x1} y1={y1} x2={x2} y2={y2} className={i % 4 === 3 ? "dashed" : undefined} />
-                {pulse && <line x1={x1} y1={y1} x2={x2} y2={y2} className="pulse" style={{ animationDelay: `${(i % 5) * 1.3}s` }} />}
-              </g>
-            );
-          })}
-        </g>
-        {NODES.map(([x, y, r, k], i) => (
-          <circle key={i} cx={x} cy={y} r={r} className="node" style={{ fill: `var(--graph-${k})`, animationDelay: `${-(i * 1.7) % 14}s` }} />
+      <div className="glow" />
+      <div className="grid">
+        {CELLS.map(([c, r, k, d], i) => (
+          <span key={i} className="cell" style={{ left: `calc(50% - var(--cell) / 2 + ${c} * var(--cell))`, top: `calc(${r} * var(--cell))`, background: `color-mix(in srgb, var(--graph-${k}) 16%, transparent)`, animationDelay: `${d}s` }} />
         ))}
-      </svg>
+      </div>
+      <div className="horizon" />
     </div>
   );
 }

@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green; 6h onwards in progress |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097); 6h onwards in progress |
 
 ## 3. Decision ledger
 
@@ -589,6 +589,20 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   item, and each opens at its citation; q08 (large refunds) comes back insufficient and is to be rechecked on the
   Mac with the real models.
 
+- **D-097 · 2026-12-15 · Review feedback across the UI: a grid sign-in background, errors as a headline with details behind an eye, repositories and branches chosen from a token, a phone pass.**
+  The sign-in page's moving graph is replaced by a fine grid under a soft glow in the graph colours, strong
+  at the top and fading to transparent towards the bottom, with a few cells slowly lit (still when motion is
+  reduced). Every error (lists, dialogs, toasts, a source's last sync, a job) shows one short headline: a
+  known cause in plain words, else the message's first clause; an eye button shows the whole message parsed
+  into a list (sentences, clauses, causes, the request's status and path) on hover or focus, and pins it on
+  click, with a copy button; when the headline is the whole message there is no eye. A job's detail lays the
+  list out in place. Adding a GitHub source, or a git source over https, lists the repositories the typed
+  token can read (`POST /sources/github/repos`, then `/sources/github/branches` for a git source's branch);
+  the token is used for those calls only, never stored or echoed, and GitHub's refusals come back as short
+  errors without it. A GitHub source takes one owner and toggles its repositories; the fields stay editable,
+  so a pasted URL for a public repository still works. Every page was checked at 390 px wide for content
+  wider than the screen (none left). The demo answers the pickers with a fake GitHub.
+
 ## 4. Architecture
 
 ```
@@ -743,7 +757,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); 6h onwards planned (D-087). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h onwards planned (D-087). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -1156,3 +1170,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · 6e sources: add each kind with its roots, route and schedule; Atlassian REST token (Cloud or Data Center), MCP sign-in and export upload; sign in, upload with progress, switch route or replace a token, sync, full resync and remove with counts; partial-route notes; a credentials page; disk paths only for a local server's operator, git clone hardened, counts per source, route switch drops the old credential (D-094).
 - 2026-12-15 · 6f status and jobs: jobs page with state tabs and counts, kind and source filters, live refresh, cancel and retry, a job's detail (priority, lease, last sign of life, why it failed); a page per source with live sync, history, media work and counts that open their lists; an items list with search; `GET /artifacts`, `GET /sources/:id/status`, job counts (D-095).
 - 2026-12-15 · 6g ask and search: cited evidence with why-it-ranks and feedback marks, strict-filter search with paging, an artifact reader that opens at the citation (recordings from the moment, picture regions, earlier versions as a diff); filter whitelist and checks on ask and search, sources kept on widening, feedback scoped to the project (D-096).
+- 2026-12-15 · Review feedback: grid sign-in background fading out at the bottom, errors as a headline with an eye that shows the parsed details, repository and branch pickers from a GitHub token, every page checked at phone width (D-097).

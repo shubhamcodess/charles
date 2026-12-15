@@ -277,3 +277,53 @@ describe("ask, search and the reader (6g)", () => {
     expect(wordDiff("a b", "c d", 1)).toEqual([{ t: "a b", op: "del" }, { t: "c d", op: "add" }]);
   });
 });
+
+describe("errors as a headline and a list", () => {
+  it("names known causes in plain words and shortens the rest", async () => {
+    const { errorHeadline } = await import("../src/lib/errors");
+    expect(errorHeadline("connect ECONNREFUSED 127.0.0.1:7687")).toBe("Could not reach the server");
+    expect(errorHeadline("HTTP 401 from https://api.github.com/user: Bad credentials")).toBe("The sign-in was not accepted");
+    expect(errorHeadline("not signed in to the MCP server; sign in and sync again")).toBe("The sign-in was not accepted");
+    expect(errorHeadline("ffmpeg exited with code 1; Invalid data found when processing input")).toBe("Ffmpeg exited with code 1");
+    expect(errorHeadline("Error: the folder does not exist")).toBe("The folder does not exist");
+    expect(errorHeadline("")).toBe("Something went wrong");
+    expect(errorHeadline("whisper: audio stream could not be decoded (a.m4a); ffmpeg exited with code 1")).toBe("Whisper: audio stream could not be decoded (a.m4a)");
+    expect(errorHeadline("x".repeat(200)).length).toBeLessThanOrEqual(90);
+  });
+  it("keeps every part of the message, one per line, with the request", async () => {
+    const { errorDetails } = await import("../src/lib/errors");
+    expect(errorDetails("ffmpeg exited with code 1; Invalid data found. Check the file\nat readMedia (media.ts:12)", { status: 502, path: "/api/v1/jobs/j1/retry" })).toEqual([
+      "ffmpeg exited with code 1", "Invalid data found", "Check the file", "at readMedia (media.ts:12)", "Status 502", "Request /api/v1/jobs/j1/retry",
+    ]);
+    expect(errorDetails("a; a; b")).toEqual(["a", "b"]);
+    expect(errorDetails("whisper: audio could not be decoded; ffmpeg exited with code 1: Invalid data")).toEqual(["whisper: audio could not be decoded", "ffmpeg exited with code 1", "Invalid data"]);
+    expect(errorDetails(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"))).toHaveLength(13);
+  });
+});
+
+describe("repository pickers", () => {
+  const r = (owner: string, name: string) => ({ owner, name, fullName: `${owner}/${name}`, private: true, archived: false, defaultBranch: "main", cloneUrl: `https://github.com/${owner}/${name}.git` });
+  it("filters by every word", async () => {
+    const { filterRepos } = await import("../src/lib/repos");
+    const all = [r("acme", "shop-api"), r("acme", "shop-web"), r("ravi", "dotfiles")];
+    expect(filterRepos(all, "shop web").map((x) => x.name)).toEqual(["shop-web"]);
+    expect(filterRepos(all, "  ")).toHaveLength(3);
+  });
+  it("toggles repositories of one owner for a GitHub source, and starts again for another owner", async () => {
+    const { pickRepo } = await import("../src/lib/repos");
+    let v: Record<string, string> = { apiUrl: "" };
+    v = pickRepo("github", v, r("acme", "shop-api"));
+    v = pickRepo("github", v, r("acme", "shop-web"));
+    expect(v).toMatchObject({ owner: "acme", repos: "shop-api, shop-web" });
+    v = pickRepo("github", v, r("acme", "shop-api"));
+    expect(v.repos).toBe("shop-web");
+    v = pickRepo("github", { owner: "acme", repos: "*" }, r("acme", "payments"));
+    expect(v.repos).toBe("payments");
+    v = pickRepo("github", v, r("ravi", "dotfiles"));
+    expect(v).toMatchObject({ owner: "ravi", repos: "dotfiles" });
+  });
+  it("sets the clone URL and name for a git source and goes back to the default branch", async () => {
+    const { pickRepo } = await import("../src/lib/repos");
+    expect(pickRepo("git", { branch: "develop", maxCommits: "500" }, r("acme", "shop-api"))).toEqual({ url: "https://github.com/acme/shop-api.git", repo: "shop-api", branch: "", maxCommits: "500" });
+  });
+});

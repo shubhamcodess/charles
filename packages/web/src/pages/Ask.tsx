@@ -169,7 +169,7 @@ function EvidenceCard({ n, item, q, onOpen, projectId, queryId, canMark }: { n: 
       setMark(m);
       toast(m === "up" ? "Marked helpful: it ranks higher next time" : "Marked not helpful");
     },
-    onError: (e) => toast((e as Error).message),
+    onError: (e) => toast((e as Error).message, "bad"),
   });
   const where = citeWhere(item.locator, item.title);
   const status = SEGMENT_STATUS[item.status];

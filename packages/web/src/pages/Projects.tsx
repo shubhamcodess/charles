@@ -1,3 +1,4 @@
+import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Boxes, KeyRound, Network, Plus, Trash2 } from "lucide-react";
@@ -119,7 +120,7 @@ export function CreateProject({ orgId, open, onClose, onCreated }: { orgId: stri
         <textarea id="projDesc" className="input area" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="What the system does and which sources describe it" rows={3} maxLength={500} />
         <span className="help">Optional. Agents see it in the project overview.</span>
       </div>
-      {m.isError && <p className="formErr" role="alert">{(m.error as Error).message}</p>}
+      {m.isError && <p className="formErr" role="alert"><ErrorText error={m.error} /></p>}
     </Dialog>
   );
 }

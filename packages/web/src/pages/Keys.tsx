@@ -1,3 +1,4 @@
+import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Plus, ShieldAlert } from "lucide-react";
 import { useState } from "react";
@@ -159,7 +160,7 @@ export function CreateKey({ projectId, open, onClose, defaultName = "", onCreate
           <span className="help">Who the key speaks for on this shared server: content restricted at its source is shown only to keys with a matching principal (user:, group:, security:, role:, or * for everything).</span>
         </div>
       )}
-      {m.isError && <p className="formErr" role="alert">{(m.error as Error).message}</p>}
+      {m.isError && <p className="formErr" role="alert"><ErrorText error={m.error} /></p>}
     </Dialog>
   );
 }

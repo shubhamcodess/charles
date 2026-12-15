@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { AlertTriangle, ArrowRight, ArrowUpRight, RotateCw } from "lucide-react";
 import { Link } from "react-router-dom";
-import { ApiError } from "../api/client";
+import { ErrorText } from "./ErrorText";
 
 export function Skeleton({ w = "100%", h = 14, r }: { w?: number | string; h?: number; r?: number }) {
   return <span className="sk" style={{ width: w, height: h, borderRadius: r }} aria-hidden />;
@@ -37,14 +37,11 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
 }
 
 export function ErrorState({ error, onRetry, what = "This view" }: { error: unknown; onRetry?: () => void; what?: string }) {
-  const msg = error instanceof Error ? error.message : String(error);
-  const path = error instanceof ApiError ? `${error.status} · ${error.path}` : undefined;
   return (
     <div className="state bad" role="alert">
       <span className="ic"><AlertTriangle className="i" /></span>
       <h3>{what} could not load</h3>
-      <p>{msg}</p>
-      {path && <code>{path}</code>}
+      <p><ErrorText error={error} /></p>
       {onRetry && (
         <button className="btn secondary sm" onClick={onRetry}>
           <RotateCw className="i" /> Try again

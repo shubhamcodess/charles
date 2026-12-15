@@ -1,3 +1,4 @@
+import { ErrorText } from "../ui/ErrorText";
 import { useQueryClient } from "@tanstack/react-query";
 import { Camera, CheckCircle2, Download, Upload, XCircle } from "lucide-react";
 import { useRef, useState } from "react";
@@ -86,7 +87,7 @@ function DownloadSnapshot({ projectId }: { projectId: string }) {
           </button>
           <span className="note">A .tar file. It holds everything in the project, so keep it as safe as the project itself.</span>
         </div>
-        {error && <p className="formErr" role="alert">{error}</p>}
+        {error && <p className="formErr" role="alert"><ErrorText error={error} /></p>}
       </div>
     </section>
   );
@@ -165,7 +166,7 @@ function ImportSnapshot() {
           </div>
         )}
         {error && (
-          <div className="result bad" role="alert"><XCircle className="i" /><div><b>Not loaded.</b> {error}</div></div>
+          <div className="result bad" role="alert"><XCircle className="i" /><div><b>Not loaded.</b> <ErrorText error={error} /></div></div>
         )}
         {report && <ReportView report={report} orgId={orgId} />}
         <div className="row">
