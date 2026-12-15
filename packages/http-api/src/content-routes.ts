@@ -59,26 +59,40 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
       await store.updateQueryFeedback(str(b.queryId, "queryId")!, arr(b.helpful), arr(b.unhelpful));
       return { ok: true };
     }),
-    route("GET", "/api/v1/sources", "read", { tag: "Sources", summary: "List sources (no cursor, no credential id)" }, async ({ projectId }) => (await store.listSources(projectId)).map(publicSource)),
-    route("POST", "/api/v1/sources", "admin", { tag: "Sources", summary: "Add a source; a secret is stored encrypted and never returned", body: { kind: "*string, git|github|confluence|jira|folder|upload|channel", name: "*string", route: "string, rest-token|mcp-oauth|export-upload|local", root: "object, string values", schedule: "string", secret: "object {kind, value}" } }, async ({ projectId, body }) => {
+    route("GET", "/api/v1/sources", "read", { tag: "Sources", summary: "List sources (no cursor, no credential id), with what each holds when the caller may see every count" }, async ({ projectId, viewer }) => {
+      const sources = (await store.listSources(projectId)).map(publicSource);
+      // Counts would include content a central-mode viewer may not read, so those callers get none.
+      if (viewer) return sources;
+      const counts = await store.countBySource(projectId);
+      return sources.map((s) => ({ ...s, counts: counts[s.id] ?? { artifacts: 0, segments: 0 } }));
+    }),
+    route("POST", "/api/v1/sources", "admin", { tag: "Sources", summary: "Add a source; a secret is stored encrypted and never returned", body: { kind: "*string, git|github|confluence|jira|folder|upload|channel", name: "*string", route: "string, rest-token|mcp-oauth|export-upload|local", root: "object, string values", schedule: "string", secret: "object {kind, value}" } }, async ({ projectId, body, operator }) => {
       const b = await body();
       const secret = b.secret as { kind?: string; value?: string } | undefined;
+      const kind = str(b.kind, "kind") as SourceKind;
+      const root = rootOf(b.root);
+      // Only the owner, on a server that is theirs, may point a source at this machine's disk (D-057, D-094).
+      const local = localReference(kind, root);
+      if (local && !(operator && !deps.operator?.central)) throw new HttpError(403, `${local} names this server's own disk; only the operator of a local server may add such a source (use an upload, or a remote URL)`);
       const s = await admin.addSource({
         projectId,
-        kind: str(b.kind, "kind") as SourceKind,
+        kind,
         name: str(b.name, "name")!,
         ...(b.route ? { route: str(b.route, "route") as AccessRoute } : {}),
-        root: (b.root ?? {}) as Record<string, string>,
+        root,
         ...(b.schedule ? { schedule: str(b.schedule, "schedule")! } : {}),
         ...(secret?.value ? { secret: { kind: secretKind(secret.kind), value: secret.value } } : {}),
       });
       return publicSource(s);
     }),
-    route("PUT", "/api/v1/sources/:id/route", "admin", { tag: "Sources", summary: "Switch a source to another access route", body: { route: "*string", secret: "object {kind, value}" } }, async ({ projectId, params, body }) => {
-      await own(projectId, params.id!);
+    route("PUT", "/api/v1/sources/:id/route", "admin", { tag: "Sources", summary: "Switch a source to another access route, or give it a new token; what it ingested stays", body: { route: "*string", secret: "object {kind, value}", root: "object, string values to add or change for the new route" } }, async ({ projectId, params, body, operator }) => {
+      const s = await own(projectId, params.id!);
       const b = await body();
       const secret = b.secret as { kind?: string; value?: string } | undefined;
-      return publicSource(await admin.switchRoute(params.id!, str(b.route, "route") as AccessRoute, secret?.value ? { kind: secretKind(secret.kind), value: secret.value } : undefined));
+      const patch = rootOf(b.root);
+      const local = localReference(s.kind, patch);
+      if (local && !(operator && !deps.operator?.central)) throw new HttpError(403, `${local} names this server's own disk; only the operator of a local server may set it`);
+      return publicSource(await admin.switchRoute(params.id!, str(b.route, "route") as AccessRoute, secret?.value ? { kind: secretKind(secret.kind), value: secret.value } : undefined, patch));
     }),
     route("DELETE", "/api/v1/sources/:id", "admin", { tag: "Sources", summary: "Remove a source and everything ingested from it" }, async ({ projectId, params }) => {
       await own(projectId, params.id!);
@@ -103,8 +117,11 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
         if (size > max) req.destroy(new HttpError(413, "upload too large"));
       });
       await streamPipeline(req, createWriteStream(path));
-      await store.upsertSource({ ...s, root: { ...s.root, path } });
-      const job = await jobs.enqueueSync({ ...s, root: { ...s.root, path } }, PRIORITY.interactive);
+      // A Confluence or Jira export is read as one file. Plain documents collect in the source's
+      // upload folder, which is read as a folder, so each upload adds to what came before.
+      const read = s.kind === "upload" && !s.root.product ? dir : path;
+      await store.upsertSource({ ...s, root: { ...s.root, path: read } });
+      const job = await jobs.enqueueSync({ ...s, root: { ...s.root, path: read } }, PRIORITY.interactive);
       return { stored: name, bytes: size, jobId: job?.id };
     }),
   ];
@@ -259,6 +276,31 @@ export function ledgerRoutes(deps: HttpApiDeps): Route[] {
       return r;
     }),
   ];
+}
+
+/** A source root from a request: a flat object of strings, nothing else. */
+function rootOf(v: unknown): Record<string, string> {
+  if (v === undefined || v === null) return {};
+  if (typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "root must be an object of strings");
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof x !== "string") throw new HttpError(400, `root.${k} must be a string`);
+    const t = x.trim();
+    if (t) out[k] = t;
+  }
+  return out;
+}
+
+const REMOTE_GIT = /^(?:(?:https?|ssh|git):\/\/\S+|[\w.][\w.-]*@[\w.-]+:[^\s-]\S*)$/i;
+
+/**
+ * The root key that would make the server read its own disk, if any: a `path`, or a git URL that is
+ * not a remote (a local directory, file://, or a git transport that runs a command).
+ */
+export function localReference(kind: SourceKind, root: Record<string, string>): string | undefined {
+  if (root.path) return "root.path";
+  if (kind === "git" && root.url && !REMOTE_GIT.test(root.url)) return "root.url";
+  return undefined;
 }
 
 const SECRET_KINDS: Credential["kind"][] = ["github-pat", "atlassian-token", "atlassian-pat", "mcp-oauth", "code-graph-key", "other"];

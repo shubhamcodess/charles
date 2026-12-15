@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, projectHeader, unwrap, type Health, type Job, type KnowledgeOverview, type Organization, type Paged, type Project, type WhoAmI } from "./client";
+import type { SecretKind, SourceRecord } from "../lib/sources";
 import { useSession } from "./session";
 
 /** Organizations the signed-in caller can switch between: all of them for the operator, the key's own for a key. */
@@ -65,7 +66,7 @@ export const useJobs = (projectId?: string, limit = 8) =>
 
 // ---- operator: organizations, projects, keys, pairing, server (part 6d) ----------------------------
 
-export interface ServerInfo { mode: "local" | "central"; snapshots: boolean; codeGraphTest: boolean; publicUrl?: string }
+export interface ServerInfo { mode: "local" | "central"; snapshots: boolean; codeGraphTest: boolean; localPaths: boolean; publicUrl?: string }
 export interface ProjectDetail extends Project {
   counts: { sources: number; keys: number; credentials: number; segments: number; decisions: number };
   jobs: Record<string, number>;
@@ -100,3 +101,52 @@ export const useKeys = (projectId?: string) =>
     enabled: !!projectId,
     queryFn: () => unwrap<ApiKeyRecord[]>(api.GET("/api/v1/admin/projects/{id}/keys", { params: { path: { id: projectId! } } })),
   });
+
+// ---- sources and credentials (part 6e) -------------------------------------------------------------
+
+export interface IngestStatus {
+  sources: Array<{ id: string; partialFields: string[]; lastSyncAt: string | null; lastError: string | null; cursor: string | null }>;
+  jobs: Array<{ id: string; kind: string; state: string; attempts: number; sourceId?: string; createdAt: string; startedAt?: string; finishedAt?: string; error?: string }>;
+}
+export interface CredentialRecord {
+  id: string;
+  kind: SecretKind;
+  label: string;
+  createdAt: string;
+  usedBy: Array<{ type: "source" | "code-graph"; id: string; name: string }>;
+}
+export type SignInState =
+  | { state: "none" }
+  | { state: "pending"; at?: string; authorizationUrl?: string; expiresAt?: string }
+  | { state: "signed-in"; at: string; tools: string[] }
+  | { state: "failed"; at: string; error: string };
+
+export const useSources = (projectId?: string) =>
+  useQuery({
+    queryKey: ["sources", projectId],
+    enabled: !!projectId,
+    queryFn: () => unwrap<SourceRecord[]>(api.GET("/api/v1/sources", { params: projectHeader(projectId!) })),
+  });
+
+/** Queued and running syncs, polled while any is open, so the sources list shows when one ends. */
+export const useIngestStatus = (projectId?: string) =>
+  useQuery({
+    queryKey: ["status", projectId],
+    enabled: !!projectId,
+    refetchInterval: (q) => ((q.state.data as IngestStatus | undefined)?.jobs.some((j) => j.state === "queued" || j.state === "running") ? 2_000 : 15_000),
+    queryFn: () => unwrap<IngestStatus>(api.GET("/api/v1/status", { params: projectHeader(projectId!) })),
+  });
+
+export const useCredentials = (projectId?: string) =>
+  useQuery({
+    queryKey: ["credentials", projectId],
+    enabled: !!projectId,
+    queryFn: () => unwrap<CredentialRecord[]>(api.GET("/api/v1/admin/projects/{id}/credentials", { params: { path: { id: projectId! } } })),
+  });
+
+/** What the caller may do in this project: the operator does everything; a key by its scopes. */
+export function useCan(projectId?: string) {
+  const s = useSession();
+  const scopes = s.kind === "operator" ? ["admin"] : s.who.projectId === projectId || s.who.project.id === projectId ? s.who.scopes : [];
+  return { admin: scopes.includes("admin"), write: scopes.includes("admin") || scopes.includes("write") };
+}

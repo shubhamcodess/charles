@@ -41,8 +41,8 @@ for (const [i, s] of sources.entries()) {
   await store.upsertSource({
     ...s,
     lastSyncAt: ago(4 + i * 37),
-    ...(s.kind === "jira" ? { route: "mcp-oauth" as const, lastError: "Jira MCP sign-in expired; sign in again to resume syncing" } : {}),
-    ...(s.kind === "confluence" ? { route: "rest-token" as const } : {}),
+    ...(s.kind === "jira" ? { route: "mcp-oauth" as const, root: { ...s.root, mcpUrl: "https://mcp.atlassian.com/v1/mcp" }, partialFields: ["changelog"], lastError: "Jira MCP sign-in expired; sign in again to resume syncing" } : {}),
+    ...(s.kind === "confluence" || s.kind === "github" ? { route: "rest-token" as const } : {}),
   });
 }
 const job = (kind: Job["kind"], state: Job["state"], min: number, extra: Partial<Job> = {}): Job => ({
@@ -74,6 +74,15 @@ const server = createHttpApi({
   snapshots: { embedding: { model: embedder.model, dimensions: embedder.dimensions }, blobRoot: dataDir, workDir: join(dataDir, "snapshot-work") },
   // No real code graph runs beside the demo: the test answers as one with the shop's repositories would.
   testCodeGraph: async () => ({ repositories: 2, sample: ["shop-api", "shop-web"] }),
+  // No Atlassian behind the demo either: the "sign-in page" is the server's own callback, which
+  // finishes at once with the tool list a Rovo server shows.
+  signInFlows: {
+    start: async (o) => ({ authorizationUrl: `${o.redirectUrl}?state=${encodeURIComponent(o.state)}&code=demo-code` }),
+    finish: async (o) => {
+      await o.persist(JSON.stringify({ demo: true }));
+      return ["getAccessibleAtlassianResources", "searchJiraIssuesUsingJql", "getJiraIssue", "searchConfluenceUsingCql", "getConfluencePage", "getConfluencePageFooterComments"];
+    },
+  },
 });
 await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
 console.log(`Demo on http://127.0.0.1:${port}/ (${token ? "operator token required" : "open: this machine is the operator"})`);

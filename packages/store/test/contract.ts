@@ -58,6 +58,12 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect(await store.listArtifacts(projectId, { kinds: ["issue"] })).toHaveLength(0);
     });
 
+    it("counts what each source holds", async () => {
+      const counts = await store.countBySource(projectId);
+      expect(counts["src1"]?.artifacts).toBeGreaterThanOrEqual(1);
+      expect(Object.keys(await store.countBySource(newId("prj")))).toEqual([]);
+    });
+
     it("searches text and vectors with current-time filtering", async () => {
       const a = seg(projectId, artifactId, 0, "The refund flow posts to the ledger service", { repo: "payments" });
       const b = seg(projectId, artifactId, 1, "Deploy with helm charts", { repo: "infra" });

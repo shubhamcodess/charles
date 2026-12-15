@@ -172,18 +172,22 @@ export class Admin {
   }
 
   /** Switch a source to another route without losing what it ingested (artifacts keep their ids). */
-  async switchRoute(sourceId: string, route: AccessRoute, secret?: { kind: Credential["kind"]; value: string }): Promise<Source> {
+  async switchRoute(sourceId: string, route: AccessRoute, secret?: { kind: Credential["kind"]; value: string }, root: Record<string, string> = {}): Promise<Source> {
     const s = await this.store.getSource(sourceId);
     if (!s) throw new NotFoundError("source", sourceId);
     if (!ROUTES[s.kind].includes(route)) throw new ConfigError(`${s.kind} sources cannot use the ${route} route`);
     let credentialId = s.credentialId;
-    if (secret) {
-      if (credentialId) await this.store.deleteCredential(credentialId);
-      credentialId = (await this.putSecret(s.projectId, secret.kind, `${s.kind}: ${s.name}`, secret.value)).id;
+    // A token belongs to its route (an API token is no MCP sign-in), so a new route drops the old one;
+    // the same route with a new token replaces it.
+    if (credentialId && (secret || route !== s.route)) {
+      await this.store.deleteCredential(credentialId);
+      credentialId = undefined;
     }
+    if (secret) credentialId = (await this.putSecret(s.projectId, secret.kind, `${s.kind}: ${s.name}`, secret.value)).id;
     // A new route reads differently, so its cursor starts over; content hashes keep the re-run cheap.
-    const { cursor: _c, partialFields: _p, ...rest } = s;
-    const next: Source = { ...rest, route, ...(credentialId ? { credentialId } : {}) };
+    const { cursor: _c, partialFields: _p, credentialId: _k, ...rest } = s;
+    // Root values the new route needs (an MCP address, say) are added; the rest of the root stays.
+    const next: Source = { ...rest, route, root: { ...s.root, ...root }, ...(credentialId ? { credentialId } : {}) };
     await this.store.upsertSource(next);
     return next;
   }

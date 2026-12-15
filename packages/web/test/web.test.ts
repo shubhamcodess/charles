@@ -5,6 +5,11 @@ import { describe, expect, it } from "vitest";
 import { claudeCommands, genericSetup, listMcpTools, mcpJson, mcpUrlFor, shellQuote } from "../src/lib/agent.js";
 import { codeGraphUiUrl, timeAgo } from "../src/lib/format.js";
 import { errorText } from "../src/lib/http.js";
+import {
+  ROUTES_BY_KIND, buildRoot, buildSecret, fieldsFor, guessDeployment, isRemoteGitUrl, isSchedule, missing, nextStep, partialText, routeChoices,
+  scheduleLabel, secretChoices, type AccessRoute, type SourceKind,
+} from "../src/lib/sources.js";
+import { ROUTES } from "../../admin/src/index.js";
 import { navFor } from "../src/shell/nav.js";
 import { projectPath, scopeFromPath } from "../src/shell/useScope.js";
 import { currentOpenApi } from "../scripts/openapi-source.js";
@@ -89,5 +94,75 @@ describe("web app helpers", () => {
   it("has an up-to-date copy of the API description (run pnpm --filter @kg/web gen:api)", () => {
     const committed = JSON.parse(readFileSync(join(here, "..", "openapi.json"), "utf8"));
     expect(committed).toEqual(JSON.parse(JSON.stringify(currentOpenApi())));
+  });
+});
+
+describe("source forms (6e)", () => {
+  it("offers the same routes per kind as the server accepts", () => {
+    expect(ROUTES_BY_KIND).toEqual(ROUTES);
+  });
+
+  it("hides routes that read this machine's disk unless the server allows them", () => {
+    expect(routeChoices("git", false)).toEqual(["rest-token"]);
+    expect(routeChoices("git", true)).toEqual(["rest-token", "local"]);
+    expect(routeChoices("folder", false)).toEqual([]);
+    expect(routeChoices("upload", false)).toEqual(["export-upload"]);
+    expect(routeChoices("channel", false)).toEqual(["local"]);
+  });
+
+  it("asks for every root key the connectors read, and nothing else", () => {
+    const keys = (k: SourceKind, r: AccessRoute) => fieldsFor(k, r).map((f) => f.key);
+    expect(keys("git", "rest-token")).toEqual(["url", "branch", "repo", "maxCommits"]);
+    expect(keys("git", "local")).toEqual(["path", "branch", "repo"]);
+    expect(keys("github", "rest-token")).toEqual(["owner", "repos", "apiUrl"]);
+    expect(keys("confluence", "rest-token")).toEqual(["baseUrl", "space", "pageId", "label", "cql"]);
+    expect(keys("confluence", "mcp-oauth")).toEqual(["mcpUrl", "baseUrl", "space", "pageId", "label", "cql"]);
+    expect(keys("jira", "rest-token")).toEqual(["baseUrl", "jql", "fields"]);
+    expect(keys("jira", "mcp-oauth")).toEqual(["mcpUrl", "baseUrl", "jql"]);
+    expect(keys("upload", "export-upload")).toEqual(["product"]);
+    expect(keys("channel", "local")).toEqual([]);
+    // No form offers a path except on the local route.
+    for (const [k, routes] of Object.entries(ROUTES_BY_KIND)) for (const r of routes) if (r !== "local") expect(keys(k as SourceKind, r)).not.toContain("path");
+  });
+
+  it("builds the root and the secret the API takes", () => {
+    expect(buildRoot("github", "rest-token", { owner: " acme ", repos: "shop-api,  shop-web\nmobile", apiUrl: "", stray: "x" })).toEqual({ owner: "acme", repos: "shop-api,shop-web,mobile" });
+    expect(buildRoot("upload", "export-upload", { product: "" })).toEqual({});
+    expect(buildSecret("atlassian-cloud", { email: "me@acme.com", token: "tok" })).toEqual({ kind: "atlassian-token", value: "me@acme.com:tok" });
+    expect(buildSecret("atlassian-cloud", { token: "tok" })).toBeUndefined();
+    expect(buildSecret("atlassian-dc", { token: " pat " })).toEqual({ kind: "atlassian-pat", value: "pat" });
+    expect(buildSecret("github-pat", { token: "github_pat_1" })).toEqual({ kind: "github-pat", value: "github_pat_1" });
+    expect(buildSecret("git-token", { token: "" })).toBeUndefined();
+    expect(buildSecret(undefined, { token: "x" })).toBeUndefined();
+    expect(secretChoices("jira", "rest-token")).toEqual(["atlassian-cloud", "atlassian-dc"]);
+    expect(secretChoices("jira", "mcp-oauth")).toEqual([]);
+    expect(guessDeployment("https://acme.atlassian.net")).toBe("atlassian-cloud");
+    expect(guessDeployment("https://jira.acme.internal")).toBe("atlassian-dc");
+  });
+
+  it("says what is still missing", () => {
+    expect(missing("confluence", "rest-token", { baseUrl: "https://acme.atlassian.net/wiki" }, { choice: "atlassian-cloud", input: {} }))
+      .toEqual(["a space key, page id or label", "the account email", "the API token"]);
+    expect(missing("confluence", "mcp-oauth", { mcpUrl: "https://mcp.atlassian.com/v1/mcp", space: "ENG" })).toEqual([]);
+    expect(missing("git", "rest-token", { url: "/srv/repo" }, { choice: "git-token", input: {} })).toEqual(["a remote URL (https://, ssh:// or git@host:path)"]);
+    expect(missing("github", "rest-token", { owner: "acme", repos: "*" }, { choice: "github-pat", input: { token: "t" } })).toEqual([]);
+  });
+
+  it("knows a remote git URL as the server does", () => {
+    for (const u of ["https://github.com/acme/a.git", "git@github.com:acme/a.git", "ssh://git@host/a.git"]) expect(isRemoteGitUrl(u), u).toBe(true);
+    for (const u of ["/srv/a", "file:///srv/a", "ext::sh -c id", "--upload-pack=id", "-x@host:repo", "git@host:-oProxy"]) expect(isRemoteGitUrl(u), u).toBe(false);
+  });
+
+  it("reads schedules and source state in words", () => {
+    expect(scheduleLabel("manual")).toBe("Only when I sync");
+    expect(scheduleLabel("every 30m")).toBe("Every 30 minutes");
+    expect(scheduleLabel("every 1d")).toBe("Every day");
+    expect(isSchedule("every 2h")).toBe(true);
+    expect(isSchedule("every two hours")).toBe(false);
+    expect(partialText(["restrictions", "comments"])).toBe("page permissions and comments");
+    expect(partialText(["changelog", "comments", "restrictions"])).toBe("change history, comments and page permissions");
+    expect(nextStep({ kind: "jira", route: "mcp-oauth", hasCredential: false, root: {} })).toBe("sign-in");
+    expect(nextStep({ kind: "jira", route: "export-upload", hasCredential: false, root: {} })).toBe("upload");
+    expect(nextStep({ kind: "jira", route: "export-upload", hasCredential: false, root: { path: "/data/up/x.csv" } })).toBeUndefined();
   });
 });

@@ -33,8 +33,17 @@ describe("admin", () => {
     expect(cred!.ciphertext).not.toContain("tok123");
     expect(await admin.revealSecret(s.credentialId!)).toBe("me@x.com:tok123");
     await expect(admin.addSource({ projectId: project.id, kind: "github", name: "x", route: "mcp-oauth", root: {} })).rejects.toBeInstanceOf(ConfigError);
-    const switched = await admin.switchRoute(s.id, "export-upload");
-    expect(switched.route).toBe("export-upload");
+    const again = await admin.switchRoute(s.id, "rest-token", { kind: "atlassian-token", value: "me@x.com:tok456" });
+    expect(again.credentialId).not.toBe(s.credentialId);
+    expect(await store.getCredential(s.credentialId!)).toBeUndefined();
+    expect(await admin.revealSecret(again.credentialId!)).toBe("me@x.com:tok456");
+    const switched = await admin.switchRoute(s.id, "mcp-oauth", undefined, { mcpUrl: "https://mcp.example/v1/mcp" });
+    expect(switched.route).toBe("mcp-oauth");
+    // The API token is no sign-in, so it goes; the root keeps its fields and gains the MCP address.
+    expect(switched.credentialId).toBeUndefined();
+    expect(await store.getCredential(again.credentialId!)).toBeUndefined();
+    expect(switched.root).toEqual({ baseUrl: "https://x.atlassian.net", jql: "project = PAY", mcpUrl: "https://mcp.example/v1/mcp" });
+    expect((await admin.switchRoute(s.id, "export-upload")).route).toBe("export-upload");
   });
 
   it("pairs a code graph with an encrypted key", async () => {

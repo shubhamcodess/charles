@@ -202,7 +202,7 @@ describe("MCP sign-in API", () => {
     const p = await s.admin.createProject(org.id, "Shop");
     adminKey = (await s.admin.createApiKey(p.id, "owner", ["admin"])).key;
     readKey = (await s.admin.createApiKey(p.id, "reader", ["read"])).key;
-    sourceId = (await s.admin.addSource({ projectId: p.id, kind: "confluence", name: "wiki", route: "mcp-oauth", root: { url: "https://mcp.example/v1/sse" } })).id;
+    sourceId = (await s.admin.addSource({ projectId: p.id, kind: "confluence", name: "wiki", route: "mcp-oauth", root: { mcpUrl: "https://mcp.example/v1/sse" } })).id;
   });
   afterAll(() => s.close());
 

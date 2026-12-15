@@ -7,11 +7,13 @@ import { useTheme } from "./lib/prefs";
 import { NotFound } from "./pages/NotFound";
 import { AgentPage } from "./pages/Agent";
 import { CodeGraphPage } from "./pages/CodeGraph";
+import { CredentialsPage } from "./pages/Credentials";
 import { KeysPage } from "./pages/Keys";
 import { OrganizationsPage } from "./pages/Organizations";
 import { Overview } from "./pages/Overview";
 import { ProjectsPage } from "./pages/Projects";
 import { SnapshotsPage } from "./pages/Snapshots";
+import { SourcesPage } from "./pages/Sources";
 import { Placeholder } from "./pages/Placeholder";
 import { OrgRedirect, RootRedirect } from "./pages/Redirects";
 import { SignIn, Unreachable } from "./pages/SignIn";
@@ -32,6 +34,8 @@ function makeRouter(signOut: () => void, canSignOut: () => boolean) {
         { path: "o/:orgId/p/:projectId", element: <Navigate to="overview" replace /> },
         { path: "o/:orgId/p/:projectId/overview", element: <Overview /> },
         { path: "o/:orgId/p/:projectId/projects", element: <ProjectsPage /> },
+        { path: "o/:orgId/p/:projectId/sources", element: <SourcesPage /> },
+        { path: "o/:orgId/p/:projectId/credentials", element: <CredentialsPage /> },
         { path: "o/:orgId/p/:projectId/keys", element: <KeysPage /> },
         { path: "o/:orgId/p/:projectId/code-graph", element: <CodeGraphPage /> },
         { path: "o/:orgId/p/:projectId/agent", element: <AgentPage /> },

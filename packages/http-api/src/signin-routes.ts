@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { finishSignIn as finishFlow, startSignIn as startFlow } from "@kg/connectors";
+import { finishSignIn as finishFlow, mcpServerUrl, startSignIn as startFlow } from "@kg/connectors";
 import { ownSource } from "./content-routes.js";
 import { HANDLED, HttpError, route, sendHtml, type Route } from "./router.js";
 import type { HttpApiDeps } from "./server.js";
@@ -69,8 +69,8 @@ export function signInRoutes(deps: HttpApiDeps): Route[] {
         sweep();
         const s = await ownSource(deps, projectId, params.id!);
         if (s.route !== "mcp-oauth") throw new HttpError(400, `source ${s.id} uses the ${s.route} route; sign-in is for mcp-oauth`);
-        const url = s.root["url"];
-        if (!url) throw new HttpError(400, "the source has no MCP server URL (root.url)");
+        const url = mcpServerUrl(s.root);
+        if (!url) throw new HttpError(400, "the source has no MCP server address (root.mcpUrl)");
         let credentialId = s.credentialId;
         if (!credentialId) {
           credentialId = (await admin.putSecret(s.projectId, "mcp-oauth", `${s.name} sign-in`, "{}")).id;
