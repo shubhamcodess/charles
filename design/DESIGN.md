@@ -12,6 +12,7 @@ adapted from a marketing page to a dense, working app.
 | `tokens.json` | Source of truth for every token: primitives, global scales, light and dark themes |
 | `tokens.css` | Generated CSS custom properties. Never edit by hand |
 | `build-tokens.mjs` | `node design/build-tokens.mjs` regenerates `tokens.css`; `--check` fails if it is stale (run it in CI) |
+| `icons/` | Custom icons the icon set lacks: `ai-mark.svg`. React copies live in each app (`ui/AiMark.tsx`) |
 | `demo.html` | Reference build of the shell and the main components, using only the tokens. Open it in a browser |
 | `DESIGN.md` | This guide |
 
@@ -29,7 +30,7 @@ adapted from a marketing page to a dense, working app.
    one idea per card.
 6. **Lossless.** Lists page with "N more", never silently cut. Unknown or unresolved things are shown with
    their reason, never hidden.
-7. **No AI-slop markers.** No sparkle icons, purple-to-pink gradients, glow, glassmorphism stacks,
+7. **No AI-slop markers.** No sparkle icons (mark AI with the AI mark, section 5 Icons), purple-to-pink gradients, glow, glassmorphism stacks,
    typing-cursor headlines, emoji in UI, or "Powered by AI" badges.
 
 ## 2. Using the tokens
@@ -215,6 +216,20 @@ focused node and its edges go to `--text` / `--graph-edge-active`, everything el
 Unresolved nodes use a hollow circle and `--warn`. A floating toolbar card holds search, depth, direction,
 edge-kind filters and a legend; a side sheet shows the selected node's details. Never render the whole
 graph at once: see the product plan for the loading rules.
+
+### Icons
+
+- **Set:** lucide (`lucide-react`), 24 px grid, 2 px stroke, round caps and joins, `currentColor`. Shown at
+  16 px in buttons and rows (`.i`), 18 px beside section headings, `--text-2` unless the icon carries a status.
+- **The AI mark** (`icons/ai-mark.svg`): a mind with an agent in orbit. It is the only way to mark something
+  that comes from a model or an agent: a heading about agents, a line an agent wrote, an action that asks
+  a model. Never the sparkle (four-point star), a wand with stars, a robot head or a brain emoji. Same
+  grid and stroke as lucide, so it sits in a row with them; monochrome, never coloured, glowing or animated.
+  Pair it with words ("Written by an agent", "Connect an agent"); alone it needs a tooltip and an
+  accessible name. One mark per block, not one per line. Products that share this folder use this file
+  as is.
+- **Templates and generated files** that come from rules, not a model (a file built from the scans), use
+  `LayoutTemplate`, not the AI mark and not a wand.
 
 ## 6. Accessibility
 

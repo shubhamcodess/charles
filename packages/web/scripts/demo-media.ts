@@ -10,7 +10,7 @@ import { Ingestor, IngestRun, embedPending } from "@kg/pipeline";
 import type { KnowledgeStore } from "@kg/store";
 
 /** Mono 16-bit PCM: a quiet hum, with a soft chime where each moment starts so a seek is audible. */
-function toneWav(seconds: number, chimes: number[], rate = 8000): Buffer {
+export function toneWav(seconds: number, chimes: number[], rate = 8000): Buffer {
   const n = seconds * rate;
   const data = Buffer.alloc(n * 2);
   for (let i = 0; i < n; i++) {
