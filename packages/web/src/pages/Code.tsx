@@ -12,7 +12,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 
 
 /**
  * Everything known about a piece of code: find it by name, then see the passages, decisions, tickets
- * and changes linked to it, ranked and cited,.
+ * and changes linked to it, ranked and cited.
  * `?key=` (symbol key), `?nodeId=` or `?repo=&path=` pick the code.
  */
 export function CodePage() {
