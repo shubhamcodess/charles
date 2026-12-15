@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099) and 6j (verification and ranking, D-100) and 6k (code view, D-101) and 6l (conventions, D-102): all of Phase 6 built; checking it on the Mac next |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099) and 6j (verification and ranking, D-100) and 6k (code view, D-101) and 6l (conventions, D-102): all of Phase 6 built, with no links into the code graph's UI (D-103); checking it on the Mac next |
 
 ## 3. Decision ledger
 
@@ -528,9 +528,10 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   file is a 404, never the app; `/` still goes to the API docs when the app is not built. Sign-in takes the
   operator token or a project key, kept for the browser tab only; an open local server needs neither.
   `whoami` now also returns the caller's scopes, the project with its organization's name, and the pairing's
-  URL (never its key), so the header can show the project and link the paired code graph. That link opens the
+  URL (never its key), so the header can show the project and link the paired code graph. ~~That link opens the
   code graph's UI at the origin of the pairing's MCP URL; opening the paired project directly needs Cerebro to
-  open a project by id from an address (asked of Cerebro, like the node address for 6k). No plain text links:
+  open a project by id from an address (asked of Cerebro, like the node address for 6k).~~ (D-103: the header
+  shows the pairing as a status and never opens the code graph's UI.) No plain text links:
   links to other pages are buttons with an arrow. The sign-in screen has a quiet animated graph behind it.
 - **D-093 · 2026-12-15 · Admin pages: native dialogs, a server-info route, and agent setup that proves the connection.**
   Dialogs are the browser's own `<dialog>` (focus trap, Escape, backdrop for free) styled to DESIGN.md; a
@@ -658,12 +659,13 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   100). `POST /context-for-code` now checks its target and budget the same way and answers 400 for a bad one.
   Every evidence item carries `code`, the code it mentions or changes (at most 12, by symbol key, with whether
   it still exists), and each verified claim carries the code it names. In the UI a code reference shows its
-  name (with its package when two share one), links to the node in the paired code graph at
+  name (with its package when two share one), ~~links to the node in the paired code graph at
   `<origin of the pairing's MCP URL>/node?project=<remote project id>&key=<symbol key>`, is plain text when the
-  project is not paired, is struck through when the code is gone, and opens this app's code view from a
-  second button. The code view has a stable address with no organization in it, `/code?key=<symbol
-  key>&project=<project id>` (or `codeProject=<code-graph project id>`, matched against the pairing), which
-  goes to the project's code view, so the code graph's node page can link back here.
+  project is not paired,~~ is struck through when the code is gone, and opens this app's code view ~~from a
+  second button~~ (D-103: from its name; no link into the code graph). The code view has a stable address with
+  no organization in it, `/code?key=<symbol key>&project=<project id>` ~~(or `codeProject=<code-graph project
+  id>`, matched against the pairing)~~, which goes to the project's code view ~~, so the code graph's node page
+  can link back here~~ (D-103).
 
 - **D-102 · 2026-12-15 · Conventions page: a person confirms, rewords, rejects or reopens, per repository.**
   The page lists every mined convention, filtered by repository, in three groups: review rules waiting for a
@@ -679,6 +681,16 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   rules quote reviewers; the embedding model only groups similar comments. Every page in the navigation is
   now built, so the placeholder page is gone and an unknown page is "not found". The demo mines two
   repositories with different habits (ticket key first; Conventional Commits) and recurring review asks.
+
+- **D-103 · 2026-12-15 · No links into the code graph's UI; the two products meet through MCP.**
+  Shubham's call: no specific connection between the two UIs for now; an agent uses both products' MCP
+  servers for code intelligence. So nothing in this app points to a Cerebro page: a code reference opens this
+  app's own code view, the code view has no "open in the code graph" button, the header shows the pairing as
+  a status (for the operator it opens this app's pairing page), and the pairing page no longer opens the code
+  graph. The stable address `/code?key=<symbol key>&project=<project id>` stays, for copied links; the
+  `codeProject=` form, which only Cerebro's node page would have used, is gone. The pairing itself (MCP URL,
+  remote project, stored key, connection test) and every MCP and API route are unchanged. Supersedes the UI
+  link parts of D-092 and D-101; Cerebro needs no node page for this app.
 
 ## 4. Architecture
 
@@ -834,7 +846,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l built (D-102). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l built (D-102); no links into the code graph's UI (D-103). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -966,13 +978,11 @@ Atlassian runs only through the CLI's loopback browser flow.
 - Done when: on the planted stale facts the drifted list shows each one with the code it was checked against,
   and a weight change shows its before and after before it is applied.
 
-**6k. Code view and the link with Cerebro.**
+**6k. Code view.**
 - Scope: `context_for_code` for a code-graph node id, symbol key, or repo and path: everything known about
-  that code, ranked and cited; code references on every page link to the node in Cerebro's UI when the
-  project is paired (and show plain text when not); a stable address for this view by symbol key, so Cerebro's
-  node page can link to it.
-- Done when: on a paired project a code reference in an answer opens the node in Cerebro, and the address for
-  a symbol key opens this view.
+  that code, ranked and cited; code references on every page open this view; a stable address for this view
+  by symbol key. No links into Cerebro's UI (D-103): agents use both products through MCP.
+- Done when: a code reference in an answer opens this view, and the address for a symbol key opens it.
 
 **6l. Conventions.**
 - Scope: mined conventions per repository with their counts and examples; mine again; confirm, reject or
@@ -981,16 +991,13 @@ Atlassian runs only through the CLI's loopback browser flow.
 
 **Order and why:** 6a and 6b first, because every screen after them reads from them and they need no design.
 6c to 6f make the product usable without the CLI (the same order as Cerebro's 9b to 9d). 6g to 6l show the
-knowledge itself and depend most on the design. 6k needs Cerebro's node page (its 9g) to link into.
+knowledge itself and depend most on the design.
 
 **Backend gaps the UI needs (all in 6a and 6b):** operator token and admin routes for organizations,
 projects, keys, pairing and credentials; an OpenAPI document; a blob route with range requests; job paging,
 filters, cancel and retry; MCP SSO sign-in over HTTP; REST for learned ranking, snapshots and the query log;
-static serving of the UI in `kg serve` (6c). **Needed on Cerebro's side:** a UI address that opens a project by
-id, for the header's pairing link (6c links to its home until then), and for 6k one that opens a node by
-symbol key (its 9g opens nodes by id; a symbol key is the id without the scan-job prefix): this app links to
-`<origin>/node?project=<remote project id>&key=<symbol key>` (D-101), and Cerebro's node page can link back to
-`/code?key=<symbol key>&codeProject=<its project id>`.
+static serving of the UI in `kg serve` (6c). Nothing is needed on Cerebro's side: the two UIs don't link to each other
+(D-103), and agents reach both through MCP.
 
 **Pending input:** whether the two UIs later share a component package (for now each keeps a copy of the
 design system, D-092); whether more than one person signs in in local mode (central mode already signs people
@@ -1008,7 +1015,7 @@ in by key).
 - [x] 6h Decisions and history (D-098); checked in the cloud on 8 seeded chains and 5 recorded decisions in the demo (timeline in order, moving the date restores the decision that held then, a replacement recorded through the dialog), still to see on the Mac with real data
 - [x] 6i Interview channel: chat and microphone (D-099); checked in the cloud on the demo channel (a voice note plays and seeks, a fake-microphone recording posts and comes back with a transcript, ask cites the seeded note at 0:00 to 1:14, answered gap and confirmation questions appear in the decisions list), still to see on the Mac with a real microphone and Whisper
 - [x] 6j Verification, feedback and ranking (D-100); checked in the cloud on the demo (six planted stale passages each show the commit they were checked at and why, check again and a person's verdict show on the card, a learn dry run shows before and after and the change per weight, apply and reset work), still to see on the Mac
-- [x] 6k Code view and the link with Cerebro (D-101); checked in the cloud on the demo (finding code by name, the view with its ranked evidence and history, code references in answers and verification linking to the node address, the stable address landing on the view, a removed symbol struck through), still to see on the Mac, and the node page itself is Cerebro's 9g
+- [x] 6k Code view (D-101, D-103); checked in the cloud on the demo (finding code by name, the view with its ranked evidence and history, code references in answers and verification opening the view, the stable address landing on the view, a removed symbol struck through), still to see on the Mac; no links into Cerebro's UI (D-103)
 - [x] 6l Conventions (D-102); checked in the cloud on the demo (two repositories mined, a candidate confirmed, one reworded, one rejected and the change shown by the `conventions` tool and the API, mine again keeps every verdict), still to see on the Mac
 
 ## 6. Measurements
@@ -1255,3 +1262,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · 6j Verification, feedback and ranking: `GET /verification` with out of date, matches and can't-check tabs, claims with their verdicts, evidence and the commit checked at, check again and a person's verdict; ranking weights against the defaults, learn as a dry run, apply and reset, the query log with marks; the verifier names a removed method (D-100).
 - 2026-12-15 · 6k Code view: `GET /code` and `GET /code/symbols`, code mentioned by each evidence item and claim, code references linking to the node in the paired code graph by symbol key, a stable address for the view; `context_for_code` checks its target (D-101).
 - 2026-12-15 · 6l Conventions: per-repository page to confirm, reword, reject or reopen mined rules; `reopen` verdict; commit rules can't be confirmed or reworded; mining reports only new rules; placeholder page removed (D-102).
+- 2026-12-15 · No links into the code graph's UI: code references open this app's code view, the header shows the pairing as a status, the `codeProject=` address is gone; pairing and MCP unchanged (D-103).

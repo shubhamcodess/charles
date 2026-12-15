@@ -1,48 +1,34 @@
-import { ArrowUpRight, Code2, ScanSearch } from "lucide-react";
+import { Code2 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
-import { useWhoami } from "../api/queries";
-import { codeGraphNodeUrl, codeViewPath, codeWhere, distinctNames, type CodeMention } from "../lib/code";
-import { Tip } from "../shell/Header";
-
-/** The project's code-graph pairing, or null when it has none. */
-export function usePairing(projectId?: string) {
-  return useWhoami(projectId).data?.codeGraph ?? null;
-}
+import { codeViewPath, codeWhere, distinctNames, type CodeMention } from "../lib/code";
 
 /**
- * A code reference. On a paired project its name opens the node in the code graph's UI; on one that is
- * not paired it is plain text. Beside it, a small button opens what this project knows about it.
+ * A code reference. Its name opens this app's code view, with everything the project knows about it; it
+ * is struck through when the code is no longer in the latest scan. It never links into the code graph's
+ * own UI: agents reach both products through their MCP servers.
  */
 export function CodeLink({ code, showWhere }: { code: Pick<CodeMention, "symbolKey" | "name"> & Partial<CodeMention>; showWhere?: boolean }) {
   const { orgId, projectId } = useParams();
-  const pairing = usePairing(projectId);
   const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
   const gone = code.exists === false;
-  const node = gone ? undefined : codeGraphNodeUrl(pairing, code.symbolKey);
   const where = code.repo ? codeWhere({ repo: code.repo, path: code.path, line: code.line }) : undefined;
-  const title = gone ? `${code.name} is no longer in the latest code scan` : node ? `Open ${code.name} in the code graph${where ? ` (${where})` : ""}` : where ?? code.name;
+  const title = gone
+    ? `${code.name} is no longer in the latest code scan`
+    : `What the project knows about ${code.name}${where ? ` (${where})` : ""}`;
+  const inner = (
+    <>
+      <Code2 className="i" aria-hidden />
+      <span>{code.name}</span>
+    </>
+  );
   return (
     <span className={`codeRef${gone ? " gone" : ""}`}>
-      {node ? (
-        <a className="codeName" href={node} target="_blank" rel="noopener noreferrer" title={title}>
-          <Code2 className="i" aria-hidden />
-          <span>{code.name}</span>
-          <ArrowUpRight className="i arrow" aria-hidden />
-        </a>
+      {base ? (
+        <Link className="codeName" to={codeViewPath(base, code.symbolKey)} title={title}>{inner}</Link>
       ) : (
-        <span className="codeName" title={title}>
-          <Code2 className="i" aria-hidden />
-          <span>{code.name}</span>
-        </span>
+        <span className="codeName" title={title}>{inner}</span>
       )}
       {showWhere && where && <small className="codeWhere">{where}</small>}
-      {base && (
-        <Tip label={`What the project knows about ${code.name}`}>
-          <Link className="codeKnown" to={codeViewPath(base, code.symbolKey)} aria-label={`What the project knows about ${code.name}`}>
-            <ScanSearch className="i" />
-          </Link>
-        </Tip>
-      )}
     </span>
   );
 }

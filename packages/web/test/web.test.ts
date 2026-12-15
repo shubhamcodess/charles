@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { claudeCommands, genericSetup, listMcpTools, mcpJson, mcpUrlFor, shellQuote } from "../src/lib/agent.js";
-import { codeGraphUiUrl, timeAgo } from "../src/lib/format.js";
+import { timeAgo } from "../src/lib/format.js";
 import { errorText } from "../src/lib/http.js";
 import {
   ROUTES_BY_KIND, buildRoot, buildSecret, fieldsFor, guessDeployment, isRemoteGitUrl, isSchedule, missing, nextStep, partialText, routeChoices,
@@ -34,13 +34,6 @@ describe("web app helpers", () => {
     expect(scopeFromPath("/admin/system", last)).toEqual({ ...last, page: "system", admin: true });
     expect(scopeFromPath("/", last)).toEqual({ ...last, page: undefined, admin: false });
     expect(projectPath("org 1", "prj/1", "jobs")).toBe("/o/org%201/p/prj%2F1/jobs");
-  });
-
-  it("links the code graph by its origin only, and never to anything but http or https", () => {
-    expect(codeGraphUiUrl("http://localhost:9090/mcp")).toBe("http://localhost:9090/");
-    expect(codeGraphUiUrl("https://graph.internal:8443/mcp?x=1")).toBe("https://graph.internal:8443/");
-    expect(codeGraphUiUrl("javascript:alert(1)")).toBeUndefined();
-    expect(codeGraphUiUrl("not a url")).toBeUndefined();
   });
 
   it("says how long ago in words", () => {
@@ -448,15 +441,21 @@ describe("verification and ranking helpers", () => {
 });
 
 describe("code view helpers (6k)", () => {
-  it("links a symbol to its node in the paired code graph, and to nothing when unpaired", async () => {
-    const { codeGraphNodeUrl } = await import("../src/lib/code.js");
-    const key = "shop::class::com.shop.OrderService";
-    expect(codeGraphNodeUrl({ url: "http://localhost:9090/mcp", remoteProjectId: "shop" }, key))
-      .toBe("http://localhost:9090/node?project=shop&key=shop%3A%3Aclass%3A%3Acom.shop.OrderService");
-    expect(codeGraphNodeUrl({ url: "https://cg.example.com/mcp" }, key)).toBe("https://cg.example.com/node?key=shop%3A%3Aclass%3A%3Acom.shop.OrderService");
-    expect(codeGraphNodeUrl(undefined, key)).toBeUndefined();
-    expect(codeGraphNodeUrl(null, key)).toBeUndefined();
-    expect(codeGraphNodeUrl({ url: "file:///tmp/x" }, key)).toBeUndefined();
+  it("never links into the code graph's own UI: agents use both products through MCP", async () => {
+    const code = await import("../src/lib/code.js");
+    const format = await import("../src/lib/format.js");
+    expect("codeGraphNodeUrl" in code).toBe(false);
+    expect("codeGraphUiUrl" in format).toBe(false);
+    const { readdirSync, readFileSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const src = new URL("../src", import.meta.url).pathname;
+    const files: string[] = [];
+    const walk = (d: string) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) files.push(p); } };
+    walk(src);
+    for (const f of files) {
+      const text = readFileSync(f, "utf8");
+      expect(text, f).not.toMatch(/\/node\?|Open in the code graph|Open the code graph|Opens its UI|codeProject/);
+    }
   });
 
   it("builds the stable address and the in-project path", async () => {

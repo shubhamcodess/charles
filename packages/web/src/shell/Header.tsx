@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useHealth, useOrganizations, useProjects, useWhoami } from "../api/queries";
 import { useSession } from "../api/session";
-import { codeGraphUiUrl } from "../lib/format";
 import type { Theme } from "../lib/prefs";
 import { Switcher } from "./Switcher";
 import { projectPath, type RouteScope } from "./useScope";
@@ -33,24 +32,34 @@ function StatusPill() {
   return <Tip label={`API ${data.version} is answering`}><span className="pill ok statusPill hideSm">Connected</span></Tip>;
 }
 
-/** The project's pairing with the code graph: opens the code graph's UI, or (for the operator) the page that pairs it. */
+/**
+ * The project's pairing with the code graph, as a status: for the operator it opens this app's pairing
+ * page. It never links into the code graph's own UI (agents use both products through MCP).
+ */
 function Pairing({ scope }: { scope: RouteScope }) {
   const session = useSession();
   const who = useWhoami(scope.projectId);
   if (!scope.projectId || !who.data) return null;
   const cg = who.data.codeGraph;
-  const href = cg ? codeGraphUiUrl(cg.url) : undefined;
-  if (cg && href)
+  if (cg) {
+    const label = <>Paired with the code graph{cg.remoteProjectId ? `, project ${cg.remoteProjectId}` : ""}</>;
+    const inner = (
+      <>
+        <span className="dot ok" aria-hidden />
+        <Network className="i" />
+        <span>Code graph</span>
+      </>
+    );
     return (
-      <Tip label={<>Paired with the code graph at {new URL(href).host}{cg.remoteProjectId ? `, project ${cg.remoteProjectId}` : ""}. Opens its UI.</>}>
-        <a className="btn quiet sm linkBtn pairBtn hideSm" href={href} target="_blank" rel="noopener noreferrer">
-          <span className="dot ok" aria-hidden />
-          <Network className="i" />
-          <span>Code graph</span>
-          <ArrowUpRight className="i arrow" aria-hidden />
-        </a>
+      <Tip label={label}>
+        {session.kind === "operator" && scope.orgId ? (
+          <Link className="btn quiet sm linkBtn pairBtn hideSm" to={projectPath(scope.orgId, scope.projectId, "code-graph")}>{inner}</Link>
+        ) : (
+          <span className="btn quiet sm pairBtn hideSm" role="status">{inner}</span>
+        )}
       </Tip>
     );
+  }
   if (session.kind === "operator" && scope.orgId)
     return (
       <Tip label="This project is not paired with a code graph yet">

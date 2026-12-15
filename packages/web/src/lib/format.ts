@@ -18,20 +18,6 @@ export const absolute = (iso?: string | null) => (iso ? new Date(iso).toLocaleSt
 
 export const fmt = (n: number) => n.toLocaleString();
 
-/**
- * Where the paired code graph's UI is: the origin of its MCP address (it serves its UI and /mcp on
- * one port). Undefined for anything but http or https, so a stored value can never become a script link.
- */
-export function codeGraphUiUrl(mcpUrl: string): string | undefined {
-  try {
-    const u = new URL(mcpUrl);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return undefined;
-    return `${u.origin}/`;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Job kinds in words. */
 const JOB_KINDS: Record<string, string> = {
   "sync-source": "Sync",

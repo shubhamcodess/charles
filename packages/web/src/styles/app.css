@@ -807,13 +807,8 @@ a.refChip:hover{color:var(--text);box-shadow:0 0 0 1px var(--line-strong)}
 .codeRef .codeName{display:inline-flex;align-items:center;gap:6px;min-width:0;height:26px;padding:0 6px;border-radius:var(--radius-sm);color:var(--text);font:var(--fs-2xs) var(--font-mono);text-decoration:none}
 .codeRef .codeName span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .codeRef .codeName .i{width:13px;height:13px;flex:none;color:var(--text-3)}
-.codeRef .codeName .arrow{width:12px;height:12px}
 .codeRef a.codeName:hover{background:var(--hover)}
-.codeRef a.codeName:hover .arrow{color:var(--text)}
 .codeRef .codeWhere{color:var(--text-3);font:var(--fs-2xs) var(--font-mono);padding:0 4px}
-.codeRef .codeKnown{display:grid;place-items:center;width:26px;height:26px;border-radius:var(--radius-sm);color:var(--text-3)}
-.codeRef .codeKnown:hover{background:var(--hover);color:var(--text)}
-.codeRef .codeKnown .i{width:14px;height:14px}
 .codeRef.gone .codeName span{text-decoration:line-through;color:var(--text-3)}
 .codeList li{padding:0}
 .codeRow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-height:48px;padding:0 10px;color:inherit;text-decoration:none}

@@ -1,5 +1,3 @@
-import { codeGraphUiUrl } from "./format";
-
 /** A piece of code as the API names it: its symbol key, short name and where it sits. */
 export interface CodeMention {
   symbolKey: string;
@@ -10,8 +8,6 @@ export interface CodeMention {
   line?: number;
   exists: boolean;
 }
-
-export interface Pairing { url: string; remoteProjectId?: string }
 
 export const CODE_KINDS: Array<{ id: string; label: string }> = [
   { id: "class", label: "Class" },
@@ -27,27 +23,12 @@ export const CODE_KINDS: Array<{ id: string; label: string }> = [
 
 export const codeKindLabel = (k: string) => CODE_KINDS.find((x) => x.id === k)?.label ?? k;
 
-/**
- * The node's page in the paired code graph's UI, opened by symbol key (D-023, D-101):
- * `<origin>/node?key=<symbol key>`, with `project` when the pairing names a code-graph project.
- * Undefined when the project is not paired or the address is not http(s).
- */
-export function codeGraphNodeUrl(pairing: Pairing | null | undefined, symbolKey: string): string | undefined {
-  const ui = pairing ? codeGraphUiUrl(pairing.url) : undefined;
-  if (!ui) return undefined;
-  const q = new URLSearchParams();
-  if (pairing!.remoteProjectId) q.set("project", pairing!.remoteProjectId);
-  q.set("key", symbolKey);
-  return `${ui}node?${q}`;
-}
-
 /** This app's view of a piece of code, inside a project. */
 export const codeViewPath = (base: string, symbolKey: string) => `${base}/code?key=${encodeURIComponent(symbolKey)}`;
 
 /**
- * The stable address of the code view, with no organization in it, so another app can link here:
- * `/code?key=<symbol key>&project=<project id>`. `codeProject=<code-graph project id>` works in place
- * of `project` for the operator, and finds the project paired with it.
+ * The stable address of the code view, with no organization in it, so the link can be shared:
+ * `/code?key=<symbol key>&project=<project id>`.
  */
 export function stableCodeAddress(origin: string, projectId: string, symbolKey: string): string {
   const q = new URLSearchParams({ key: symbolKey, project: projectId });
