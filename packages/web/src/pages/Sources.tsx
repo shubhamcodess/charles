@@ -20,6 +20,8 @@ import { ConfirmDelete, Dialog } from "../ui/Dialog";
 import { Empty, ErrorState, ExternalLink, ListSkeleton, PageHead, PageLink, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { RowMenu } from "./Organizations";
+import { RepoPicker } from "./RepoPicker";
+import { ErrorText } from "../ui/ErrorText";
 
 export const SOURCE_ICONS: Record<SourceKind, LucideIcon> = {
   git: GitBranch, github: Github, confluence: FileText, jira: FileText, folder: FolderOpen, upload: Upload, channel: MessagesSquare,
@@ -67,7 +69,7 @@ export function SourcesPage() {
       qc.invalidateQueries({ queryKey: ["jobs", projectId] });
       toast(r.queued ? `${full ? "Full resync" : "Sync"} of ${source.name} queued` : `${source.name}: ${r.reason ?? "not queued"}`);
     },
-    onError: (e, { source }) => toast(`${source.name}: ${(e as Error).message}`),
+    onError: (e, { source }) => toast(`${source.name}: ${(e as Error).message}`, "bad"),
   });
 
   const list = sources.data ?? [];
@@ -190,7 +192,7 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen, base }: {
         {partial.length > 0 && (
           <span className="partialLine"><AlertTriangle className="i" /> This route does not read {partialText(partial)}, so what it brings in counts for a little less in answers.</span>
         )}
-        {s.lastError && <span className="errLine" title={s.lastError}>{s.lastError}</span>}
+        {s.lastError && <span className="errLine"><ErrorText error={s.lastError} /></span>}
       </div>
       <div className="srcNums">
         {s.counts && s.counts.artifacts > 0 ? (
@@ -273,12 +275,12 @@ function SecretFields({ choices, choice, setChoice, input, setInput, optional, r
         <input id="secToken" className="input mono" type="password" autoComplete="new-password" spellCheck={false} value={input.token ?? ""} onChange={(e) => setInput({ ...input, token: e.target.value })} />
         <span className="help">
           {choice === "github-pat"
-            ? "Read-only access to Contents, Pull requests and Metadata on the repositories above; nothing else."
+            ? "Read-only access to Contents, Pull requests and Metadata on the repositories you choose; nothing else."
             : choice === "atlassian-cloud"
               ? "Made at id.atlassian.com under Security, API tokens. A read-only account is enough."
               : choice === "atlassian-dc"
                 ? "Made in your Atlassian profile under Personal access tokens. Read access is enough."
-                : "Only for a private repository over https. Leave empty for a public one."}
+                : "Only for a private repository over https, or to choose one from a list. Leave empty for a public one."}
           {" "}{replacing ? "The old token is deleted when you save." : "It is stored encrypted and never shown again."}
         </span>
       </div>
@@ -398,6 +400,8 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
   const fields = fieldsFor(kind, route);
   const choices = secretChoices(kind, route);
   const label = KINDS.find((k) => k.kind === kind)?.label ?? kind;
+  // GitHub, and a git repository read over https, can be chosen from what the token reaches.
+  const pickerKind = kind === "github" ? "github" : kind === "git" && route !== "local" ? "git" : undefined;
   return (
     <Dialog
       open={open}
@@ -432,6 +436,8 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
         </fieldset>
       )}
       {routes.length === 1 && <p className="note" style={{ margin: 0 }}>{routeHelp(kind, route)}</p>}
+      {pickerKind && <SecretFields choices={choices} choice={choice} setChoice={setChoice} input={secret} setInput={setSecret} optional={choice === "git-token"} />}
+      {pickerKind && <RepoPicker projectId={projectId} kind={pickerKind} token={secret.token} apiUrl={values.apiUrl} values={values} setValues={setValues} />}
       {fields.length > 0 && (
         <div className="fieldGrid">
           {fields.map((f) => (
@@ -461,7 +467,7 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
           ))}
         </div>
       )}
-      <SecretFields choices={choices} choice={choice} setChoice={setChoice} input={secret} setInput={setSecret} optional={choice === "git-token"} />
+      {!pickerKind && <SecretFields choices={choices} choice={choice} setChoice={setChoice} input={secret} setInput={setSecret} optional={choice === "git-token"} />}
       {kind !== "channel" && (
         <div className="fieldGrid">
           <div className="field">

@@ -441,3 +441,66 @@ function tarWith(name: string, content: string): Buffer {
   body.write(content);
   return Buffer.concat([h, body, Buffer.alloc(1024, 0)]);
 }
+
+describe("GitHub repository and branch pickers", () => {
+  let s: TestServer;
+  let call: ReturnType<typeof caller>;
+  let adminKey: string;
+  let writeKey: string;
+  const seen: Array<{ url: string; auth: string | null }> = [];
+  const PAT = "github_pat_0123456789abcdefSECRET";
+  const repo = (owner: string, name: string, extra: object = {}) => ({ name, full_name: `${owner}/${name}`, owner: { login: owner }, private: true, archived: false, default_branch: "main", clone_url: `https://github.com/${owner}/${name}.git`, ...extra });
+  const json = (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", ...(init.headers as object) }, ...init });
+  beforeAll(async () => {
+    s = await startServer({
+      githubFetch: async (input, init) => {
+        const url = String(input);
+        const auth = new Headers(init?.headers).get("authorization");
+        seen.push({ url, auth });
+        if (auth !== `Bearer ${PAT}`) return json({ message: "Bad credentials" }, { status: 401 });
+        const u = new URL(url);
+        if (u.pathname === "/user/repos" && u.searchParams.get("page") !== "2")
+          return json([repo("acme", "shop-api"), repo("acme", "shop-web")], { headers: { link: `<https://api.github.com/user/repos?per_page=100&page=2>; rel="next"` } });
+        if (u.pathname === "/user/repos") return json([repo("someone", "notes", { private: false, default_branch: "trunk" })]);
+        if (u.pathname === "/repos/acme/shop-api") return json({ default_branch: "main" });
+        if (u.pathname === "/repos/acme/shop-api/branches") return json([{ name: "feature/x", protected: false }, { name: "main", protected: true }, { name: "develop", protected: false }]);
+        return json({ message: "Not Found" }, { status: 404 });
+      },
+    });
+    call = caller(s.base);
+    const org = await s.admin.createOrganization("Org");
+    const p = await s.admin.createProject(org.id, "Shop");
+    adminKey = (await s.admin.createApiKey(p.id, "owner", ["admin"])).key;
+    writeKey = (await s.admin.createApiKey(p.id, "writer", ["write"])).key;
+  });
+  afterAll(() => s.close());
+
+  it("lists every repository the token reaches, across pages, and never echoes the token", async () => {
+    expect((await call("POST", "/api/v1/sources/github/repos", { key: writeKey, body: { token: PAT } })).status).toBe(401);
+    const r = await call("POST", "/api/v1/sources/github/repos", { key: adminKey, body: { token: PAT } });
+    expect(r.status).toBe(200);
+    expect(r.json.repos.map((x: { fullName: string }) => x.fullName)).toEqual(["acme/shop-api", "acme/shop-web", "someone/notes"]);
+    expect(r.json.repos[2]).toMatchObject({ owner: "someone", private: false, defaultBranch: "trunk", cloneUrl: "https://github.com/someone/notes.git" });
+    expect(r.json.truncated).toBe(false);
+    expect(r.text).not.toContain(PAT);
+    expect(seen[0]!.url).toContain("affiliation=owner%2Ccollaborator%2Corganization_member");
+  });
+
+  it("lists a repository's branches with the default first", async () => {
+    const r = await call("POST", "/api/v1/sources/github/branches", { key: adminKey, body: { token: PAT, owner: "acme", repo: "shop-api" } });
+    expect(r.json.defaultBranch).toBe("main");
+    expect(r.json.branches.map((b: { name: string }) => b.name)).toEqual(["main", "develop", "feature/x"]);
+    expect(r.json.branches[0].protected).toBe(true);
+  });
+
+  it("turns GitHub's refusals into short errors without the token", async () => {
+    const bad = await call("POST", "/api/v1/sources/github/repos", { key: adminKey, body: { token: "wrong-token-value" } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error).toMatch(/did not accept the token.*Bad credentials/);
+    expect(bad.text).not.toContain("wrong-token-value");
+    expect((await call("POST", "/api/v1/sources/github/branches", { key: adminKey, body: { token: PAT, owner: "acme", repo: "gone" } })).status).toBe(404);
+    expect((await call("POST", "/api/v1/sources/github/branches", { key: adminKey, body: { token: PAT, owner: "../etc", repo: "x" } })).status).toBe(400);
+    expect((await call("POST", "/api/v1/sources/github/repos", { key: adminKey, body: { token: PAT, apiUrl: "http://github.internal/api/v3" } })).json.error).toMatch(/https/);
+    expect((await call("POST", "/api/v1/sources/github/repos", { key: adminKey, body: {} })).status).toBe(400);
+  });
+});

@@ -802,6 +802,153 @@
         }
       }
     },
+    "/api/v1/sources/github/repos": {
+      "post": {
+        "operationId": "postApiV1SourcesGithubRepos",
+        "summary": "Repositories a GitHub token can read, for choosing them when a source is added (the token is not stored)",
+        "description": "A project key with admin scope, or the operator naming the project.",
+        "tags": [
+          "Sources"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "apiUrl": {
+                    "type": "string",
+                    "description": "GitHub Enterprise Server API address"
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sources/github/branches": {
+      "post": {
+        "operationId": "postApiV1SourcesGithubBranches",
+        "summary": "A repository's branches, default first, for choosing one when a source is added (the token is not stored)",
+        "description": "A project key with admin scope, or the operator naming the project.",
+        "tags": [
+          "Sources"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  },
+                  "owner": {
+                    "type": "string"
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "apiUrl": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "owner",
+                  "repo"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sources/{id}/route": {
       "put": {
         "operationId": "putApiV1SourcesIdRoute",

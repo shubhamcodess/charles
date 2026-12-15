@@ -252,25 +252,19 @@ a{color:inherit;text-decoration:none}
 .kindBar .n{text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--text-2);font-variant-numeric:tabular-nums}
 .kindBar .bar{height:6px;border-radius:3px;background:var(--bar);overflow:hidden}
 .kindBar .bar i{display:block;height:100%;border-radius:3px;background:var(--text-2)}
-.errLine{display:block;color:var(--danger);font-size:var(--fs-2xs);font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.errLine{display:flex;min-width:0;max-width:100%;color:var(--danger);font-size:var(--fs-xs)}
 
-/* Sign-in background: a tonal wash, a dot grid and a small graph, all from the tokens. */
+/* Sign-in background: a fine grid under a soft glow, strong at the top and fading to transparent at the bottom. */
 .signin{position:relative;overflow:hidden;isolation:isolate}
 .signin .card{position:relative;z-index:1;box-shadow:0 0 0 1px var(--line),var(--shadow-float)}
-.backdrop{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden}
-.backdrop .wash{position:absolute;width:70vmax;height:70vmax;border-radius:50%;filter:blur(40px);opacity:.9}
-.backdrop .wash.a{left:-20vmax;top:-25vmax;background:radial-gradient(closest-side,color-mix(in srgb,var(--graph-1) 16%,transparent),transparent);animation:drift 38s var(--ease) infinite alternate}
-.backdrop .wash.b{right:-22vmax;bottom:-28vmax;background:radial-gradient(closest-side,color-mix(in srgb,var(--graph-4) 14%,transparent),transparent);animation:drift 46s var(--ease) infinite alternate-reverse}
-@keyframes drift{to{transform:translate(8vmax,6vmax) scale(1.12)}}
-.backdrop .dots{position:absolute;inset:0;background-image:radial-gradient(color-mix(in srgb,var(--text) 9%,transparent) 1px,transparent 1.2px);background-size:22px 22px;-webkit-mask-image:radial-gradient(ellipse at center,transparent 18%,#000 70%);mask-image:radial-gradient(ellipse at center,transparent 18%,#000 70%)}
-.constellation{position:absolute;inset:0;width:100%;height:100%}
-.constellation line{stroke:var(--graph-edge);stroke-width:1}
-.constellation line.dashed{stroke-dasharray:4 4}
-.constellation line.pulse{stroke:var(--graph-edge-active);stroke-width:1.5;stroke-linecap:round;stroke-dasharray:14 400;stroke-dashoffset:414;animation:pulse 7s linear infinite}
-@keyframes pulse{to{stroke-dashoffset:0}}
-.constellation .node{opacity:.75;transform-box:fill-box;transform-origin:center;animation:float 14s var(--ease) infinite alternate}
-@keyframes float{50%{transform:translate(3px,-4px) scale(1.15)}}
-@media (max-width:760px){.constellation{opacity:.55}}
+.backdrop{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;--cell:48px}
+.backdrop .glow{position:absolute;left:50%;top:-34vh;width:min(1400px,150vw);height:90vh;transform:translateX(-50%);background:radial-gradient(closest-side,color-mix(in srgb,var(--graph-1) 26%,transparent),color-mix(in srgb,var(--graph-4) 8%,transparent) 55%,transparent);filter:blur(10px)}
+.backdrop .grid{position:absolute;inset:0;background-image:linear-gradient(to right,color-mix(in srgb,var(--text) 7%,transparent) 1px,transparent 1px),linear-gradient(to bottom,color-mix(in srgb,var(--text) 7%,transparent) 1px,transparent 1px);background-size:var(--cell) var(--cell);background-position:calc(50% - var(--cell) / 2) 0;-webkit-mask-image:linear-gradient(to bottom,#000,rgb(0 0 0/.55) 38%,transparent 72%),radial-gradient(ellipse 75% 100% at 50% 0,#000 40%,transparent 100%);-webkit-mask-composite:source-in;mask-image:linear-gradient(to bottom,#000,rgb(0 0 0/.55) 38%,transparent 72%),radial-gradient(ellipse 75% 100% at 50% 0,#000 40%,transparent 100%);mask-composite:intersect}
+.backdrop .cell{position:absolute;width:var(--cell);height:var(--cell);opacity:.25;animation:cellGlow 9s var(--ease) infinite}
+@keyframes cellGlow{0%,100%{opacity:.2}50%{opacity:1}}
+.backdrop .horizon{position:absolute;left:50%;top:0;width:min(720px,80vw);height:1px;transform:translateX(-50%);background:linear-gradient(to right,transparent,color-mix(in srgb,var(--graph-1) 55%,transparent),transparent)}
+@media (max-width:760px){.backdrop{--cell:40px}.backdrop .glow{top:-24vh;height:70vh}}
+@media (prefers-reduced-motion:reduce){.backdrop .cell{animation:none;opacity:.6}}
 
 /* ---------- Part 6d: dialogs, toasts, tables, forms ---------- */
 .dlg{width:min(100% - 32px,460px);max-height:calc(100dvh - 48px);padding:0;border:0;border-radius:16px;background:var(--surface);color:var(--text);box-shadow:var(--shadow-float);overflow:auto}
@@ -407,7 +401,7 @@ select.input.sm{width:auto;min-width:160px}
 .dlg .facts{padding:4px 0 2px}
 .dlg .facts dd{font-size:var(--fs-sm);overflow-wrap:anywhere}
 .errBox{display:grid;gap:6px;margin-top:14px;padding:12px 14px;border-radius:var(--radius-md);background:color-mix(in srgb,var(--danger) 8%,var(--surface));box-shadow:0 0 0 1px color-mix(in srgb,var(--danger) 25%,transparent)}
-.errBox b{color:var(--danger);font-size:var(--fs-sm);font-weight:var(--weight-medium)}
+.errBoxLabel{color:var(--text-3);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
 .errBox pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--fs-xs)/1.5 var(--font-mono);color:var(--text)}
 .statBtn{display:block;width:100%;text-align:left;border:0;color:inherit;cursor:pointer;transition:box-shadow .15s,transform .15s}
 .statBtn:hover{box-shadow:0 0 0 1px var(--line-strong,var(--text-3)),var(--shadow-float,none)}
@@ -448,7 +442,8 @@ select.input.sm{width:auto;min-width:160px}
   .srcSub .srcKind{flex:none}
   .jobTbl td.act{white-space:nowrap;width:1%}
   .jobTbl td.act .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  .jobTbl td .errLine{max-width:none;overflow-wrap:anywhere;white-space:normal}
+  .jobTbl td .errLine{max-width:none}
+  .jobTbl td .errHead,.srcList .errHead{white-space:normal;overflow-wrap:anywhere}
 }
 .errBox.quiet{background:var(--surface-2);box-shadow:0 0 0 1px var(--line)}
 .errBox.quiet b{color:var(--text-2)}
@@ -551,3 +546,49 @@ select.input.sm{width:auto;min-width:160px}
   .evHead{flex-wrap:wrap}
   .evPills{width:100%;justify-content:flex-start;padding-left:36px}
 }
+
+/* ---------- Errors: a short headline, the full error behind an eye button ---------- */
+.errText{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0;vertical-align:middle;color:var(--danger)}
+.errText.quiet{color:var(--text-2)}
+.errHead{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:inherit}
+.eyeBtn{display:inline-grid;place-items:center;flex:none;width:24px;height:24px;border:0;border-radius:6px;background:none;color:inherit;opacity:.75;cursor:pointer;transition:background var(--duration-base) var(--ease),opacity var(--duration-base) var(--ease)}
+.eyeBtn:hover,.eyeBtn[aria-expanded=true]{opacity:1;background:color-mix(in srgb,currentColor 12%,transparent)}
+.eyeBtn:focus-visible{outline:2px solid var(--focus,var(--info));outline-offset:1px}
+.eyeBtn .i{width:15px;height:15px}
+.errPop{position:fixed;z-index:var(--z-tooltip);width:min(380px,calc(100vw - 24px));max-height:min(60vh,420px);overflow:auto;padding:12px 14px;border-radius:var(--radius-md);background:var(--surface);color:var(--text);box-shadow:0 0 0 1px var(--line),var(--shadow-float);font-size:var(--fs-sm);animation:popIn var(--duration-base) var(--ease)}
+.errPop.up{transform:translateY(-100%)}
+@keyframes popIn{from{opacity:0}}
+.errPopHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
+.errPopHead b{color:var(--danger);font-weight:var(--weight-medium)}
+.errPop ul,.errList ul{margin:0;padding-left:18px;display:grid;gap:4px}
+.errPop li,.errList li{overflow-wrap:anywhere;font:var(--fs-xs)/1.5 var(--font-mono);color:var(--text-2)}
+.errList{display:grid;gap:6px}
+.errList b{color:var(--danger);font-size:var(--fs-sm);font-weight:var(--weight-medium)}
+.state .errText{justify-content:center;font-size:var(--fs-sm)}
+.formErr .errText,.result .errText{color:inherit}
+.toast .errText{color:inherit}.toast>span{min-width:0}
+
+/* ---------- Repository and branch pickers ---------- */
+.pickHint{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:var(--radius-md);background:var(--surface-2);color:var(--text-2);font-size:var(--fs-sm)}
+.pickHint .i{flex:none;margin-top:2px;color:var(--text-3)}
+.picker{display:grid;gap:10px;padding:12px;border-radius:var(--radius-md);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line)}
+.pickerHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pickerHead b{font-weight:var(--weight-medium);font-size:var(--fs-sm)}
+.pickFilter{position:relative}
+.pickFilter .i{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--text-3);pointer-events:none}
+.pickFilter .input{padding-left:32px;width:100%}
+.pickList{list-style:none;margin:0;padding:4px;max-height:240px;overflow:auto;border-radius:var(--radius-md);background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+.pickList button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:6px 8px;border:0;border-radius:var(--radius-sm);background:none;color:var(--text);text-align:left;cursor:pointer}
+.pickList button:hover{background:var(--surface-2)}
+.pickList button.on{background:color-mix(in srgb,var(--info) 9%,var(--surface))}
+.pickList .pickName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-sm)}
+.pickList small{flex:none;color:var(--text-3);font-size:var(--fs-2xs)}
+.pickList .pill .i{width:11px;height:11px}
+.pickNone{padding:10px;color:var(--text-3);font-size:var(--fs-sm)}
+.tick{display:grid;place-items:center;flex:none;width:16px;height:16px;background:var(--surface);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--text) 28%,transparent);color:var(--surface)}
+.tick.box{border-radius:4px}.tick.round{border-radius:50%}
+.on .tick{background:var(--info);box-shadow:none}
+.tick .i{width:12px;height:12px}
+.picker label .i{width:14px;height:14px;vertical-align:-2px}
+@media (max-width:760px){.pickList small{display:none}.pickList button{min-height:44px}}
+@media (max-width:760px){.jobTbl .errText,.srcList .errText{align-items:flex-start}}

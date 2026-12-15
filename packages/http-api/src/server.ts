@@ -46,6 +46,8 @@ export interface HttpApiDeps {
   testCodeGraph?: (projectId: string) => Promise<Record<string, unknown>>;
   /** The MCP sign-in steps; tests replace them. */
   signInFlows?: { start: typeof startSignIn; finish: typeof finishSignIn };
+  /** Calls GitHub for the repository and branch pickers; tests replace it. Defaults to the global fetch. */
+  githubFetch?: typeof fetch;
   /** Learned ranking weights; without them, the rank routes answer 501. */
   weights?: WeightsStore;
   /** Snapshot download and upload; without it, those routes answer 501. */

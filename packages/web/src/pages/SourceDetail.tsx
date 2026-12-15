@@ -1,3 +1,4 @@
+import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, ArrowRight, ChevronRight, DatabaseZap, Film, History, RefreshCw, RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
@@ -49,7 +50,7 @@ export function SourceDetailPage() {
       for (const key of ["source-status", "jobs", "status"]) qc.invalidateQueries({ queryKey: [key, projectId] });
       toast(r.queued ? `Sync of ${st.data?.source.name} queued` : `${st.data?.source.name}: ${r.reason ?? "not queued"}`);
     },
-    onError: (e) => toast((e as Error).message),
+    onError: (e) => toast((e as Error).message, "bad"),
   });
 
   if (st.isError) {
@@ -96,7 +97,7 @@ export function SourceDetailPage() {
         </button>
       )}
       {s?.lastError && !syncing && (
-        <div className="card errCard"><AlertTriangle className="i" /><span><b>The last sync failed</b><small className="mono">{s.lastError}</small></span></div>
+        <div className="card errCard"><AlertTriangle className="i" /><span><b>The last sync failed</b><small><ErrorText error={s.lastError} /></small></span></div>
       )}
       {s && s.partialFields.length > 0 && (
         <p className="partialLine standalone"><AlertTriangle className="i" /> This route does not read {partialText(s.partialFields)}, so what it brings in counts for a little less in answers.</p>
@@ -175,7 +176,7 @@ export function SourceDetailPage() {
                   <li key={j.id} className="clickRow" onClick={() => showJob(j.id)}>
                     <div className="t">
                       {j.payload["full"] ? "Full resync" : "Sync"}
-                      {j.error ? <span className="errLine" title={j.error}>{j.error}</span> : <small>{jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : "waiting to start"}{j.attempts > 1 ? ` · attempt ${j.attempts}` : ""}</small>}
+                      {j.error ? <span className="errLine"><ErrorText error={j.error} /></span> : <small>{jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : "waiting to start"}{j.attempts > 1 ? ` · attempt ${j.attempts}` : ""}</small>}
                     </div>
                     <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
                     <span className="when" title={absolute(jobTime(j))}>{timeAgo(jobTime(j))}</span>
@@ -203,7 +204,7 @@ export function SourceDetailPage() {
                   <li key={j.id} className="clickRow" onClick={() => showJob(j.id)}>
                     <div className="t">
                       {j.payload.doc?.title ?? j.id}
-                      {j.error ? <span className="errLine" title={j.error}>{j.error}</span> : <small>{j.state === "queued" ? "waits for its turn" : jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : ""}</small>}
+                      {j.error ? <span className="errLine"><ErrorText error={j.error} /></span> : <small>{j.state === "queued" ? "waits for its turn" : jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : ""}</small>}
                     </div>
                     <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
                     {can.write && canRetry(j) ? (

@@ -53,7 +53,7 @@ const job = (kind: Job["kind"], state: Job["state"], min: number, extra: Partial
 });
 for (const j of [
   job("sync-source", "done", 180), job("embed", "done", 178), job("verify", "done", 120), job("sync-source", "done", 64),
-  job("media", "failed", 40, { attempts: 3, error: "whisper: audio stream could not be decoded (standup-2026-12-09.m4a)", payload: { sourceId: sources[4]?.id, doc: { title: "Standup recording, Dec 9" } } }),
+  job("media", "failed", 40, { attempts: 3, error: "whisper: audio stream could not be decoded (standup-2026-12-09.m4a); ffmpeg exited with code 1: Invalid data found when processing input. The file may be cut short or use a codec this machine cannot read\nat readMedia (media-worker.ts:88)", payload: { sourceId: sources[4]?.id, doc: { title: "Standup recording, Dec 9" } } }),
   job("sync-source", "failed", 12, { error: "Jira MCP sign-in expired", payload: { sourceId: sources[1]?.id } }),
   job("embed", "running", 2, { heartbeatAt: ago(0) }),
   job("media", "queued", 1, { payload: { sourceId: sources[4]?.id, doc: { title: "Architecture review recording" } } }),
@@ -93,6 +93,17 @@ const server = createHttpApi({
   ui: { dir: join(here, "..", "dist") },
   snapshots: { embedding: { model: embedder.model, dimensions: embedder.dimensions }, blobRoot: dataDir, workDir: join(dataDir, "snapshot-work") },
   // No real code graph runs beside the demo: the test answers as one with the shop's repositories would.
+  // No GitHub behind the demo: any token "reaches" the shop's repositories, so the pickers can be tried.
+  githubFetch: async (input) => {
+    const u = new URL(String(input));
+    const at = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    const repo = (owner: string, name: string, days: number, priv = true) => ({ name, full_name: `${owner}/${name}`, owner: { login: owner }, private: priv, archived: false, default_branch: "main", clone_url: `https://github.com/${owner}/${name}.git`, pushed_at: at(days) });
+    const ok = (b: unknown) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
+    if (u.pathname === "/user/repos") return ok([repo("acme", "shop-api", 0.2), repo("acme", "shop-web", 1), repo("acme", "payments", 3), repo("acme", "infra", 9), repo("acme", "design-system", 20, false), repo("ravi-k", "dotfiles", 40, false)]);
+    if (/^\/repos\/[^/]+\/[^/]+$/.test(u.pathname)) return ok({ default_branch: "main" });
+    if (u.pathname.endsWith("/branches")) return ok([{ name: "main", protected: true }, { name: "release/2026-12", protected: true }, { name: "feature/outbox-relay", protected: false }, { name: "fix/refund-approver", protected: false }]);
+    return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+  },
   testCodeGraph: async () => ({ repositories: 2, sample: ["shop-api", "shop-web"] }),
   // No Atlassian behind the demo either: the "sign-in page" is the server's own callback, which
   // finishes at once with the tool list a Rovo server shows.

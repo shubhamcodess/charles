@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { ErrorText } from "./ErrorText";
 import { CheckCircle2, AlertTriangle, X } from "lucide-react";
 
 type Toast = { id: number; text: string; tone: "ok" | "bad" };
@@ -21,7 +22,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {items.map((t) => (
           <div key={t.id} className={`toast ${t.tone}`}>
             {t.tone === "ok" ? <CheckCircle2 className="i" /> : <AlertTriangle className="i" />}
-            <span>{t.text}</span>
+            <span>{t.tone === "bad" ? <ErrorText error={t.text} /> : t.text}</span>
             <button className="btn quiet sm icon" aria-label="Dismiss" onClick={() => close(t.id)}><X className="i" /></button>
           </div>
         ))}

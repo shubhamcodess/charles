@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ErrorText } from "./ErrorText";
 import { X } from "lucide-react";
 
 /**
@@ -92,7 +93,7 @@ export function ConfirmDelete({ open, onClose, title, name, children, confirmLab
           <input id="confirmName" className="input mono" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus />
         </div>
       )}
-      {error && <p className="formErr" role="alert">{error}</p>}
+      {error && <p className="formErr" role="alert"><ErrorText error={error} /></p>}
     </Dialog>
   );
 }

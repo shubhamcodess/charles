@@ -7,6 +7,7 @@ import { ingestStatus, knowledgeOverview, readArtifact } from "@kg/mcp-server";
 import { PRIORITY } from "@kg/pipeline";
 import { VisibilityCheck, changeTimeline, history, recordLink, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
 import type { RankFilters } from "@kg/ranking";
+import { SourceHttpError, listBranches, listReachableRepos } from "@kg/connectors";
 import { HttpError, page, paging, route, str, strs, type Route } from "./router.js";
 import type { HttpApiDeps } from "./server.js";
 
@@ -47,6 +48,31 @@ function rankFilters(b: Record<string, unknown>): RankFilters {
     ...(asOf ? { asOf: new Date(asOf).toISOString() } : {}),
     ...(b.history === true ? { history: true } : {}),
   };
+}
+
+
+const apiUrlOf = (b: Record<string, unknown>) => (typeof b.apiUrl === "string" && b.apiUrl.trim() ? { apiUrl: b.apiUrl.trim() } : {});
+
+/** GitHub's answer, or a short error that keeps GitHub's status and drops anything that could hold the token. */
+async function browse<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    if (e instanceof SourceHttpError) {
+      const status = e.status === 401 ? 400 : e.status === 403 || e.status === 404 ? e.status : 502;
+      const why = e.status === 401 ? "GitHub did not accept the token" : e.status === 403 ? "GitHub refused: the token lacks access, or the rate limit was hit" : e.status === 404 ? "GitHub found no such repository for this token" : `GitHub answered ${e.status}`;
+      let detail = "";
+      try {
+        const m = (JSON.parse(e.body) as { message?: unknown }).message;
+        if (typeof m === "string") detail = `; GitHub says: ${m.slice(0, 200)}`;
+      } catch {
+        /* not JSON */
+      }
+      throw new HttpError(status, `${why}${detail}`);
+    }
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(e instanceof Error && /API address|plain names/.test(e.message) ? 400 : 502, e instanceof Error && /API address|plain names/.test(e.message) ? e.message : "GitHub could not be reached");
+  }
 }
 
 /** Content, sources and uploads: every route is scoped to the caller's project. */
@@ -141,6 +167,16 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
         ...(secret?.value ? { secret: { kind: secretKind(secret.kind), value: secret.value } } : {}),
       });
       return publicSource(s);
+    }),
+    // The token typed into the add-source form lists what it can reach; it is used for these calls only,
+    // never stored or echoed, and a refusal from GitHub comes back without it.
+    route("POST", "/api/v1/sources/github/repos", "admin", { tag: "Sources", summary: "Repositories a GitHub token can read, for choosing them when a source is added (the token is not stored)", body: { token: "*string", apiUrl: "string, GitHub Enterprise Server API address" } }, async ({ body }) => {
+      const b = await body();
+      return browse(() => listReachableRepos({ token: str(b.token, "token")!, ...apiUrlOf(b), fetch: deps.githubFetch ?? fetch }));
+    }),
+    route("POST", "/api/v1/sources/github/branches", "admin", { tag: "Sources", summary: "A repository's branches, default first, for choosing one when a source is added (the token is not stored)", body: { token: "*string", owner: "*string", repo: "*string", apiUrl: "string" } }, async ({ body }) => {
+      const b = await body();
+      return browse(() => listBranches({ token: str(b.token, "token")!, owner: str(b.owner, "owner")!, repo: str(b.repo, "repo")!, ...apiUrlOf(b), fetch: deps.githubFetch ?? fetch }));
     }),
     route("PUT", "/api/v1/sources/:id/route", "admin", { tag: "Sources", summary: "Switch a source to another access route, or give it a new token; what it ingested stays", body: { route: "*string", secret: "object {kind, value}", root: "object, string values to add or change for the new route" } }, async ({ projectId, params, body, operator }) => {
       const s = await own(projectId, params.id!);

@@ -5,6 +5,7 @@ export * from "./diagrams.js";
 export * from "./folder.js";
 export * from "./git.js";
 export * from "./github.js";
+export * from "./github-browse.js";
 export * from "./atlassian-format.js";
 export * from "./confluence.js";
 export * from "./jira.js";

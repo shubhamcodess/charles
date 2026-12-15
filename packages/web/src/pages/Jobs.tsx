@@ -1,3 +1,4 @@
+import { ErrorList, ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowRight, ChevronLeft, ChevronRight, Cpu, RotateCcw, XCircle } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -23,12 +24,12 @@ export function useJobActions(projectId?: string) {
   const cancel = useMutation({
     mutationFn: (id: string) => unwrap<Job>(api.POST("/api/v1/jobs/{id}/cancel", { params: { ...projectHeader(projectId!), path: { id } } } as never)),
     onSuccess: after("cancelled"),
-    onError: (e) => toast((e as Error).message),
+    onError: (e) => toast((e as Error).message, "bad"),
   });
   const retry = useMutation({
     mutationFn: (id: string) => unwrap<Job>(api.POST("/api/v1/jobs/{id}/retry", { params: { ...projectHeader(projectId!), path: { id } } } as never)),
     onSuccess: after("queued again"),
-    onError: (e) => toast((e as Error).message),
+    onError: (e) => toast((e as Error).message, "bad"),
   });
   return { cancel, retry, busy: (id: string) => (cancel.isPending && cancel.variables === id) || (retry.isPending && retry.variables === id) };
 }
@@ -112,7 +113,7 @@ export function JobsPage() {
                       <td>
                         <b>{jobKindLabel(j.kind)}{HEAVY_JOB_KINDS.has(j.kind) && <Cpu className="i heavyMark" aria-label="heavy" />}</b>
                         <small>{subject ?? j.id}</small>
-                        {j.error && <span className="errLine" title={j.error}>{j.error}</span>}
+                        {j.error && <span className="errLine"><ErrorText error={j.error} /></span>}
                       </td>
                       <td>
                         <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
@@ -220,13 +221,13 @@ export function JobDetail({ projectId, jobId, onClose, sourceName, base }: {
           </dl>
           {j.error ? (
             <div className="errBox">
-              <b>{j.state === "failed" ? "Why it failed" : "Last error"}</b>
-              <pre>{j.error}</pre>
+              <span className="errBoxLabel">{j.state === "failed" ? "Why it failed" : "Last error"}</span>
+              <ErrorList error={j.error} />
             </div>
           ) : typeof j.payload["lastError"] === "string" ? (
             <div className="errBox quiet">
-              <b>Why it failed before it was retried</b>
-              <pre>{j.payload["lastError"] as string}</pre>
+              <span className="errBoxLabel">Why it failed before it was retried</span>
+              <ErrorList error={j.payload["lastError"] as string} />
             </div>
           ) : null}
           {j.state === "failed" && j.kind === "media" && <p className="note">Retrying reads the file again from the start; a file that fails the same way may need a fix on the machine that reads media.</p>}

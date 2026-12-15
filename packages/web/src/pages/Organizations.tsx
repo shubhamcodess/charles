@@ -1,3 +1,4 @@
+import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Building2, MoreHorizontal, Plus, Trash2 } from "lucide-react";
@@ -117,7 +118,7 @@ export function CreateOrganization({ open, onClose, onCreated }: { open: boolean
       <div className={m.isError ? "field err" : "field"}>
         <label htmlFor="orgName">Name</label>
         <input id="orgName" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme" autoFocus maxLength={120} />
-        {m.isError && <span className="help">{(m.error as Error).message}</span>}
+        {m.isError && <span className="help formErr"><ErrorText error={m.error} /></span>}
       </div>
     </Dialog>
   );
