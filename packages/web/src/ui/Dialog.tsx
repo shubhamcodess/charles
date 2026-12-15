@@ -17,6 +17,11 @@ export function Dialog({ open, onClose, title, children, actions, onSubmit, wide
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // The browser's close event also fires when this component closes the dialog itself; only a close
+  // the person made (Esc, the form) while it is meant to be open is reported, so a dialog that hands
+  // over to the next one does not close that one too.
+  const isOpen = useRef(open);
+  isOpen.current = open;
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -40,7 +45,7 @@ export function Dialog({ open, onClose, title, children, actions, onSubmit, wide
     </>
   );
   return (
-    <dialog ref={ref} className={wide ? "dlg wide" : "dlg"} aria-labelledby={titleId} onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}>
+    <dialog ref={ref} className={wide ? "dlg wide" : "dlg"} aria-labelledby={titleId} onClose={() => isOpen.current && onClose()} onCancel={(e) => { e.preventDefault(); onClose(); }}>
       {open && (onSubmit ? <form onSubmit={submit}>{body}</form> : body)}
     </dialog>
   );

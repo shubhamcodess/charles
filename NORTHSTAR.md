@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) built and green; 6e onwards in progress |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) built and green; 6f onwards in progress |
 
 ## 3. Decision ledger
 
@@ -546,6 +546,21 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   time. Snapshot download goes through the browser with the operator's header; upload shows progress and the
   import report (records, media, vectors kept and dropped, segments queued for re-embedding). Loading with
   "replace" deletes the project here first, keys and pairing included; the page says so as soon as it is ticked.
+- **D-094 · 2026-12-15 · Sources: disk paths only for the operator of a local server, routes switched with a root patch, counts per source.**
+  A source whose root names the server's own disk (a folder, an upload or channel `root.path`, or a git URL that
+  is not a plain remote `https`, `ssh`, `git` or `user@host:path` address) can be added or switched to only by the
+  operator of a local server; a project key, and anyone on a central server, gets 403, so a project admin cannot
+  read the machine's files or reach git's `ext::` transport or an option disguised as a URL, and the clone puts
+  `--` before the URL. `GET /api/v1/admin/server` says `localPaths`, and the UI offers the local routes only when
+  it is true. Roots are a flat object of trimmed strings. `PUT /sources/:id/route` takes an optional `root` patch
+  (an MCP server address, say) and drops the old credential whenever the route changes or a new secret comes, so a
+  token never follows a source to another route and an MCP sign-in never reuses a REST token as OAuth state; the
+  ingested artifacts, cursor reset and partial fields follow D-030. The MCP server address is `root.mcpUrl`, with
+  `root.url` still read for older sources. `GET /sources` gives each source its artifact and segment counts
+  (`countBySource` on the store) when the caller is not a central-mode viewer, so a remove can say what goes.
+  An upload source with no product collects every document uploaded to it in one folder, so each upload adds to
+  the ones before. The add form never prefills a secret, the token box is a password field, and the sign-in page
+  opens only if its address is http or https.
 
 ## 4. Architecture
 
@@ -701,7 +716,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e onwards planned (D-087). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f onwards planned (D-087). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -867,7 +882,7 @@ in by key).
 - [x] 6b Media, jobs and sign-in API (backend) (D-089 to D-091); a video citation playing from its second is checked in a browser on the Mac
 - [x] 6c App shell (D-092); checked in the cloud on sample data, still to open on the Mac with real data
 - [x] 6d Organizations, projects, keys and agent setup (D-093); checked in the cloud on sample data (created, keyed, paired, an agent key listed 13 tools), still to open on the Mac with real data
-- [ ] 6e Sources, with the three Atlassian routes
+- [x] 6e Sources, with the three Atlassian routes (D-094); checked in the cloud against fake servers (added each route, signed in through a fake MCP server, uploaded, switched, removed), still to try against real Atlassian on the Mac
 - [ ] 6f Ingestion status and jobs
 - [ ] 6g Ask and search with citations
 - [ ] 6h Decisions and history
@@ -1111,3 +1126,4 @@ must be run once on the MacBook Pro:
 - 2026-12-14 · 6a and 6b: operator token and admin routes for organizations, projects, keys, pairing and credentials; OpenAPI document and docs page; media by id with ranges and signed links; jobs paged with cancel and retry, source sync history; MCP sign-in over HTTP; ranking, query log and snapshots over REST (D-088 to D-091).
 - 2026-12-15 · 6c app shell: `packages/web` on the code graph's design system and stack, served by `kg serve` on the API port under a strict script policy; sign-in with the operator token or a project key, organization and project switchers, pairing link, overview and system pages, the rest as named placeholders; `whoami` returns scopes, project and pairing; generated API types with a freshness test (D-092).
 - 2026-12-15 · 6d admin pages: organizations and projects (create, delete with what goes), API keys (scopes, principals in central mode, shown once, revoke), code graph pairing with a connection test, agent setup with snippets and a live MCP tool check, snapshots download and load; `GET /api/v1/admin/server`; dialogs, toasts, tables and copy fields (D-093).
+- 2026-12-15 · 6e sources: add each kind with its roots, route and schedule; Atlassian REST token (Cloud or Data Center), MCP sign-in and export upload; sign in, upload with progress, switch route or replace a token, sync, full resync and remove with counts; partial-route notes; a credentials page; disk paths only for a local server's operator, git clone hardened, counts per source, route switch drops the old credential (D-094).

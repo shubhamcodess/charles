@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { zipSync, strToU8 } from "fflate";
 import {
   FolderConnector, GitConnector, GitHubConnector, ConfluenceRestConnector, JiraRestConnector, ExportUploadConnector, AtlassianMcpConnector,
-  storageToBlocks, parseCsv, kindForPath, fillArgs, packsFrom, createConnector, type ToolSession,
+  storageToBlocks, parseCsv, kindForPath, fillArgs, packsFrom, createConnector, mcpServerUrl, type ToolSession,
 } from "../src/index.js";
 import { collect, ctx, cursorOf, docs, fakeFetch, source, tmp } from "./helpers.js";
 
@@ -195,6 +195,13 @@ describe("MCP route", () => {
     expect(d.partialFields).toEqual(["restrictions", "comments"]);
     expect(calls[2]).toEqual(["page", { cloudId: "cloud-1", pageId: "42" }]);
     expect(fillArgs({ n: "{limit}", q: "x {cql}" }, { limit: 5, cql: "a" })).toEqual({ n: 5, q: "x a" });
+  });
+
+  it("reads the MCP server address from root.mcpUrl, or root.url as older sources set it", () => {
+    expect(mcpServerUrl({ mcpUrl: "https://mcp.example/v1/sse" })).toBe("https://mcp.example/v1/sse");
+    expect(mcpServerUrl({ url: "https://old.example/sse" })).toBe("https://old.example/sse");
+    expect(mcpServerUrl({ mcpUrl: "https://a", url: "https://b" })).toBe("https://a");
+    expect(mcpServerUrl({ mcpUrl: "" })).toBeUndefined();
   });
 
   it("picks connectors by route", () => {

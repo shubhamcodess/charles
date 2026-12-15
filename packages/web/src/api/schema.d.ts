@@ -152,7 +152,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List sources (no cursor, no credential id)
+         * List sources (no cursor, no credential id), with what each holds when the caller may see every count
          * @description A project key with read scope, or the operator naming the project.
          */
         get: operations["getApiV1Sources"];
@@ -177,7 +177,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Switch a source to another access route
+         * Switch a source to another access route, or give it a new token; what it ingested stays
          * @description A project key with admin scope, or the operator naming the project.
          */
         put: operations["putApiV1SourcesIdRoute"];
@@ -1372,6 +1372,8 @@ export interface operations {
                     route: string;
                     /** @description {kind, value} */
                     secret?: Record<string, never>;
+                    /** @description string values to add or change for the new route */
+                    root?: Record<string, never>;
                 };
             };
         };

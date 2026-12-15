@@ -18,6 +18,8 @@ export function adminRoutes(deps: HttpApiDeps): Route[] {
       mode: deps.operator?.central ? "central" : "local",
       snapshots: !!deps.snapshots && !deps.operator?.central,
       codeGraphTest: !!deps.testCodeGraph,
+      // Whether sources may name this machine's disk (a folder, a local clone, an export on disk).
+      localPaths: !deps.operator?.central,
       ...(deps.publicUrl ? { publicUrl: deps.publicUrl } : {}),
     })),
     route("GET", "/api/v1/admin/organizations", "operator", { tag: "Admin", summary: "List organizations" }, async () => store.listOrganizations()),

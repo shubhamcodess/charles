@@ -535,7 +535,7 @@
     "/api/v1/sources": {
       "get": {
         "operationId": "getApiV1Sources",
-        "summary": "List sources (no cursor, no credential id)",
+        "summary": "List sources (no cursor, no credential id), with what each holds when the caller may see every count",
         "description": "A project key with read scope, or the operator naming the project.",
         "tags": [
           "Sources"
@@ -667,7 +667,7 @@
     "/api/v1/sources/{id}/route": {
       "put": {
         "operationId": "putApiV1SourcesIdRoute",
-        "summary": "Switch a source to another access route",
+        "summary": "Switch a source to another access route, or give it a new token; what it ingested stays",
         "description": "A project key with admin scope, or the operator naming the project.",
         "tags": [
           "Sources"
@@ -731,6 +731,10 @@
                   "secret": {
                     "type": "object",
                     "description": "{kind, value}"
+                  },
+                  "root": {
+                    "type": "object",
+                    "description": "string values to add or change for the new route"
                   }
                 },
                 "required": [

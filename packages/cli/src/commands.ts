@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { spawn } from "node:child_process";
 import { loadSettings, type Settings } from "@kg/config";
 import type { AccessRoute, Credential, KeyScope, SourceKind } from "@kg/core";
-import { signInWithBrowser } from "@kg/connectors";
+import { mcpServerUrl, signInWithBrowser } from "@kg/connectors";
 import { dueSources, PRIORITY, scheduleInterval } from "@kg/pipeline";
 import { ingestStatus, knowledgeOverview, renderPack } from "@kg/mcp-server";
 import { createHttpApi } from "@kg/http-api";
@@ -249,8 +249,8 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
         const s = await store.getSource(positionals[0] ?? "");
         if (!s) throw new Error("no such source");
         if (s.route !== "mcp-oauth") throw new Error(`source ${s.id} uses the ${s.route} route; sign-in is for mcp-oauth`);
-        const url = s.root.url;
-        if (!url) throw new Error("set the MCP server URL as --root url=... when adding the source");
+        const url = mcpServerUrl(s.root);
+        if (!url) throw new Error("set the MCP server address as --root mcpUrl=... when adding the source");
         let credentialId = s.credentialId;
         if (!credentialId) {
           credentialId = (await admin.putSecret(s.projectId, "mcp-oauth", `${s.name} sign-in`, "{}")).id;

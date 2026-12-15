@@ -26,7 +26,7 @@ export const NAV: NavGroup[] = [
     items: [
       { page: "overview", label: "Overview", icon: LayoutDashboard, scope: "project", summary: "Sources, what was ingested and recent jobs for this project." },
       { page: "projects", label: "Projects", icon: Boxes, scope: "project", operator: true, summary: "Create, list and delete the projects of this organization." },
-      { page: "sources", label: "Sources", icon: DatabaseZap, scope: "project", part: "6e", summary: "Add git, GitHub, Confluence, Jira, folder, upload and channel sources, pick each Atlassian route, sync and remove." },
+      { page: "sources", label: "Sources", icon: DatabaseZap, scope: "project", summary: "Add git, GitHub, Confluence, Jira, folder, upload and channel sources, pick each Atlassian route, sync and remove." },
       { page: "jobs", label: "Jobs", icon: Activity, scope: "project", part: "6f", summary: "Ingestion status per source and every job with its live state, attempts and lease; cancel and retry." },
     ],
   },
@@ -47,7 +47,7 @@ export const NAV: NavGroup[] = [
       { page: "agent", label: "Agent setup", icon: PlugZap, scope: "project", summary: "The MCP endpoint, its headers for common agents, and the combined skill." },
       { page: "keys", label: "API keys", icon: KeyRound, scope: "project", operator: true, summary: "Create, list and revoke the project's keys. A key is shown once, when it is made." },
       { page: "code-graph", label: "Code graph", icon: Network, scope: "project", operator: true, summary: "Pair the project with a code-graph project, test the connection, or unpair." },
-      { page: "credentials", label: "Credentials", icon: FileKey2, scope: "project", operator: true, part: "6e", summary: "Stored tokens and sign-ins for sources. Their values are never shown back." },
+      { page: "credentials", label: "Credentials", icon: FileKey2, scope: "project", operator: true, summary: "Stored tokens and sign-ins for sources. Their values are never shown back." },
     ],
   },
   {

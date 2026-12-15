@@ -126,6 +126,8 @@ export interface KnowledgeStore {
   listSegments(projectId: string, filter?: SegmentFilter & { limit?: number; offset?: number }): Promise<Segment[]>;
   patchSegments(ids: string[], patch: SegmentPatch): Promise<void>;
   countSegments(projectId: string): Promise<number>;
+  /** What each source of a project holds, history included: what removing it would delete. */
+  countBySource(projectId: string): Promise<Record<string, { artifacts: number; segments: number }>>;
   setEmbeddings(model: string, dimensions: number, records: EmbeddingRecord[]): Promise<void>;
   /** Segment ids that have no vector for this model yet. */
   segmentsMissingEmbedding(projectId: string, model: string, dimensions: number, limit: number): Promise<string[]>;

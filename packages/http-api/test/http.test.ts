@@ -24,6 +24,7 @@ let runner: JobRunner;
 let docs: string;
 let kgStore: MemoryStore;
 let shopId: string;
+const OPERATOR = "operator-token-for-tests-0123456789";
 
 const call = async (method: string, path: string, key: string | undefined, body?: unknown, raw?: Buffer) => {
   const res = await fetch(base + path, {
@@ -53,7 +54,7 @@ beforeAll(async () => {
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
   const ledger = new Ledger(store, embedder);
   const channel = new Channel({ store, ledger, embedder, converters: [new NativeConverter()], workDir: await mkdtemp(join(tmpdir(), "kg-ch-")) });
-  server = createHttpApi({ store, ranker, admin, jobs: runner, ledger, channel, verifier: new Verifier({ store }), uploadsDir: await mkdtemp(join(tmpdir(), "kg-up-")) });
+  server = createHttpApi({ store, ranker, admin, jobs: runner, ledger, channel, verifier: new Verifier({ store }), operator: { token: OPERATOR }, uploadsDir: await mkdtemp(join(tmpdir(), "kg-up-")) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   docs = await mkdtemp(join(tmpdir(), "kg-docs-"));
@@ -71,8 +72,29 @@ describe("HTTP API", () => {
     expect((await call("GET", "/api/v1/nope", readKey)).status).toBe(404);
   });
 
+  it("lets only the operator of a local server point a source at its disk (D-094)", async () => {
+    const refused = await call("POST", "/api/v1/sources", adminKey, { kind: "folder", name: "x", route: "local", root: { path: docs } });
+    expect(refused.status).toBe(403);
+    expect(refused.json.error).toContain("root.path");
+    for (const url of ["/srv/repos/shop", "file:///srv/repos/shop", "ext::sh -c id", "--upload-pack=id", "-x@host:repo"]) {
+      expect((await call("POST", "/api/v1/sources", adminKey, { kind: "git", name: "x", root: { url } })).status, url).toBe(403);
+    }
+    expect((await call("POST", "/api/v1/sources", adminKey, { kind: "jira", name: "x", route: "export-upload", root: { path: "/etc" } })).status).toBe(403);
+    expect((await call("POST", "/api/v1/sources", adminKey, { kind: "folder", name: "x", root: { path: 1 } })).status).toBe(400);
+    for (const url of ["https://github.com/acme/shop.git", "git@github.com:acme/shop.git", "ssh://git@host/acme/shop.git"]) {
+      const ok = await call("POST", "/api/v1/sources", adminKey, { kind: "git", name: "remote", root: { url } });
+      expect(ok.status, url).toBe(200);
+      expect((await call("PUT", `/api/v1/sources/${ok.json.id}/route`, adminKey, { route: "local", root: { path: "/etc" } })).status).toBe(403);
+      expect((await call("DELETE", `/api/v1/sources/${ok.json.id}`, adminKey)).status).toBe(200);
+    }
+  });
+
   it("adds a source, syncs it and answers questions", async () => {
-    const added = await call("POST", "/api/v1/sources", adminKey, { kind: "folder", name: "runbooks", route: "local", root: { path: docs } });
+    const added = await fetch(base + "/api/v1/sources", {
+      method: "POST",
+      headers: { authorization: `Bearer ${OPERATOR}`, "x-kg-project": shopId, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "folder", name: "runbooks", route: "local", root: { path: docs } }),
+    }).then(async (r) => ({ status: r.status, json: (await r.json()) as Record<string, any> }));
     expect(added.status).toBe(200);
     expect(added.json.cursor).toBeUndefined();
     const sync = await call("POST", `/api/v1/sources/${added.json.id}/sync`, adminKey);
@@ -81,6 +103,9 @@ describe("HTTP API", () => {
     await runner.drain();
     const status = await call("GET", "/api/v1/status", readKey);
     expect(status.json.sources[0].lastSyncAt).toBeTruthy();
+    const listed = await call("GET", "/api/v1/sources", readKey);
+    expect(listed.json[0]).toMatchObject({ id: added.json.id, hasCredential: false, counts: { artifacts: 1, segments: expect.any(Number) } });
+    expect(listed.json[0].counts.segments).toBeGreaterThan(0);
     const ask = await call("POST", "/api/v1/ask", readKey, { question: "Which approver do refunds over 500 euros need?" });
     expect(ask.json.status).toBe("ok");
     expect(ask.json.items[0].title).toBe("Refund runbook");
@@ -116,6 +141,18 @@ describe("HTTP API", () => {
     await runner.drain();
     const search = await call("POST", "/api/v1/search", readKey, { query: "PAY-3", kinds: ["issue"] });
     expect(search.json.items[0].title).toContain("Refund approvals");
+  });
+
+  it("collects plain document uploads in one folder, so each adds to the last", async () => {
+    const added = await call("POST", "/api/v1/sources", adminKey, { kind: "upload", name: "notes", route: "export-upload", root: {} });
+    expect(added.status).toBe(200);
+    for (const [name, text] of [["a.md", "# Ledger retries\n\nThe ledger client retries three times."], ["b.md", "# Payout cutoff\n\nPayouts close at 17:00 UTC."]]) {
+      expect((await call("POST", `/api/v1/sources/${added.json.id}/upload?filename=${name}`, adminKey, undefined, Buffer.from(text!))).status).toBe(200);
+      await runner.drain();
+    }
+    const src = (await call("GET", "/api/v1/sources", readKey)).json.find((x: { id: string }) => x.id === added.json.id);
+    expect(src.lastError).toBeUndefined();
+    expect(src.counts.artifacts).toBe(2);
   });
 
   it("records decisions, posts to the channel with uploaded files and answers questions", async () => {

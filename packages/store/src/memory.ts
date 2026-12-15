@@ -188,6 +188,12 @@ export class MemoryStore implements KnowledgeStore {
     for (const s of this.segments.values()) if (s.projectId === projectId) n++;
     return n;
   }
+  async countBySource(projectId: string) {
+    const out: Record<string, { artifacts: number; segments: number }> = {};
+    for (const a of this.artifacts.values()) if (a.projectId === projectId) (out[a.sourceId] ??= { artifacts: 0, segments: 0 }).artifacts++;
+    for (const s of this.segments.values()) if (s.projectId === projectId) (out[s.sourceId] ??= { artifacts: 0, segments: 0 }).segments++;
+    return out;
+  }
   private vecMap(model: string, dims: number) {
     const key = `${model}|${dims}`;
     let m = this.vectors.get(key);

@@ -88,7 +88,7 @@ export class GitConnector implements Connector {
       gitDir = join(ctx.workDir, "mirror.git");
       if (!existsSync(gitDir)) {
         await mkdir(ctx.workDir, { recursive: true });
-        await this.git.run(["clone", "--mirror", "--quiet", url, gitDir], { env });
+        await this.git.run(["clone", "--mirror", "--quiet", "--", url, gitDir], { env });
       } else {
         await this.git.run(["remote", "update", "--prune"], { cwd: gitDir, env });
       }

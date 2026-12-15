@@ -167,9 +167,17 @@ export class AtlassianMcpConnector implements Connector {
   }
 }
 
+/**
+ * The MCP server address of a source on the mcp-oauth route. `mcpUrl` is the name; `url` is read too,
+ * because the sign-in once read that one, so sources set up either way sign in and sync alike.
+ */
+export function mcpServerUrl(root: Record<string, string>): string | undefined {
+  return root.mcpUrl || root.url || undefined;
+}
+
 async function defaultConnect(ctx: ConnectorContext): Promise<ToolSession> {
-  const url = ctx.source.root.mcpUrl;
-  if (!url) throw new Error("MCP route needs root.mcpUrl");
+  const url = mcpServerUrl(ctx.source.root);
+  if (!url) throw new Error("MCP route needs root.mcpUrl, the Atlassian MCP server address");
   const provider = new StoredOAuthProvider(await ctx.secret(), async (json) => ctx.updateSecret?.(json), "http://127.0.0.1:8791/callback");
   return connectMcp(url, { authProvider: provider });
 }

@@ -74,9 +74,9 @@ describe("operator sign-in", () => {
   it("tells the operator what this server offers, and no one else", async () => {
     const local = await caller(open.base)("GET", "/api/v1/admin/server");
     expect(local.status).toBe(200);
-    expect(local.json).toEqual({ mode: "local", snapshots: false, codeGraphTest: false });
+    expect(local.json).toEqual({ mode: "local", snapshots: false, codeGraphTest: false, localPaths: true });
     const c = await caller(central.base)("GET", "/api/v1/admin/server", { key: TOKEN });
-    expect(c.json).toMatchObject({ mode: "central", snapshots: false });
+    expect(c.json).toMatchObject({ mode: "central", snapshots: false, localPaths: false });
     expect((await caller(tokened.base)("GET", "/api/v1/admin/server")).status).toBe(401);
     const withAll = await startServer({
       operator: { open: true },
@@ -85,7 +85,7 @@ describe("operator sign-in", () => {
       publicUrl: "https://knowledge.example",
     });
     try {
-      expect((await caller(withAll.base)("GET", "/api/v1/admin/server")).json).toEqual({ mode: "local", snapshots: true, codeGraphTest: true, publicUrl: "https://knowledge.example" });
+      expect((await caller(withAll.base)("GET", "/api/v1/admin/server")).json).toEqual({ mode: "local", snapshots: true, codeGraphTest: true, localPaths: true, publicUrl: "https://knowledge.example" });
     } finally {
       await withAll.close();
     }
