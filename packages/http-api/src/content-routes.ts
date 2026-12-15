@@ -2,7 +2,7 @@ import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { pipeline as streamPipeline } from "node:stream/promises";
-import { ARTIFACT_KINDS, InputError, NotFoundError, canSee, type AccessRoute, type ArtifactKind, type Credential, type SourceKind } from "@kg/core";
+import { ARTIFACT_KINDS, InputError, NotFoundError, canSee, type AccessRoute, type ArtifactKind, type Credential, type Decision, type SourceKind } from "@kg/core";
 import { ingestStatus, knowledgeOverview, readArtifact } from "@kg/mcp-server";
 import { PRIORITY } from "@kg/pipeline";
 import { VisibilityCheck, changeTimeline, history, recordLink, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
@@ -221,8 +221,12 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
 }
 
 export function verifyRoutes(deps: HttpApiDeps): Route[] {
-  const { verifier, store, ranker } = deps;
-  if (!verifier) return [];
+  const { store, ranker } = deps;
+  // Declared on every server, so the OpenAPI document lists them; without a verifier they answer 501.
+  const need = () => {
+    if (!deps.verifier) throw new HttpError(501, "verification is not available on this server");
+    return deps.verifier;
+  };
   const VERDICTS = ["supported", "contradicted", "insufficient"];
   return [
     // Run the checks for a segment or a claim.
@@ -236,7 +240,7 @@ export function verifyRoutes(deps: HttpApiDeps): Route[] {
         segmentId = c.segmentId;
       }
       if (!(await new VisibilityCheck(store, viewer).visibleSegments([segmentId])).has(segmentId)) throw new NotFoundError("segment", segmentId);
-      const [r] = await verifier.verifySegments(projectId, [segmentId]);
+      const [r] = await need().verifySegments(projectId, [segmentId]);
       if (!r) throw new NotFoundError("segment", segmentId);
       return r;
     }),
@@ -251,7 +255,7 @@ export function verifyRoutes(deps: HttpApiDeps): Route[] {
       const by = b.by === "human" ? "human" : "agent";
       const evidence = [keyName ? `${by}:${keyName}` : by, typeof b.evidence === "string" ? b.evidence : ""].filter(Boolean).join(": ");
       try {
-        const v = await verifier.recordVerdict(projectId, str(b.id, "id")!, verdict as "supported", by, evidence);
+        const v = await need().recordVerdict(projectId, str(b.id, "id")!, verdict as "supported", by, evidence);
         ranker.invalidate(projectId);
         return v;
       } catch {
@@ -262,8 +266,8 @@ export function verifyRoutes(deps: HttpApiDeps): Route[] {
 }
 
 export function ledgerRoutes(deps: HttpApiDeps): Route[] {
-  const { ledger, channel, store, ranker } = deps;
-  if (!ledger) return [];
+  const { channel, store, ranker } = deps;
+  // Declared on every server, so the OpenAPI document lists them; what a server lacks answers 501.
   const need = <T>(v: T | undefined, what: string): T => {
     if (!v) throw new HttpError(501, `${what} is not available on this server`);
     return v;
@@ -278,7 +282,7 @@ export function ledgerRoutes(deps: HttpApiDeps): Route[] {
   return [
     route("GET", "/api/v1/decisions", "read", { tag: "Decisions", summary: "Decision timeline for a question or scope", query: { query: "string", scope: "string, comma separated", asOf: "string", limit: "number" } }, async ({ projectId, query, viewer }) => {
       if (!query.get("query") && !strs(query.get("scope")).length) throw new HttpError(400, "pass query or scope");
-      return ledger.timeline(ranker, projectId, {
+      return need(deps.ledger, "the decision ledger").timeline(ranker, projectId, {
         viewer,
         ...(query.get("query") ? { query: query.get("query")! } : {}),
         ...(strs(query.get("scope")).length ? { scope: strs(query.get("scope")) } : {}),
@@ -286,9 +290,43 @@ export function ledgerRoutes(deps: HttpApiDeps): Route[] {
         ...(query.get("limit") ? { limit: Math.min(50, Number(query.get("limit")) || 20) } : {}),
       });
     }),
+    // Every recorded decision the caller may read, newest first: what the decisions page opens on before
+    // anything is asked, and the names its scope filter offers.
+    route("GET", "/api/v1/decisions/recorded", "read", { tag: "Decisions", summary: "Recorded decisions, newest first, with the scopes they cover", query: { scope: "string, comma separated", asOf: "string", limit: "number" } }, async ({ projectId, query, viewer }) => {
+      const asOf = query.get("asOf") ?? undefined;
+      if (asOf && Number.isNaN(Date.parse(asOf))) throw new HttpError(400, "asOf is not a date");
+      const want = new Set(strs(query.get("scope")).map((x) => x.toLowerCase()));
+      const limit = Math.min(200, Math.max(1, Number(query.get("limit")) || 100));
+      const vis = new VisibilityCheck(store, viewer);
+      const seen: Decision[] = [];
+      for (const raw of await store.listDecisions(projectId, {})) {
+        if (asOf && raw.decidedAt > asOf) continue;
+        const d = await vis.decision(raw);
+        if (d) seen.push(d);
+      }
+      const scopes = new Map<string, number>();
+      for (const d of seen) for (const x of d.scope) scopes.set(x, (scopes.get(x) ?? 0) + 1);
+      const picked = seen.filter((d) => !want.size || d.scope.some((x) => want.has(x.toLowerCase()))).sort((a, b) => b.decidedAt.localeCompare(a.decidedAt) || a.id.localeCompare(b.id));
+      const shown = picked.slice(0, limit);
+      const links = await store.linksFrom(shown.map((d) => d.id), ["SUPERSEDES"]);
+      const supersedes = (id: string) => links.filter((l) => l.from === id && !l.rejected && l.props?.["state"] === "applied").map((l) => l.to);
+      // Decisions taken after asOf were left out above, so one they replaced still held on that date.
+      const inWindow = new Set(seen.map((d) => d.id));
+      return {
+        items: shown.map((d) => {
+          const was = supersedes(d.id).filter((x) => inWindow.has(x) || !asOf);
+          const { supersededBy, ...rest } = d;
+          const replaced = supersededBy && inWindow.has(supersededBy) ? supersededBy : undefined;
+          const status = d.status === "superseded" && !replaced ? "accepted" : d.status;
+          return { ...rest, status, ...(replaced ? { supersededBy: replaced } : {}), ...(was.length ? { supersedes: was } : {}) };
+        }),
+        total: picked.length,
+        scopes: [...scopes].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+      };
+    }),
     route("POST", "/api/v1/decisions", "write", { tag: "Decisions", summary: "Record a decision", body: { statement: "*string", rationale: "string", scope: "string[]", evidence: "string[]", decidedAt: "string", deciders: "string[]", alternatives: "string[]", supersedes: "string[]", author: "string" } }, async ({ projectId, keyName, body }) => {
       const b = await body();
-      const r = await ledger.record(projectId, {
+      const r = await need(deps.ledger, "the decision ledger").record(projectId, {
         statement: str(b.statement, "statement")!, author: str(b.author, "author", false) ?? keyName, origin: "human",
         ...(b.rationale ? { rationale: str(b.rationale, "rationale")! } : {}), scope: strs(b.scope), evidence: strs(b.evidence),
         ...(b.decidedAt ? { decidedAt: str(b.decidedAt, "decidedAt")! } : {}), deciders: strs(b.deciders), alternatives: strs(b.alternatives), supersedes: strs(b.supersedes),

@@ -384,6 +384,9 @@ importers:
       '@kg/config':
         specifier: workspace:*
         version: link:../config
+      '@kg/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@kg/core':
         specifier: workspace:*
         version: link:../core

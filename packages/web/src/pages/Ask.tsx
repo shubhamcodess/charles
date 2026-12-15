@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, Play, Search, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, Play, Search, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
@@ -9,6 +9,7 @@ import { ARTIFACT_KIND_LIST, artifactKindLabel } from "../lib/jobs";
 import { askFilterFrom, askFilterParams, citeWhere, clock, FEATURES, highlight, pct, SEARCH_PAGE, SEGMENT_STATUS, VERIFICATION, type AskFilter } from "../lib/evidence";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
+import { AiMark } from "../ui/AiMark";
 
 type Mark = "up" | "down";
 
@@ -50,7 +51,7 @@ export function AskPage() {
         </div>
         <div className="askRow">
           <label className="searchBox askBox">
-            {f.mode === "ask" ? <Sparkles className="i" aria-hidden /> : <Search className="i" aria-hidden />}
+            {f.mode === "ask" ? <AiMark /> : <Search className="i" aria-hidden />}
             <input
               className="input"
               autoFocus={!f.q}
@@ -87,7 +88,7 @@ export function AskPage() {
 
       {!f.q ? (
         <div className="tile">
-          <Empty icon={<Sparkles className="i" />} title="Ask what the project knows">
+          <Empty icon={<AiMark />} title="Ask what the project knows">
             Ask in a sentence and you get the passages that answer it, each with where it sits and why it ranks. Search finds passages by their words, with the kind and source you pick.
           </Empty>
         </div>

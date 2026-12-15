@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { Admin } from "@kg/admin";
 import { SecretBox } from "@kg/config";
 import { newId, type Job } from "@kg/core";
-import { buildEstate, loadCorpus } from "@kg/eval";
+import { buildEstate, loadCorpus, seedDecisionChains } from "@kg/eval";
+import { loadPacks } from "@kg/connectors";
 import { createHttpApi } from "@kg/http-api";
 import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker } from "@kg/inference";
 import { Ledger, Verifier } from "@kg/ledger";
@@ -30,6 +31,12 @@ const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), de
 
 // The shop estate, in a project of the "Acme" organization.
 const { estate } = await loadCorpus(join(here, "../../../eval/corpora/synthetic"));
+// With a few of the evaluation's decision chains: one fact about one class that changed two to four
+// times across pages and commits, so the decisions page has versions to show.
+const chains = seedDecisionChains(8, []);
+const chainDocs = chains.estate.documents.filter((d) => d.source === "wiki" || d.source === "git");
+estate.documents.push(...chainDocs);
+estate.symbols.push(...chains.estate.symbols.filter((s) => chainDocs.some((d) => d.title.startsWith(s.name))));
 await buildEstate(store, embedder, estate, "prj_shop");
 await store.upsertOrganization({ id: "eval-org", name: "Acme", createdAt: new Date().toISOString() });
 await store.upsertProject({ id: "prj_shop", organizationId: "eval-org", name: "Shop", description: "Orders, payments and inventory: the wiki, Jira, the repository, its pull requests and meeting notes.", createdAt: new Date().toISOString() });
@@ -86,8 +93,17 @@ const dataDir = await mkdtemp(join(tmpdir(), "kg-demo-"));
 // A recording and a picture in the meeting notes, so their citations can be played and shown.
 const notes = sources.find((s) => s.kind === "folder");
 if (notes) await seedDemoMedia(store, embedder, dataDir, notes);
+// Decisions recorded by people and confirmed in the channel, one replacing another.
+const packs = await loadPacks(join(here, "../../../packs"));
+const ledger = new Ledger(store, embedder, { hints: packs.decisionHints() });
+const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+const retries = await ledger.record("prj_shop", { statement: "The outbox relay retries a failed send three times, one minute apart.", rationale: "Most broker errors clear within a minute.", scope: ["OutboxRelay", "notifications"], decidedAt: daysAgo(95), deciders: ["Priya", "Raj"], author: "priya", origin: "human" });
+await ledger.record("prj_shop", { statement: "The outbox relay backs off for up to an hour instead of retrying three times.", rationale: "Retries during the broker outage on Dec 2 flooded the payments queue.", scope: ["OutboxRelay", "notifications"], decidedAt: daysAgo(9), deciders: ["Priya"], alternatives: ["Keep three retries and add a dead-letter queue", "Drop failed sends after one retry"], supersedes: [retries.decision.id], author: "priya", origin: "human" });
+await ledger.record("prj_shop", { statement: "Refunds over 500 euros need a second approver from finance.", rationale: "Audit finding from the Q3 review.", scope: ["RefundService", "payments"], decidedAt: daysAgo(40), deciders: ["Meera"], author: "meera", origin: "human" });
+await ledger.record("prj_shop", { statement: "Stock is held for 15 minutes while a cart checks out.", scope: ["InventoryService"], decidedAt: daysAgo(62), deciders: ["Ankit", "Raj"], author: "ankit", origin: "human" });
+await ledger.record("prj_shop", { statement: "Session signing keys rotate every 30 days.", scope: ["identity", "IDN-3"], decidedAt: daysAgo(20), deciders: ["Sara"], status: "proposed", author: "sara", origin: "human" });
 const server = createHttpApi({
-  store, ranker, admin, jobs: runner, ledger: new Ledger(store, embedder), verifier: new Verifier({ store }),
+  store, ranker, admin, jobs: runner, ledger, verifier: new Verifier({ store }),
   uploadsDir: join(dataDir, "uploads"), dataDir, version: "0.1.0-demo",
   operator: { ...(token ? { token } : {}), open: !token, central: false },
   ui: { dir: join(here, "..", "dist") },

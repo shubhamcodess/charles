@@ -13,6 +13,18 @@
       "name": "Sources"
     },
     {
+      "name": "Decisions"
+    },
+    {
+      "name": "Conventions"
+    },
+    {
+      "name": "Channel"
+    },
+    {
+      "name": "Verification"
+    },
+    {
       "name": "Jobs"
     },
     {
@@ -1220,6 +1232,1163 @@
               "schema": {
                 "type": "string",
                 "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decisions": {
+      "get": {
+        "operationId": "getApiV1Decisions",
+        "summary": "Decision timeline for a question or scope",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Decisions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "comma separated"
+          },
+          {
+            "name": "asOf",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postApiV1Decisions",
+        "summary": "Record a decision",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Decisions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "statement": {
+                    "type": "string"
+                  },
+                  "rationale": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "decidedAt": {
+                    "type": "string"
+                  },
+                  "deciders": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "alternatives": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "supersedes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "author": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "statement"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decisions/recorded": {
+      "get": {
+        "operationId": "getApiV1DecisionsRecorded",
+        "summary": "Recorded decisions, newest first, with the scopes they cover",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Decisions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "comma separated"
+          },
+          {
+            "name": "asOf",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
+    "/api/v1/history": {
+      "get": {
+        "operationId": "getApiV1History",
+        "summary": "History of a code symbol, file or name",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Decisions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "symbolKey",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asOf",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
+    "/api/v1/changes": {
+      "get": {
+        "operationId": "getApiV1Changes",
+        "summary": "Change timeline (counts only)",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Decisions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "repo|epic|component"
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "week|month"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
+    "/api/v1/conventions": {
+      "get": {
+        "operationId": "getApiV1Conventions",
+        "summary": "List mined conventions",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Conventions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
+    "/api/v1/conventions/mine": {
+      "post": {
+        "operationId": "postApiV1ConventionsMine",
+        "summary": "Mine conventions again",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Conventions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
+    "/api/v1/conventions/{id}/review": {
+      "post": {
+        "operationId": "postApiV1ConventionsIdReview",
+        "summary": "Confirm or reject a convention (people only)",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Conventions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verdict": {
+                    "type": "string",
+                    "description": "confirm|reject"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "author": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "verdict"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/links": {
+      "post": {
+        "operationId": "postApiV1Links",
+        "summary": "Record a link a person made",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Decisions"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "author": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channel/files": {
+      "post": {
+        "operationId": "postApiV1ChannelFiles",
+        "summary": "Upload a file for a channel post",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Channel"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "the file": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channel/posts": {
+      "post": {
+        "operationId": "postApiV1ChannelPosts",
+        "summary": "Post to the interview channel",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Channel"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "links": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "names from the upload route"
+                  },
+                  "audio": {
+                    "type": "string",
+                    "description": "a name from the upload route"
+                  },
+                  "decision": {
+                    "type": "boolean"
+                  },
+                  "scope": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "author": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channel/questions": {
+      "get": {
+        "operationId": "getApiV1ChannelQuestions",
+        "summary": "Open questions for people",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Channel"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
+    "/api/v1/channel/questions/{id}/answer": {
+      "post": {
+        "operationId": "postApiV1ChannelQuestionsIdAnswer",
+        "summary": "Answer an open question",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Channel"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "author": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/verify": {
+      "post": {
+        "operationId": "postApiV1Verify",
+        "summary": "Check a segment or claim against the code",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Verification"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "seg_... or clm_..."
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/verdicts": {
+      "post": {
+        "operationId": "postApiV1Verdicts",
+        "summary": "Record a verdict on a segment or claim",
+        "description": "A project key with write scope, or the operator naming the project.",
+        "tags": [
+          "Verification"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "verdict": {
+                    "type": "string",
+                    "description": "supported|contradicted|insufficient"
+                  },
+                  "by": {
+                    "type": "string",
+                    "description": "human|agent"
+                  },
+                  "evidence": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "verdict"
+                ]
               }
             }
           }

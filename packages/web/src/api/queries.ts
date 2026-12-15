@@ -320,3 +320,84 @@ export const useMediaLink = (projectId: string | undefined, id: string | undefin
     retry: false,
     queryFn: () => unwrap<MediaLink>(api.POST("/api/v1/blobs/{id}/link", { params: { ...projectHeader(projectId!), path: { id: id! } } } as never)),
   });
+
+// ---- Decisions and history (6h) ----
+
+export interface DecisionTimelineEntry {
+  at: string;
+  type: "passage" | "recorded";
+  id: string;
+  artifactId?: string;
+  kind: string;
+  title: string;
+  citation?: string;
+  url?: string;
+  text: string;
+  authority: number;
+  authors: string[];
+  decisionWording: boolean;
+  replacedAt?: string;
+  status?: string;
+  supersededBy?: string;
+  supersedes?: string[];
+  relevance: number;
+}
+export interface DecisionTimeline { query: string; entries: DecisionTimelineEntry[] }
+export interface RecordedDecision {
+  id: string;
+  statement: string;
+  rationale?: string;
+  scope: string[];
+  status: "accepted" | "proposed" | "superseded" | "rejected" | string;
+  decidedAt: string;
+  deciders: string[];
+  alternatives?: string[];
+  origin: string;
+  evidence: string[];
+  author?: string;
+  supersededBy?: string;
+  supersedes?: string[];
+}
+export interface RecordedList { items: RecordedDecision[]; total: number; scopes: Array<{ name: string; count: number }> }
+export interface HistoryEntry { at: string; type: "artifact" | "decision"; id: string; kind: string; title: string; url?: string; status?: string; via: string[] }
+export interface HistoryTimeline { targets: string[]; entries: HistoryEntry[]; truncated: boolean }
+export interface ChangeCounts { commits: number; prsOpened: number; prsMerged: number; ticketsCreated: number; ticketsResolved: number }
+export interface ChangeGroup { key: string; total: ChangeCounts; buckets: Array<ChangeCounts & { start: string }>; recent: Array<{ at: string; kind: string; artifactId: string; title: string; url?: string }> }
+export interface ChangeTimelineData { by: string; bucket: string; from: string; to: string; groups: ChangeGroup[]; others?: ChangeCounts & { groups: number } }
+
+const q = (o: Record<string, string | number | undefined>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== "")) as Record<string, string>;
+
+export const useRecordedDecisions = (projectId: string | undefined, f: { scope?: string; asOf?: string }) =>
+  useQuery({
+    queryKey: ["decisions", "recorded", projectId, f],
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<RecordedList>(api.GET("/api/v1/decisions/recorded", { params: { ...projectHeader(projectId!), query: q({ scope: f.scope, asOf: f.asOf }) } } as never)),
+  });
+
+export const useDecisionTimeline = (projectId: string | undefined, f: { query?: string; scope?: string; asOf?: string }) =>
+  useQuery({
+    queryKey: ["decisions", "timeline", projectId, f],
+    enabled: !!projectId && !!(f.query?.trim() || f.scope),
+    staleTime: 30_000,
+    retry: false,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<DecisionTimeline>(api.GET("/api/v1/decisions", { params: { ...projectHeader(projectId!), query: q({ query: f.query?.trim(), scope: f.scope, asOf: f.asOf, limit: 30 }) } } as never)),
+  });
+
+export const useHistory = (projectId: string | undefined, f: { name?: string; asOf?: string }) =>
+  useQuery({
+    queryKey: ["history", projectId, f],
+    enabled: !!projectId && !!f.name?.trim(),
+    retry: false,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<HistoryTimeline>(api.GET("/api/v1/history", { params: { ...projectHeader(projectId!), query: q({ name: f.name?.trim(), asOf: f.asOf, limit: 60 }) } } as never)),
+  });
+
+export const useChanges = (projectId: string | undefined, f: { by: string; bucket: string }) =>
+  useQuery({
+    queryKey: ["changes", projectId, f],
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+    queryFn: () => unwrap<ChangeTimelineData>(api.GET("/api/v1/changes", { params: { ...projectHeader(projectId!), query: q({ by: f.by, bucket: f.bucket, limit: 12 }) } } as never)),
+  });

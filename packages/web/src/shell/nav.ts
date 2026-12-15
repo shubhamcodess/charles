@@ -34,7 +34,7 @@ export const NAV: NavGroup[] = [
     label: "Knowledge",
     items: [
       { page: "ask", label: "Ask and search", icon: Search, scope: "project", summary: "Ask a question or search, and get ranked, cited evidence that opens at the cited place." },
-      { page: "decisions", label: "Decisions", icon: Scale, scope: "project", part: "6h", summary: "Decisions over time, every version dated, and the history of a topic as of any date." },
+      { page: "decisions", label: "Decisions", icon: Scale, scope: "project", summary: "Decisions over time, every version dated, the history of anything by name, and how much changed when." },
       { page: "channel", label: "Interview", icon: MessagesSquare, scope: "project", part: "6i", summary: "Tell the project what you know: post notes, files and voice notes, and answer its questions." },
       { page: "verification", label: "Verification", icon: CheckCheck, scope: "project", part: "6j", summary: "Claims checked against the code, what drifted or was contradicted, and helpful marks." },
       { page: "code", label: "Code view", icon: Code2, scope: "project", part: "6k", summary: "Everything known about a piece of code, linked to its node in the code graph." },

@@ -327,3 +327,50 @@ describe("repository pickers", () => {
     expect(pickRepo("git", { branch: "develop", maxCommits: "500" }, r("acme", "shop-api"))).toEqual({ url: "https://github.com/acme/shop-api.git", repo: "shop-api", branch: "", maxCommits: "500" });
   });
 });
+
+describe("decisions page", () => {
+  const entry = (o: Record<string, unknown>) => ({ at: "2026-10-01T00:00:00.000Z", type: "passage", id: "seg_a", kind: "page", title: "t", text: "x", authority: 1, authors: [], decisionWording: true, relevance: 1, ...o }) as never;
+
+  it("reads and writes the page's address, dropping what is the default", async () => {
+    const { decisionsFilterFrom, decisionsFilterParams } = await import("../src/lib/decisions");
+    const f = decisionsFilterFrom(new URLSearchParams("tab=changes&by=epic&bucket=month&asOf=2026-10-15&q=%20retries%20"));
+    expect(f).toMatchObject({ tab: "changes", by: "epic", bucket: "month", asOf: "2026-10-15", q: " retries " });
+    expect(decisionsFilterParams(f)).toEqual({ tab: "changes", by: "epic", bucket: "month", asOf: "2026-10-15", q: "retries" });
+    expect(decisionsFilterFrom(new URLSearchParams("tab=nope&by=team&asOf=yesterday"))).toMatchObject({ tab: "decisions", by: "repo", bucket: "week" });
+    expect(decisionsFilterFrom(new URLSearchParams("asOf=yesterday")).asOf).toBeUndefined();
+  });
+
+  it("counts a passage as replaced only once the date has passed its replacement", async () => {
+    const { replacedBy, asOfInstant } = await import("../src/lib/decisions");
+    const e = entry({ replacedAt: "2026-11-02T09:00:00.000Z" });
+    expect(replacedBy(e)).toBe("2026-11-02T09:00:00.000Z");
+    expect(replacedBy(e, "2026-11-01")).toBeUndefined();
+    expect(replacedBy(e, "2026-11-02")).toBe("2026-11-02T09:00:00.000Z");
+    expect(replacedBy(entry({ type: "recorded", status: "superseded", supersededBy: "dec_b" }))).toBe("replaced");
+    expect(replacedBy(entry({ type: "recorded", status: "accepted" }))).toBeUndefined();
+    expect(asOfInstant("2026-11-02")).toBe("2026-11-02T23:59:59.999Z");
+    expect(asOfInstant()).toBeUndefined();
+  });
+
+  it("shows a recorded decision as it stood on the chosen day", async () => {
+    const { asOfEntry, replacedBy } = await import("../src/lib/decisions");
+    const e = entry({ type: "recorded", id: "dec_a", status: "superseded", supersededBy: "dec_b" });
+    const then = asOfEntry(e, new Map([["dec_a", { status: "accepted" }]]));
+    expect(then.status).toBe("accepted");
+    expect(replacedBy(then, "2026-11-01")).toBeUndefined();
+    expect(asOfEntry(e, new Map())).toBe(e);
+    const passage = entry({ id: "dec_a" });
+    expect(asOfEntry(passage, new Map([["dec_a", { status: "accepted" }]]))).toBe(passage);
+  });
+
+  it("splits names, labels decisions and scales change bars against the busiest bucket", async () => {
+    const { splitNames, decisionLabel, barHeights, decisionStatus } = await import("../src/lib/decisions");
+    expect(splitNames(" OutboxRelay, payments\nOutboxRelay,, ")).toEqual(["OutboxRelay", "payments"]);
+    expect(decisionLabel({ statement: "The relay   backs off for an hour." } as never, 18)).toBe("The relay backs o…");
+    const c = (commits: number) => ({ commits, prsOpened: 0, prsMerged: 0, ticketsCreated: 0, ticketsResolved: 0 });
+    expect(barHeights([[c(2), c(4)], [c(1)]])).toEqual([[0.5, 1], [0.25]]);
+    expect(barHeights([[c(0)]])).toEqual([[0]]);
+    expect(decisionStatus("superseded").label).toBe("Replaced");
+    expect(decisionStatus("accepted").tone).toBe("ok");
+  });
+});
