@@ -1,4 +1,4 @@
-import { canSee, type Artifact, type ArtifactKind, type Segment, type Viewer } from "@kg/core";
+import { FOREVER, canSee, type Artifact, type ArtifactKind, type Segment, type Viewer } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
 import type { Channel } from "@kg/ledger";
 
@@ -57,8 +57,10 @@ function summariseCursor(c: string): string {
 }
 
 export interface ReadArtifactResult {
-  artifact: Pick<Artifact, "id" | "kind" | "title" | "url" | "repo" | "updatedAt" | "status" | "authority" | "version">;
-  segments: Array<Pick<Segment, "id" | "ordinal" | "text" | "locator" | "status" | "verification" | "validFrom" | "tokenCount">>;
+  /** `media`: a picture or recording sits behind the artifact (served by the blob routes). */
+  artifact: Pick<Artifact, "id" | "kind" | "title" | "url" | "repo" | "updatedAt" | "status" | "authority" | "version"> & { media: boolean };
+  /** `validTo` only on a passage a later version replaced; `media`: a keyframe or picture of its own. */
+  segments: Array<Pick<Segment, "id" | "ordinal" | "text" | "locator" | "status" | "verification" | "validFrom" | "tokenCount" | "modality"> & { validTo?: string; media: boolean }>;
   total: number;
   offset: number;
   nextOffset?: number;
@@ -101,8 +103,11 @@ export async function readArtifact(store: KnowledgeStore, projectId: string, inp
   }
   const next = offset + page.length;
   return {
-    artifact: { id: a.id, kind: a.kind, title: a.title, url: a.url, repo: a.repo, updatedAt: a.updatedAt, status: a.status, authority: a.authority, version: a.version },
-    segments: page.map((s) => ({ id: s.id, ordinal: s.ordinal, text: s.text, locator: s.locator, status: s.status, verification: s.verification, validFrom: s.validFrom, tokenCount: s.tokenCount })),
+    artifact: { id: a.id, kind: a.kind, title: a.title, url: a.url, repo: a.repo, updatedAt: a.updatedAt, status: a.status, authority: a.authority, version: a.version, media: !!a.blob },
+    segments: page.map((s) => ({
+      id: s.id, ordinal: s.ordinal, text: s.text, locator: s.locator, status: s.status, verification: s.verification, validFrom: s.validFrom, tokenCount: s.tokenCount,
+      modality: s.modality, media: !!s.blob, ...(s.validTo !== FOREVER ? { validTo: s.validTo } : {}),
+    })),
     total: segs.length,
     offset,
     ...(next < segs.length ? { nextOffset: next } : {}),

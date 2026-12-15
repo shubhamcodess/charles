@@ -104,7 +104,7 @@ const ARTIFACT_KIND_WORDS: Record<string, [string, string]> = {
   diagram: ["Diagram", "Diagrams"],
   image: ["Picture", "Pictures"],
   video: ["Recording", "Recordings"],
-  audio: ["Audio", "Audio"],
+  audio: ["Audio recording", "Audio recordings"],
   note: ["Note", "Notes"],
   message: ["Message", "Messages"],
   "decision-record": ["Decision", "Decisions"],

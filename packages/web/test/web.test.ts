@@ -16,6 +16,7 @@ import {
   ARTIFACT_KIND_LIST, HEAVY_JOB_KINDS, JOB_KINDS, artifactKindLabel, bars, canCancel, canRetry, jobDuration, jobFilterFrom, jobFilterParams,
   jobQuery, jobSubject, jobTitle, modalityLabel, priorityLabel, rangeText, safeHttpUrl, waitingText,
 } from "../src/lib/jobs.js";
+import { askBody, askFilterFrom, askFilterParams, boxStyle, citeWhere, clock, FEATURES, highlight, queryWords, wordDiff } from "../src/lib/evidence.js";
 import { navFor } from "../src/shell/nav.js";
 import { projectPath, scopeFromPath } from "../src/shell/useScope.js";
 import { currentOpenApi } from "../scripts/openapi-source.js";
@@ -219,5 +220,60 @@ describe("jobs and items (6f)", () => {
     expect(safeHttpUrl("https://acme.atlassian.net/wiki/x")).toBe("https://acme.atlassian.net/wiki/x");
     expect(safeHttpUrl("javascript:alert(1)")).toBeUndefined();
     expect(safeHttpUrl("not a url")).toBeUndefined();
+  });
+});
+
+describe("ask, search and the reader (6g)", () => {
+  it("keeps the filter in the address and drops bad values", () => {
+    const f = askFilterFrom(new URLSearchParams("q=outbox&mode=search&kind=page,Bad Kind,issue&source=src_1&asOf=2026-11-30&history=1&offset=20"));
+    expect(f).toEqual({ q: "outbox", mode: "search", kinds: ["page", "issue"], source: "src_1", asOf: "2026-11-30", history: true, offset: 20 });
+    expect(askFilterParams(f)).toEqual({ q: "outbox", mode: "search", kind: "page,issue", source: "src_1", asOf: "2026-11-30", history: "1", offset: "20" });
+    expect(askFilterFrom(new URLSearchParams("asOf=next tuesday&offset=-4")).asOf).toBeUndefined();
+    // Ask is the default mode, and kinds and paging belong to search only.
+    const a = askFilterFrom(new URLSearchParams("q=why&kind=page&offset=10"));
+    expect(askFilterParams(a)).toEqual({ q: "why" });
+  });
+
+  it("sends ask the sources, date and history, and search its kinds and page too", () => {
+    const f = askFilterFrom(new URLSearchParams("q= refunds &source=src_1&asOf=2026-11-30&history=1&kind=page"));
+    expect(askBody(f)).toEqual({ question: "refunds", sourceIds: ["src_1"], asOf: "2026-11-30T23:59:59.999Z", history: true });
+    expect(askBody({ ...f, mode: "search", offset: 10 })).toEqual({ query: "refunds", sourceIds: ["src_1"], asOf: "2026-11-30T23:59:59.999Z", history: true, kinds: ["page"], limit: 10, offset: 10 });
+  });
+
+  it("says where a passage sits", () => {
+    expect(clock(75)).toBe("1:15");
+    expect(clock(3725)).toBe("1:02:05");
+    expect(citeWhere({ headingPath: ["Runbook", "Refunds", "Over 500"], lineStart: 4, lineEnd: 9 }, "Runbook")).toBe("Refunds › Over 500 · lines 4–9");
+    expect(citeWhere({ timeStart: 75, timeEnd: 125 })).toBe("1:15–2:05");
+    expect(citeWhere({ page: 3, box: [1, 2, 3, 4] })).toBe("page 3 · a region of the picture");
+    expect(citeWhere(undefined)).toBe("");
+  });
+
+  it("marks the words of the query, not common ones", () => {
+    expect(queryWords("What does the outbox relay do?")).toEqual(["outbox", "relay"]);
+    const parts = highlight("The relay reads the Outbox and relays events.", "outbox relay");
+    expect(parts.filter((p) => p.hit).map((p) => p.t)).toEqual(["relay", "Outbox", "relays"]);
+    expect(parts.map((p) => p.t).join("")).toBe("The relay reads the Outbox and relays events.");
+    expect(highlight("a (b) c", "(b")).toEqual([{ t: "a (b) c", hit: false }]);
+  });
+
+  it("names every part of the score the ranker gives", () => {
+    expect(FEATURES.map((f) => f.key).sort()).toEqual(["authority", "freshness", "fusion", "popularity", "proximity", "rerank", "status", "verified"]);
+  });
+
+  it("draws a picture region in percentages, inside the picture", () => {
+    expect(boxStyle([620, 360, 290, 120], 960, 540)).toEqual({ left: "64.58%", top: "66.67%", width: "30.21%", height: "22.22%" });
+    expect(boxStyle([900, 500, 400, 400], 1000, 1000)).toEqual({ left: "90%", top: "50%", width: "10%", height: "40%" });
+    expect(boxStyle(undefined, 10, 10)).toBeUndefined();
+    expect(boxStyle([1, 1, 1, 1], 0, 10)).toBeUndefined();
+  });
+
+  it("shows what changed between two versions, word by word", () => {
+    const d = wordDiff("Refunds over 500 euros need one approver.", "Refunds over 500 euros need a second approver.");
+    expect(d.filter((p) => p.op === "del").map((p) => p.t.trim())).toEqual(["one"]);
+    expect(d.filter((p) => p.op === "add").map((p) => p.t.trim())).toEqual(["a second"]);
+    expect(d.filter((p) => p.op !== "add").map((p) => p.t).join("")).toBe("Refunds over 500 euros need one approver.");
+    expect(d.filter((p) => p.op !== "del").map((p) => p.t).join("")).toBe("Refunds over 500 euros need a second approver.");
+    expect(wordDiff("a b", "c d", 1)).toEqual([{ t: "a b", op: "del" }, { t: "c d", op: "add" }]);
   });
 });

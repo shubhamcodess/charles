@@ -74,7 +74,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Search segments
+         * Search segments, paged
          * @description A project key with read scope, or the operator naming the project.
          */
         post: operations["postApiV1Search"];
@@ -1040,10 +1040,17 @@ export interface operations {
                     question: string;
                     /** @description code-graph node ids or symbol keys */
                     anchors?: string[];
-                    /** @description ISO date (valid time) */
+                    /** @description artifact kinds */
+                    kinds?: string[];
+                    /** @description source ids */
+                    sourceIds?: string[];
+                    /** @description repositories */
+                    repos?: string[];
+                    /** @description ISO date: what was true then (valid time) */
                     asOf?: string;
-                    limit?: number;
+                    /** @description keep superseded content */
                     history?: boolean;
+                    budgetTokens?: number;
                 };
             };
         };
@@ -1094,9 +1101,19 @@ export interface operations {
             content: {
                 "application/json": {
                     query: string;
+                    /** @description artifact kinds */
+                    kinds?: string[];
+                    /** @description source ids */
+                    sourceIds?: string[];
+                    /** @description repositories */
+                    repos?: string[];
+                    /** @description ISO date: what was true then (valid time) */
+                    asOf?: string;
+                    /** @description keep superseded content */
+                    history?: boolean;
+                    /** @description default 10, max 50 */
                     limit?: number;
                     offset?: number;
-                    kinds?: string[];
                 };
             };
         };
@@ -1191,7 +1208,7 @@ export interface operations {
             query?: {
                 /** @description source id */
                 source?: string;
-                /** @description comma separated artifact kinds */
+                /** @description comma separated artifact kinds (page, issue, ...) */
                 kind?: string;
                 /** @description words the title holds */
                 q?: string;

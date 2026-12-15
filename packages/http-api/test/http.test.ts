@@ -111,10 +111,22 @@ describe("HTTP API", () => {
     expect(ask.json.items[0].title).toBe("Refund runbook");
     const art = await call("GET", `/api/v1/artifacts/${ask.json.items[0].artifactId}`, readKey);
     expect(art.json.segments[0].text).toContain("second approver");
+    expect(art.json.artifact.media).toBe(false);
+    expect(art.json.segments[0]).toMatchObject({ modality: "text", media: false });
+    expect(art.json.segments[0].validTo).toBeUndefined();
+    // Only the documented filters reach the ranker, checked.
+    expect((await call("POST", "/api/v1/search", readKey, { query: "refunds", kinds: ["Not a kind"] })).status).toBe(400);
+    expect((await call("POST", "/api/v1/ask", readKey, { question: "refunds", asOf: "last week" })).status).toBe(400);
+    expect((await call("POST", "/api/v1/ask", readKey, { question: "refunds", history: "yes" })).status).toBe(400);
+    const scoped = await call("POST", "/api/v1/search", readKey, { query: "approver refunds", sourceIds: [added.json.id], limit: 5 });
+    expect(scoped.json.items.length).toBeGreaterThan(0);
+    expect((await call("POST", "/api/v1/search", readKey, { query: "approver refunds", sourceIds: ["src_none"] })).json.items).toHaveLength(0);
     // Another project's key sees none of it.
     expect((await call("GET", `/api/v1/artifacts/${ask.json.items[0].artifactId}`, otherKey)).status).toBe(404);
     expect((await call("POST", `/api/v1/sources/${added.json.id}/sync`, otherKey)).status).toBe(404);
     expect((await call("POST", "/api/v1/feedback", readKey, { queryId: ask.json.queryId, helpful: [] })).status).toBe(401);
+    // Another project's key cannot mark this project's query.
+    expect((await call("POST", "/api/v1/feedback", otherKey, { queryId: ask.json.queryId, helpful: [ask.json.items[0].segmentId] })).status).toBe(404);
     expect((await call("POST", "/api/v1/feedback", adminKey, { queryId: ask.json.queryId, helpful: [ask.json.items[0].segmentId] })).status).toBe(200);
   });
 

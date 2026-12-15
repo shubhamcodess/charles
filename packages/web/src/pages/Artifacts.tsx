@@ -51,6 +51,7 @@ export function ArtifactsPage() {
           <div className="row tight jobFilters">
             <select className="input sm" aria-label="Kind" value={kind ?? ""} onChange={(e) => set({ kind: e.target.value || undefined, offset: undefined })}>
               <option value="">Every kind</option>
+              {kind && !(ARTIFACT_KIND_LIST as readonly string[]).includes(kind) && <option value={kind}>{artifactKindLabel(kind, true)}</option>}
               {ARTIFACT_KIND_LIST.map((k) => <option key={k} value={k}>{artifactKindLabel(k, true)}</option>)}
             </select>
             <select className="input sm" aria-label="Source" value={source ?? ""} onChange={(e) => set({ source: e.target.value || undefined, offset: undefined })}>
@@ -79,7 +80,7 @@ export function ArtifactsPage() {
                   return (
                     <tr key={a.id}>
                       <td>
-                        <b>{a.title}</b>
+                        <button className="titleBtn" onClick={() => navigate(`${base}/artifacts/${encodeURIComponent(a.id)}`)}>{a.title}<ChevronRight className="i" aria-hidden /></button>
                         <small>{a.repo ? `${a.repo} · ` : ""}version {a.version}{a.status !== "live" ? ` · ${a.status}` : ""}</small>
                       </td>
                       <td className="hideSm">{artifactKindLabel(a.kind)}</td>

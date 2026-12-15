@@ -6,6 +6,7 @@ import { ARTIFACT_KINDS, InputError, NotFoundError, canSee, type AccessRoute, ty
 import { ingestStatus, knowledgeOverview, readArtifact } from "@kg/mcp-server";
 import { PRIORITY } from "@kg/pipeline";
 import { VisibilityCheck, changeTimeline, history, recordLink, reviewConvention, type ChangeBucketSize, type ChangeGrouping } from "@kg/ledger";
+import type { RankFilters } from "@kg/ranking";
 import { HttpError, page, paging, route, str, strs, type Route } from "./router.js";
 import type { HttpApiDeps } from "./server.js";
 
@@ -21,6 +22,33 @@ export async function ownSource(deps: HttpApiDeps, projectId: string, sourceId: 
   return s;
 }
 
+/** The filters ask and search take, documented once. */
+const FILTER_DOC = {
+  kinds: "string[], artifact kinds",
+  sourceIds: "string[], source ids",
+  repos: "string[], repositories",
+  asOf: "string, ISO date: what was true then (valid time)",
+  history: "boolean, keep superseded content",
+};
+
+/** Only the documented filters reach the ranker; the viewer always comes from the key. */
+function rankFilters(b: Record<string, unknown>): RankFilters {
+  const kinds = strs(b.kinds);
+  for (const k of kinds) if (!/^[a-z][a-z0-9-]{0,39}$/.test(k)) throw new HttpError(400, "kinds must be lowercase names such as page or issue");
+  const asOf = str(b.asOf, "asOf", false);
+  if (asOf !== undefined && Number.isNaN(Date.parse(asOf))) throw new HttpError(400, "asOf must be an ISO date");
+  if (b.history !== undefined && typeof b.history !== "boolean") throw new HttpError(400, "history must be true or false");
+  const sourceIds = strs(b.sourceIds);
+  const repos = strs(b.repos);
+  return {
+    ...(kinds.length ? { kinds: kinds as ArtifactKind[] } : {}),
+    ...(sourceIds.length ? { sourceIds } : {}),
+    ...(repos.length ? { repos } : {}),
+    ...(asOf ? { asOf: new Date(asOf).toISOString() } : {}),
+    ...(b.history === true ? { history: true } : {}),
+  };
+}
+
 /** Content, sources and uploads: every route is scoped to the caller's project. */
 export function contentRoutes(deps: HttpApiDeps): Route[] {
   const { store, ranker, admin, jobs } = deps;
@@ -29,13 +57,17 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
     route("GET", "/api/v1/overview", "read", { tag: "Knowledge", summary: "What the project knows: sources, counts, recent decisions and open questions" }, async ({ projectId, viewer }) => knowledgeOverview(store, projectId, deps.channel, viewer)),
     route("GET", "/api/v1/status", "read", { tag: "Sources", summary: "Ingestion status per source" }, async ({ projectId }) => ingestStatus(store, projectId)),
     // The viewer always comes from the key, never from the request body.
-    route("POST", "/api/v1/ask", "read", { tag: "Knowledge", summary: "Ranked, cited evidence for a question", body: { question: "*string", anchors: "string[], code-graph node ids or symbol keys", asOf: "string, ISO date (valid time)", limit: "number", history: "boolean" } }, async ({ projectId, body, viewer }) => {
+    route("POST", "/api/v1/ask", "read", { tag: "Knowledge", summary: "Ranked, cited evidence for a question", body: { question: "*string", anchors: "string[], code-graph node ids or symbol keys", ...FILTER_DOC, budgetTokens: "number" } }, async ({ projectId, body, viewer }) => {
       const b = await body();
-      return ranker.ask(projectId, { ...(b as object), question: str(b.question, "question")!, viewer });
+      const budget = typeof b.budgetTokens === "number" && Number.isFinite(b.budgetTokens) && b.budgetTokens > 0 ? { budgetTokens: Math.min(Math.floor(b.budgetTokens), 32_000) } : {};
+      return ranker.ask(projectId, { ...rankFilters(b), ...budget, ...(strs(b.anchors).length ? { anchors: strs(b.anchors) } : {}), question: str(b.question, "question")!, viewer });
     }),
-    route("POST", "/api/v1/search", "read", { tag: "Knowledge", summary: "Search segments", body: { query: "*string", limit: "number", offset: "number", kinds: "string[]" } }, async ({ projectId, body, viewer }) => {
+    route("POST", "/api/v1/search", "read", { tag: "Knowledge", summary: "Search segments, paged", body: { query: "*string", ...FILTER_DOC, limit: "number (default 10, max 50)", offset: "number" } }, async ({ projectId, body, viewer }) => {
       const b = await body();
-      return ranker.search(projectId, str(b.query, "query")!, { ...(b as object), viewer });
+      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined);
+      const limit = n(b.limit) === undefined ? undefined : Math.min(n(b.limit)!, 50);
+      const offset = n(b.offset);
+      return ranker.search(projectId, str(b.query, "query")!, { ...rankFilters(b), ...(limit ? { limit } : {}), ...(offset !== undefined ? { offset } : {}), viewer });
     }),
     route("POST", "/api/v1/context-for-code", "read", { tag: "Knowledge", summary: "Evidence about a code symbol", body: { nodeId: "string", symbolKey: "string", repo: "string", path: "string" } }, async ({ projectId, body, viewer }) => {
       const b = await body();
@@ -46,10 +78,11 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
       "GET",
       "/api/v1/artifacts",
       "read",
-      { tag: "Knowledge", summary: "Artifacts the caller may read, newest first, paged; by source and kind", query: { source: "string, source id", kind: "string, comma separated artifact kinds", q: "string, words the title holds", limit: "number (default 50, max 200)", offset: "number" } },
+      { tag: "Knowledge", summary: "Artifacts the caller may read, newest first, paged; by source and kind", query: { source: "string, source id", kind: "string, comma separated artifact kinds (page, issue, ...)", q: "string, words the title holds", limit: "number (default 50, max 200)", offset: "number" } },
       async ({ projectId, query, viewer }) => {
         const kinds = strs(query.get("kind"));
-        for (const k of kinds) if (!(ARTIFACT_KINDS as readonly string[]).includes(k)) throw new HttpError(400, `kind must be among ${ARTIFACT_KINDS.join(", ")}`);
+        // A kind is a lowercase name; one no artifact has matches nothing (connectors and imports can add kinds).
+        for (const k of kinds) if (!/^[a-z][a-z0-9-]{0,39}$/.test(k)) throw new HttpError(400, `kind must be a lowercase name such as ${ARTIFACT_KINDS.slice(0, 3).join(", ")}`);
         const source = query.get("source") ?? undefined;
         const words = (query.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
         // Filtered by what the viewer may read before paging, so the total counts only those.
@@ -74,10 +107,13 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
       if (!r) throw new HttpError(404, `no artifact ${params.id}`);
       return r;
     }),
-    route("POST", "/api/v1/feedback", "write", { tag: "Knowledge", summary: "Mark results of a logged query helpful or unhelpful", body: { queryId: "*string", helpful: "string[], segment ids", unhelpful: "string[], segment ids" } }, async ({ body }) => {
+    route("POST", "/api/v1/feedback", "write", { tag: "Knowledge", summary: "Mark results of a logged query helpful or unhelpful", body: { queryId: "*string", helpful: "string[], segment ids", unhelpful: "string[], segment ids" } }, async ({ projectId, body }) => {
       const b = await body();
       const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-      await store.updateQueryFeedback(str(b.queryId, "queryId")!, arr(b.helpful), arr(b.unhelpful));
+      const queryId = str(b.queryId, "queryId")!;
+      // A key marks only its own project's queries (as the MCP feedback tool does).
+      if (!(await store.listQueryLogs(projectId, 500)).some((l) => l.id === queryId)) throw new HttpError(404, `no recent query ${queryId} in this project`);
+      await store.updateQueryFeedback(queryId, arr(b.helpful), arr(b.unhelpful));
       return { ok: true };
     }),
     route("GET", "/api/v1/sources", "read", { tag: "Sources", summary: "List sources (no cursor, no credential id), with what each holds when the caller may see every count" }, async ({ projectId, viewer }) => {

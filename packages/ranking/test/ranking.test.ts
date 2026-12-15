@@ -119,6 +119,14 @@ describe("ask_context", () => {
     expect(pack.suggestions.length).toBeGreaterThan(0);
   });
 
+  it("keeps the sources asked for when it widens a thin first pass", async () => {
+    const pack = await ranker.ask("p1", { question: "How long does stock reservation hold items before payment capture?", sourceIds: ["jira"] });
+    // The wiki answers this best, but only Jira was asked for, even after the retry.
+    expect(pack.tried.filter((t) => t.startsWith("full-text")).length).toBe(2);
+    expect(pack.items.length).toBeGreaterThan(0);
+    for (const it of pack.items) expect((await store.getArtifact(it.artifactId))?.sourceId).toBe("jira");
+  });
+
   it("asks the relevance gate only about results the reranker did not already pass", async () => {
     const strong = (d: string) => d.includes("reserves stock");
     const reranker = { model: "test/split", rerank: async (_q: string, docs: string[]) => docs.map((d) => (strong(d) ? 0.9 : 0.2)) };
