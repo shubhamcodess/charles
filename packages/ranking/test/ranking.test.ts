@@ -156,6 +156,9 @@ describe("context_for_code", () => {
     expect(kinds).toEqual(new Set(["commit", "issue", "page"]));
     expect(pack.items.find((i) => i.kind === "commit")!.why.join(" ")).toMatch(/changes/);
     expect(pack.items.some((i) => i.title === "Holiday calendar")).toBe(false);
+    // Each item names the code it is linked to, with where it sits, so a reader can open it.
+    const design = pack.items.find((i) => i.kind === "page")!;
+    expect(design.code).toContainEqual({ symbolKey: "orders::method::com.shop.OrderService::placeOrder(Cart)", name: "OrderService.placeOrder", kind: "method", repo: "orders", path: "src/OrderService.java", line: 10, exists: true });
   });
 
   it("resolves a code-graph node id that carries a scan job id", async () => {

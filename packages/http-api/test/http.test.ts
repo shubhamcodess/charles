@@ -12,6 +12,7 @@ import { MemoryStore } from "@kg/store";
 import { packsFrom } from "@kg/connectors";
 import { JobRunner, SyncService } from "@kg/pipeline";
 import { Ranker } from "@kg/ranking";
+import { StaticCodeGraph, codeSymbol, syncCodeRefs } from "@kg/linking";
 import { createHttpApi } from "../src/index.js";
 
 let server: Server;
@@ -149,6 +150,41 @@ describe("HTTP API", () => {
     expect((await call("GET", "/api/v1/verification", readKey)).json).toMatchObject({ state: "drifted", items: [], counts: { drifted: 0 } });
     expect((await call("GET", "/api/v1/verification?state=stale", readKey)).status).toBe(400);
     expect((await call("GET", "/api/v1/verification?state=verified", otherKey)).json.items).toEqual([]);
+  });
+
+  it("shows everything known about a piece of code, and finds code by name (6k)", async () => {
+    await syncCodeRefs(kgStore, shopId, new StaticCodeGraph([
+      codeSymbol({ repo: "payments", kind: "class", fqn: "com.shop.RefundService", name: "RefundService", path: "src/RefundService.java", lineStart: 1, lineEnd: 60, commit: "c1" }),
+      codeSymbol({ repo: "payments", kind: "method", fqn: "com.shop.RefundService", name: "approve", member: "approve", params: "Refund", path: "src/RefundService.java", lineStart: 12, lineEnd: 30, commit: "c1" }),
+    ]));
+    await writeFile(join(docs, "refunds.md"), "# Refund approvals\n\nRefundService.approve asks the payments console for a second approver when the amount is over 500 euros.\n");
+    const src = (await call("GET", "/api/v1/sources", adminKey)).json[0];
+    await call("POST", `/api/v1/sources/${src.id}/sync`, adminKey);
+    await runner.drain();
+    const key = "payments::method::com.shop.RefundService::approve(Refund)";
+    const view = await call("GET", `/api/v1/code?key=${encodeURIComponent(key)}`, readKey);
+    expect(view.status).toBe(200);
+    expect(view.json.target).toEqual({ symbolKey: key, name: "RefundService.approve", kind: "method", repo: "payments", path: "src/RefundService.java", line: 12, exists: true });
+    expect(view.json.related.map((r: { name: string }) => r.name)).toEqual(["RefundService"]);
+    expect(view.json.status).toBe("ok");
+    const item = view.json.items.find((i: { title: string }) => i.title === "Refund approvals");
+    expect(item.code.map((c: { symbolKey: string }) => c.symbolKey)).toContain(key);
+    expect(view.json.symbols).toBeUndefined();
+    // The same by file, and nothing known is said plainly.
+    expect((await call("GET", "/api/v1/code?repo=payments&path=src/RefundService.java", readKey)).json.target.name).toBe("RefundService");
+    expect((await call("GET", "/api/v1/code?key=payments::class::com.shop.Nope", readKey)).json).toMatchObject({ status: "insufficient", related: [] });
+    expect((await call("GET", "/api/v1/code", readKey)).status).toBe(400);
+    expect((await call("GET", `/api/v1/code?key=${encodeURIComponent(key)}&history=maybe`, readKey)).status).toBe(400);
+    expect((await call("POST", "/api/v1/context-for-code", readKey, { symbolKey: 7 })).status).toBe(400);
+    // Another project's key knows nothing of this project's code or documents.
+    expect((await call("GET", `/api/v1/code?key=${encodeURIComponent(key)}`, otherKey)).json.items).toEqual([]);
+    // Finding code by name: the closest names first, filtered by repository and kind.
+    const found = await call("GET", "/api/v1/code/symbols?q=refundservice", readKey);
+    expect(found.json.items.map((r: { name: string }) => r.name)).toEqual(["RefundService", "RefundService.approve"]);
+    expect(found.json.repos).toEqual(["payments"]);
+    expect((await call("GET", "/api/v1/code/symbols?q=approve&kind=method", readKey)).json.total).toBe(1);
+    expect((await call("GET", "/api/v1/code/symbols?kind=widget", readKey)).status).toBe(400);
+    expect((await call("GET", "/api/v1/code/symbols?q=refund", otherKey)).json.items).toEqual([]);
   });
 
   it("takes an export upload and ingests it", async () => {

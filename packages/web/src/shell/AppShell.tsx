@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
+import * as Tooltip from "@radix-ui/react-tooltip";
 import { useSession } from "../api/session";
 import { useStored, useTheme } from "../lib/prefs";
 import { Header } from "./Header";
@@ -41,7 +42,7 @@ export function AppShell({ onSignOut, canSignOut }: { onSignOut: () => void; can
       <div className="main">
         <Header scope={scope} theme={theme} onToggleTheme={toggleTheme} onTogglePanel={togglePanel} onSignOut={onSignOut} canSignOut={canSignOut} />
         <main className="content" id="main">
-          <Outlet />
+          <Tooltip.Provider delayDuration={300}><Outlet /></Tooltip.Provider>
         </main>
       </div>
     </div>

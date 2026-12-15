@@ -414,10 +414,232 @@
                   },
                   "path": {
                     "type": "string"
+                  },
+                  "kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "artifact kinds"
+                  },
+                  "sourceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "source ids"
+                  },
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "repositories"
+                  },
+                  "asOf": {
+                    "type": "string",
+                    "description": "ISO date: what was true then (valid time)"
+                  },
+                  "history": {
+                    "type": "boolean",
+                    "description": "keep superseded content"
+                  },
+                  "budgetTokens": {
+                    "type": "number"
                   }
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/code": {
+      "get": {
+        "operationId": "getApiV1Code",
+        "summary": "Everything known about a piece of code: the symbol, the code around it, and ranked, cited evidence",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Knowledge"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "symbol key"
+          },
+          {
+            "name": "nodeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "code-graph node id"
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "file path in the repository"
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "budgetTokens",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
+    "/api/v1/code/symbols": {
+      "get": {
+        "operationId": "getApiV1CodeSymbols",
+        "summary": "Find code in the latest scan by name, paged",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Knowledge"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "words the name holds"
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "class, method, endpoint, ..."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            },
+            "description": "default 30, max 100"
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
           }
         }
       }

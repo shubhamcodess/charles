@@ -72,11 +72,24 @@ export interface EvidenceItem {
   needsVerification: boolean;
   /** Code symbols this segment names that no longer exist in the latest scan. */
   missingSymbols?: string[];
+  /** The code this segment is linked to (at most 12), so a reader can open each in the code graph. */
+  code?: CodeMention[];
   why: string[];
   score: number;
   features: Features;
   /** Neighbouring text pulled in for very short segments. */
   context?: { after?: string };
+}
+
+/** A code symbol a segment names or changes, as the UI and agents show it. */
+export interface CodeMention {
+  symbolKey: string;
+  name: string;
+  kind: CodeRef["kind"];
+  repo: string;
+  path?: string;
+  line?: number;
+  exists: boolean;
 }
 
 export interface EvidencePack {
@@ -558,8 +571,10 @@ export class Ranker {
     const code = (await this.deps.store.linksFrom([s.id], ["MENTIONS", "CHANGES", "REVIEWS"])).filter((l) => l.to.startsWith("cr_") && !l.rejected);
     let needsVerification = false;
     const missing: string[] = [];
+    let mentions: CodeMention[] = [];
     if (code.length) {
       const refs = await this.refsById(projectId, code);
+      mentions = [...new Map(refs.map((r) => [r.symbolKey, codeMention(r)])).values()].slice(0, 12);
       for (const r of refs) {
         if (!r.exists) missing.push(r.symbolKey);
         else if (s.verification !== "verified" || (r.lastSeenCommit && s.verifiedAt && s.verifiedAt !== r.lastSeenCommit)) needsVerification = needsVerification || (a.kind !== "commit" && a.kind !== "review-thread");
@@ -583,6 +598,7 @@ export class Ranker {
       verification: s.verification,
       needsVerification: needsVerification || missing.length > 0,
       ...(missing.length ? { missingSymbols: missing } : {}),
+      ...(mentions.length ? { code: mentions } : {}),
       why: c.why.length ? c.why : ["ranked by relevance"],
       score: round(c.score ?? 0),
       features: roundFeatures(c.features),
@@ -694,6 +710,19 @@ function suggestions(q: UnderstoodQuery, anchors: QueryAnchor[]): string[] {
   if (!q.history) out.push("If this is about how things used to be, ask with history: true.");
   out.push("Read the code with the code-graph tools; the knowledge layer may not cover this yet.");
   return out;
+}
+
+/** A code ref as shown to people and agents: its short name and where it sits. */
+export function codeMention(r: CodeRef): CodeMention {
+  return {
+    symbolKey: r.symbolKey,
+    name: displayName(r),
+    kind: r.kind,
+    repo: r.repo,
+    ...(r.path ? { path: r.path } : {}),
+    ...(r.lineStart ? { line: r.lineStart } : {}),
+    exists: r.exists,
+  };
 }
 
 function displayName(r: CodeRef): string {

@@ -186,6 +186,9 @@ importers:
       '@kg/inference':
         specifier: workspace:*
         version: link:../inference
+      '@kg/linking':
+        specifier: workspace:*
+        version: link:../linking
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)

@@ -37,7 +37,7 @@ export const NAV: NavGroup[] = [
       { page: "decisions", label: "Decisions", icon: Scale, scope: "project", summary: "Decisions over time, every version dated, the history of anything by name, and how much changed when." },
       { page: "channel", label: "Interview", icon: MessagesSquare, scope: "project", summary: "Tell the project what you know: post notes, files and voice notes, and answer its questions." },
       { page: "verification", label: "Verification", icon: CheckCheck, scope: "project", summary: "What the pages say about the code, checked against the latest scan: what is out of date and why." },
-      { page: "code", label: "Code view", icon: Code2, scope: "project", part: "6k", summary: "Everything known about a piece of code, linked to its node in the code graph." },
+      { page: "code", label: "Code view", icon: Code2, scope: "project", summary: "Everything the project knows about a piece of code, with its node in the code graph one click away." },
       { page: "conventions", label: "Conventions", icon: Ruler, scope: "project", part: "6l", summary: "Mined conventions per repository; confirm, reject or reword the candidates." },
     ],
   },

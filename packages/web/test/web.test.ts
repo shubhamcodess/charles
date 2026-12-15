@@ -446,3 +446,39 @@ describe("verification and ranking helpers", () => {
     expect(learnSummary({ heldOut: { pairs: 0, before: 0, after: 0 }, reason: "not enough marks yet" } as never)).toBe("Not enough marks yet");
   });
 });
+
+describe("code view helpers (6k)", () => {
+  it("links a symbol to its node in the paired code graph, and to nothing when unpaired", async () => {
+    const { codeGraphNodeUrl } = await import("../src/lib/code.js");
+    const key = "shop::class::com.shop.OrderService";
+    expect(codeGraphNodeUrl({ url: "http://localhost:9090/mcp", remoteProjectId: "shop" }, key))
+      .toBe("http://localhost:9090/node?project=shop&key=shop%3A%3Aclass%3A%3Acom.shop.OrderService");
+    expect(codeGraphNodeUrl({ url: "https://cg.example.com/mcp" }, key)).toBe("https://cg.example.com/node?key=shop%3A%3Aclass%3A%3Acom.shop.OrderService");
+    expect(codeGraphNodeUrl(undefined, key)).toBeUndefined();
+    expect(codeGraphNodeUrl(null, key)).toBeUndefined();
+    expect(codeGraphNodeUrl({ url: "file:///tmp/x" }, key)).toBeUndefined();
+  });
+
+  it("builds the stable address and the in-project path", async () => {
+    const { stableCodeAddress, codeViewPath } = await import("../src/lib/code.js");
+    expect(stableCodeAddress("http://localhost:8790", "prj_shop", "a::b::C")).toBe("http://localhost:8790/code?key=a%3A%3Ab%3A%3AC&project=prj_shop");
+    expect(codeViewPath("/o/x/p/prj_shop", "a::b::C")).toBe("/o/x/p/prj_shop/code?key=a%3A%3Ab%3A%3AC");
+  });
+
+  it("names code plainly and tells apart repeated names", async () => {
+    const { codeWhere, qualifiedName, distinctNames, codeKindLabel } = await import("../src/lib/code.js");
+    expect(codeWhere({ repo: "payments", path: "src/R.java", line: 12 })).toBe("payments · src/R.java:12");
+    expect(codeWhere({ repo: "payments" })).toBe("payments");
+    expect(qualifiedName("shop::method::com.shop.R::approve(Refund)")).toBe("com.shop.R.approve(Refund)");
+    expect(qualifiedName("shop::class::com.shop.R")).toBe("com.shop.R");
+    expect(qualifiedName("odd")).toBe("odd");
+    const named = distinctNames([
+      { symbolKey: "shop::class::com.shop.orders.OrderService", name: "OrderService" },
+      { symbolKey: "shop::class::com.shop.OrderService", name: "OrderService" },
+      { symbolKey: "shop::class::com.shop.OutboxRelay", name: "OutboxRelay" },
+    ]).map((m) => m.name);
+    expect(named).toEqual(["orders.OrderService", "shop.OrderService", "OutboxRelay"]);
+    expect(codeKindLabel("config-key")).toBe("Config key");
+    expect(codeKindLabel("weird")).toBe("weird");
+  });
+});
