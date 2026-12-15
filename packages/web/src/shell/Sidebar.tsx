@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { navFor, type NavItem } from "./nav";
 import { projectPath, type RouteScope } from "./useScope";
+import { APP_NAME } from "../brand";
 
 function RailTip({ show, label, kbd, children }: { show: boolean; label: string; kbd?: string; children: ReactNode }) {
   if (!show) return <>{children}</>;
@@ -35,7 +36,7 @@ export function Sidebar({ scope, operator, collapsed, onToggle, onNavigate }: {
       <aside className="sidebar" aria-label="Main navigation">
         <Link to="/" className="brand" onClick={onNavigate}>
           <span className="mark"><BookOpenText /></span>
-          <b>Knowledge</b>
+          <b>{APP_NAME}</b>
         </Link>
         <nav className="nav">
           {navFor(operator).map((g) => (

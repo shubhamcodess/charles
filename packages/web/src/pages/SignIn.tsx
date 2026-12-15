@@ -2,6 +2,7 @@ import { ArrowRight, BookOpenText, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { probeSession, setToken, type Session } from "../api/client";
 import { SignInBackdrop } from "../ui/Backdrop";
+import { APP_NAME } from "../brand";
 
 /** Shown when the server needs a credential: the operator token (KG_ADMIN_TOKEN) or a project key. */
 export function SignIn({ onDone, expired }: { onDone: (s: Session) => void; expired?: boolean }) {
@@ -32,7 +33,7 @@ export function SignIn({ onDone, expired }: { onDone: (s: Session) => void; expi
           }
         }}
       >
-        <div className="brand"><span className="mark"><BookOpenText /></span><b>Knowledge</b></div>
+        <div className="brand"><span className="mark"><BookOpenText /></span><b>{APP_NAME}</b></div>
         <div style={{ display: "grid", gap: 6 }}>
           <h1>Sign in</h1>
           <p>{expired ? "Your session ended. Enter the token or key again." : "This server needs a credential. Use the operator token to manage everything, or a project key to work in one project."}</p>
@@ -57,7 +58,7 @@ export function Unreachable({ onRetry }: { onRetry: () => void }) {
     <div className="signin">
       <SignInBackdrop />
       <div className="card" role="alert">
-        <div className="brand"><span className="mark"><BookOpenText /></span><b>Knowledge</b></div>
+        <div className="brand"><span className="mark"><BookOpenText /></span><b>{APP_NAME}</b></div>
         <div style={{ display: "grid", gap: 6 }}>
           <h1>The API is not answering</h1>
           <p>The page loaded, but the server behind it did not reply. Check that <code className="mono">kg serve</code> is still running, then try again.</p>

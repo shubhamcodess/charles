@@ -14,7 +14,8 @@ separate code-graph engine through MCP only. Full picture, decisions and the pha
 1. **No product name in code.** The working name (Charles) appears only in the repository name,
    `README.md`, `NORTHSTAR.md` and other docs. Packages are `@kg/*`, the CLI is `kg`, env vars are
    `KG_*`. Never name a module, package, type, function, file, env var, log line or table after the
-   product, and never after the code-graph product either; call it "code graph".
+   product, and never after the code-graph product either; call it "code graph". The one exception is
+   the name the UI shows people, which lives only in `packages/web/src/brand.ts` (`APP_NAME`, D-104).
 2. **No bulk LLM summarization.** Models embed, rerank and make small calibrated judgments. A local
    LLM runs only on small candidate sets (image descriptions) with a fixed JSON schema. Never add an
    LLM call that runs on every segment. No model decides what was decided: the `decisions` timeline

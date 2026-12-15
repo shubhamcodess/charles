@@ -1,6 +1,6 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ArrowRight, ArrowUpRight, BookOpen, Boxes, Building2, LogOut, Moon, Network, PanelLeft, Search, Server, Sun } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, CloudOff, Boxes, Building2, LogOut, Moon, Network, PanelLeft, Search, Server, Sun } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useHealth, useOrganizations, useProjects, useWhoami } from "../api/queries";
@@ -25,11 +25,29 @@ export function Tip({ label, kbd, children, side = "bottom" }: { label: ReactNod
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-function StatusPill() {
+/**
+ * Whether the API answers, as a quiet icon: no colour while all is well, so the header stays calm; the
+ * tooltip has the version. Only a problem takes colour, and then it says so in words.
+ */
+function ApiStatus() {
   const { data, isLoading, isError } = useHealth();
-  if (isLoading) return <span className="pill statusPill loading hideSm">Connecting</span>;
-  if (isError || !data?.ok) return <Tip label="The API is not answering"><span className="pill bad statusPill hideSm">API down</span></Tip>;
-  return <Tip label={`API ${data.version} is answering`}><span className="pill ok statusPill hideSm">Connected</span></Tip>;
+  if (isLoading)
+    return (
+      <Tip label="Connecting to the API">
+        <span className="hdrState icon loading hideSm" role="status" aria-label="Connecting to the API"><Activity className="i" /></span>
+      </Tip>
+    );
+  if (isError || !data?.ok)
+    return (
+      <Tip label="The API is not answering">
+        <span className="hdrState bad hideSm" role="status"><CloudOff className="i" /><span>API down</span></span>
+      </Tip>
+    );
+  return (
+    <Tip label={`Connected, API ${data.version}`}>
+      <span className="hdrState icon hideSm" role="status" aria-label={`Connected, API ${data.version}`}><Activity className="i" /></span>
+    </Tip>
+  );
 }
 
 /**
@@ -45,7 +63,6 @@ function Pairing({ scope }: { scope: RouteScope }) {
     const label = <>Paired with the code graph{cg.remoteProjectId ? `, project ${cg.remoteProjectId}` : ""}</>;
     const inner = (
       <>
-        <span className="dot ok" aria-hidden />
         <Network className="i" />
         <span>Code graph</span>
       </>
@@ -53,9 +70,9 @@ function Pairing({ scope }: { scope: RouteScope }) {
     return (
       <Tip label={label}>
         {session.kind === "operator" && scope.orgId ? (
-          <Link className="btn quiet sm linkBtn pairBtn hideSm" to={projectPath(scope.orgId, scope.projectId, "code-graph")}>{inner}</Link>
+          <Link className="hdrState link hideSm" to={projectPath(scope.orgId, scope.projectId, "code-graph")}>{inner}</Link>
         ) : (
-          <span className="btn quiet sm pairBtn hideSm" role="status">{inner}</span>
+          <span className="hdrState hideSm" role="status">{inner}</span>
         )}
       </Tip>
     );
@@ -63,17 +80,15 @@ function Pairing({ scope }: { scope: RouteScope }) {
   if (session.kind === "operator" && scope.orgId)
     return (
       <Tip label="This project is not paired with a code graph yet">
-        <Link className="btn quiet sm linkBtn pairBtn hideSm" to={projectPath(scope.orgId, scope.projectId, "code-graph")}>
-          <span className="dot" aria-hidden />
+        <Link className="hdrState link muted hideSm" to={projectPath(scope.orgId, scope.projectId, "code-graph")}>
           <Network className="i" />
           <span>Pair code graph</span>
-          <ArrowRight className="i arrow" aria-hidden />
         </Link>
       </Tip>
     );
   return (
     <Tip label="This project is not paired with a code graph">
-      <span className="pill hideSm">No code graph</span>
+      <span className="hdrState muted hideSm" role="status"><Network className="i" /><span>No code graph</span></span>
     </Tip>
   );
 }
@@ -167,7 +182,7 @@ export function Header({ scope, theme, onToggleTheme, onTogglePanel, onSignOut, 
           </form>
         </div>
         <div className="hdrRight">
-          <StatusPill />
+          <ApiStatus />
           <Tip label={theme === "dark" ? "Light theme" : "Dark theme"}>
             <button className="btn quiet icon sm" onClick={onToggleTheme} aria-label="Toggle theme">
               {theme === "dark" ? <Sun className="i" /> : <Moon className="i" />}
