@@ -1,23 +1,24 @@
 import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Boxes, KeyRound, Network, Plus, Trash2 } from "lucide-react";
+import { Boxes, ChevronRight, KeyRound, Network, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, unwrap, type Project } from "../api/client";
 import { useOrganizations, useProjectDetail, useProjects } from "../api/queries";
 import { useSession } from "../api/session";
 import { fmt } from "../lib/format";
-import { projectPath } from "../shell/useScope";
+import { projectPath, useIds } from "../shell/useScope";
 import { ConfirmDelete, Dialog } from "../ui/Dialog";
 import { Empty, ErrorState, PageHead, PageLink, Pill, Skeleton } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { NotFound } from "./NotFound";
 import { RowMenu } from "./Organizations";
+import { urlId, shortId } from "../lib/ids";
 
 /** The projects of one organization: open, create, delete. */
 export function ProjectsPage() {
-  const { orgId, projectId } = useParams();
+  const { orgId, projectId } = useIds();
   const session = useSession();
   const orgs = useOrganizations();
   const projects = useProjects(orgId);
@@ -52,8 +53,8 @@ export function ProjectsPage() {
               <div className="top">
                 <span className="ic"><Boxes className="i" /></span>
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <h3>{p.name}</h3>
-                  <div className="meta">{p.description || <span className="mono">{p.id}</span>}</div>
+                  <h3><Link className="titleBtn cardName" to={projectPath(orgId!, p.id)}><span>{p.name}</span><ChevronRight className="i" aria-hidden /></Link></h3>
+                  <div className="meta">{p.description || <span className="mono" title={p.id}>{shortId(p.id)}</span>}</div>
                 </div>
                 <RowMenu label={`Actions for ${p.name}`}>
                   <DropdownMenu.Item className="opt" onSelect={() => navigate(projectPath(orgId!, p.id, "keys"))}><KeyRound className="i" /> API keys</DropdownMenu.Item>
@@ -75,7 +76,7 @@ export function ProjectsPage() {
       <DeleteProject
         project={deleting}
         onClose={() => setDeleting(undefined)}
-        onDeleted={(p) => { if (p.id === projectId) navigate(`/o/${encodeURIComponent(orgId!)}/projects`, { replace: true }); }}
+        onDeleted={(p) => { if (p.id === projectId) navigate(`/o/${urlId(orgId!)}/projects`, { replace: true }); }}
       />
     </div>
   );

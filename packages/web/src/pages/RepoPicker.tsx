@@ -1,11 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
-import { Check, GitBranch, Lock, RefreshCw, Search } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { GitBranch, Lock, RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo } from "react";
 import { api, projectHeader, unwrap } from "../api/client";
 import { timeAgo } from "../lib/format";
-import { filterRepos, pickRepo, type PickedRepo } from "../lib/repos";
+import { pickRepo, type PickedRepo } from "../lib/repos";
 import { ErrorText } from "../ui/ErrorText";
-import { Pill } from "../ui/States";
+import { Select } from "../ui/Select";
 
 interface Branches { defaultBranch: string; branches: Array<{ name: string; protected: boolean }>; truncated: boolean }
 
@@ -22,7 +22,6 @@ export function RepoPicker({ projectId, kind, token, apiUrl, values, setValues }
   values: Record<string, string>;
   setValues: (v: Record<string, string>) => void;
 }) {
-  const [filter, setFilter] = useState("");
   const t = token?.trim() ?? "";
   const body = { token: t, ...(apiUrl?.trim() ? { apiUrl: apiUrl.trim() } : {}) };
   const repos = useMutation({
@@ -38,7 +37,7 @@ export function RepoPicker({ projectId, kind, token, apiUrl, values, setValues }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, apiUrl]);
 
-  const shown = useMemo(() => filterRepos(repos.data?.repos ?? [], filter), [repos.data, filter]);
+  const byName = useMemo(() => new Map((repos.data?.repos ?? []).map((r) => [r.fullName, r])), [repos.data]);
   const selected = kind === "github"
     ? new Set((values.repos ?? "").split(",").map((r) => r.trim()).filter(Boolean).map((r) => `${values.owner ?? ""}/${r}`.toLowerCase()))
     : new Set(repos.data?.repos.filter((r) => r.cloneUrl === values.url).map((r) => r.fullName.toLowerCase()) ?? []);
@@ -68,28 +67,30 @@ export function RepoPicker({ projectId, kind, token, apiUrl, values, setValues }
       {repos.isError && <p className="formErr" role="alert"><ErrorText error={repos.error} /></p>}
       {repos.data && (
         <>
-          <div className="pickFilter">
-            <Search className="i" aria-hidden />
-            <input className="input" placeholder={`Filter ${repos.data.repos.length} repositories`} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter repositories" />
-          </div>
-          <ul className="pickList" role="listbox" aria-multiselectable={kind === "github"} aria-label="Repositories">
-            {shown.length === 0 && <li className="pickNone">No repository matches.</li>}
-            {shown.map((r) => {
-              const on = selected.has(r.fullName.toLowerCase());
-              return (
-                <li key={r.fullName}>
-                  <button type="button" role="option" aria-selected={on} className={on ? "on" : undefined} onClick={() => choose(r)}>
-                    <span className={kind === "github" ? "tick box" : "tick round"} aria-hidden>{on && <Check className="i" />}</span>
-                    <span className="pickName mono">{r.fullName}</span>
-                    {r.private ? <Pill plain><Lock className="i" /> Private</Pill> : <Pill plain>Public</Pill>}
-                    {r.archived && <Pill tone="warn">Archived</Pill>}
-                    <small>{r.pushedAt ? `pushed ${timeAgo(r.pushedAt)}` : ""}</small>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {repos.data.truncated && <span className="help">Showing the 300 most recently pushed; filter or type a name below for others.</span>}
+          <Select
+            id="pickRepos"
+            mono
+            search
+            label="Repositories"
+            placeholder={kind === "github" ? "Choose repositories" : "Choose a repository"}
+            searchPlaceholder={`Search ${repos.data.repos.length} repositories`}
+            empty="This token can't read any repositories."
+            value={kind === "git" ? (repos.data.repos.find((r) => selected.has(r.fullName.toLowerCase()))?.fullName ?? "") : ""}
+            onChange={(v) => { const r = byName.get(v); if (r) choose(r); }}
+            multi={kind === "github" ? {
+              values: repos.data.repos.filter((r) => selected.has(r.fullName.toLowerCase())).map((r) => r.fullName),
+              onToggle: (v) => { const r = byName.get(v); if (r) choose(r); },
+              summary: selected.size === 1 ? [...selected][0] : `${selected.size} repositories`,
+            } : undefined}
+            options={repos.data.repos.map((r) => ({
+              value: r.fullName,
+              label: r.fullName,
+              text: r.fullName,
+              icon: r.private ? <Lock className="i" aria-label="Private" /> : undefined,
+              hint: [r.archived ? "archived" : "", r.pushedAt ? `pushed ${timeAgo(r.pushedAt)}` : ""].filter(Boolean).join(" · ") || undefined,
+            }))}
+            footer={repos.data.truncated ? () => "Only the 300 most recently pushed are listed; type a name below for others." : undefined}
+          />
           {kind === "github" && <span className="help">One owner per source: choosing a repository of another owner starts a new selection.</span>}
         </>
       )}
@@ -101,12 +102,14 @@ export function RepoPicker({ projectId, kind, token, apiUrl, values, setValues }
           ) : branches.isError ? (
             <p className="formErr" role="alert"><ErrorText error={branches.error} /></p>
           ) : branches.data ? (
-            <select id="pickBranch" className="input mono" value={values.branch || ""} onChange={(e) => setValues({ ...values, branch: e.target.value })}>
-              <option value="">{branches.data.defaultBranch} (the default branch)</option>
-              {branches.data.branches.filter((b) => b.name !== branches.data!.defaultBranch).map((b) => (
-                <option key={b.name} value={b.name}>{b.name}{b.protected ? " (protected)" : ""}</option>
-              ))}
-            </select>
+            <Select id="pickBranch" mono value={values.branch || ""} onChange={(v) => setValues({ ...values, branch: v })}
+              search={branches.data.branches.length > 8} searchPlaceholder="Find a branch"
+              options={[
+                { value: "", label: branches.data.defaultBranch, text: branches.data.defaultBranch, hint: "default" },
+                ...branches.data.branches.filter((b) => b.name !== branches.data!.defaultBranch).map((b) => ({
+                  value: b.name, label: b.name, hint: b.protected ? "protected" : undefined,
+                })),
+              ]} />
           ) : null}
         </div>
       )}

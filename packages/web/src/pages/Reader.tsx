@@ -1,11 +1,15 @@
+import { ApiError } from "../api/client";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, FileText, History, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaLink, useReader, type ReaderSegment } from "../api/queries";
 import { absolute, timeAgo } from "../lib/format";
 import { artifactKindLabel, safeHttpUrl } from "../lib/jobs";
 import { boxStyle, citeWhere, clock, SEGMENT_STATUS, VERIFICATION, wordDiff } from "../lib/evidence";
 import { Empty, ErrorState, ExternalLink, ListSkeleton, PageHead, Pill } from "../ui/States";
+import { NotFound } from "./NotFound";
+import { useIds, useResolved } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 /**
  * One artifact, opened at the cited passage: its text by section with each passage's place, earlier
@@ -13,18 +17,18 @@ import { Empty, ErrorState, ExternalLink, ListSkeleton, PageHead, Pill } from ".
  * transcript beside it, playing from the cited second.
  */
 export function ReaderPage() {
-  const { orgId, projectId, artifactId } = useParams();
+  const { orgId, projectId, artifactId } = useIds();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const seg = params.get("seg") ?? undefined;
+  const seg = useResolved("segment", projectId, params.get("seg"));
   const history = params.get("history") === "1";
   const offsetParam = params.get("offset");
   const offset = offsetParam !== null ? Math.max(0, Math.floor(Number(offsetParam) || 0)) : undefined;
   // Opened from a citation, the page starts at the cited passage (one before it, for context).
-  const readId = offset === undefined && seg ? seg : artifactId;
+  const readId = offset === undefined && params.get("seg") ? seg : artifactId;
   const page = useReader(projectId, readId, { ...(offset !== undefined ? { offset } : {}), history });
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const fromResults = (location.state as { from?: string } | null)?.from === "results";
   const set = (patch: Record<string, string | undefined>) => {
     const next: Record<string, string> = {};
@@ -52,6 +56,8 @@ export function ReaderPage() {
   );
 
   if (page.isLoading) return <div className="page">{back}<div className="tile"><ListSkeleton rows={6} /></div></div>;
+  // An item this key can't read answers 404 like one that isn't there; both read as an address with nothing at it.
+  if (page.error instanceof ApiError && page.error.status === 404) return <NotFound />;
   if (page.isError || !d)
     return (
       <div className="page">

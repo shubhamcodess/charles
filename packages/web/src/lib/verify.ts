@@ -114,3 +114,11 @@ export function learnSummary(r: LearnReport): string {
 export const TOOL: Record<string, string> = { ask_context: "Ask", search_knowledge: "Search", context_for_code: "Code view" };
 
 export const marks = (q: LoggedQuery) => ({ helpful: q.helpful.length, unhelpful: q.unhelpful.length, results: q.resultIds.length });
+
+/** A passage's claims in a few words for its row: how many, and how many no longer hold. */
+export function claimSummary(p: { claims: Array<{ verdict?: string }>; verdict?: { verdict: string } }): string {
+  const n = p.claims.length;
+  if (!n) return p.verdict ? "checked by hand" : "names no code";
+  const bad = p.claims.filter((c) => c.verdict === "contradicted").length;
+  return `${n} ${n === 1 ? "claim" : "claims"}${bad ? `, ${bad} contradicted` : ""}`;
+}

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, FileText, Link2, MessageCircleQuestion, MessagesSquare, Mic, Paperclip, Pause, Play, Scale, Send, Square, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, authHeader, getToken, AUTH_EVENT, projectHeader, unwrap } from "../api/client";
 import { useCan, useChannel, useChannelQuestions, useMediaLink, type ChannelEntry, type ChannelQuestion } from "../api/queries";
 import { authorColor, clock, conversation, initials, OUTCOME, recordingName, shortUrl, urlsIn } from "../lib/channel";
@@ -12,6 +12,8 @@ import { useStored } from "../lib/prefs";
 import { ErrorText } from "../ui/ErrorText";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
+import { useIds } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 /** Upload one file to the channel's folder; the post then names it. */
 async function uploadFile(projectId: string, file: Blob, name: string): Promise<string> {
@@ -28,8 +30,8 @@ async function uploadFile(projectId: string, file: Blob, name: string): Promise<
 
 /** The project's interview channel: the conversation, a box to post in, and the questions it asks. */
 export function InterviewPage() {
-  const { orgId, projectId } = useParams();
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const { orgId, projectId } = useIds();
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const can = useCan(projectId);
   const [author, setAuthor] = useStored("kg.channel.author", "");
   const nameRef = useRef<HTMLInputElement>(null);
@@ -137,13 +139,13 @@ function EntryView({ e, projectId, base, newDay }: { e: ChannelEntry; projectId:
           {(e.attachments.length > 0 || e.links.length > 0) && (
             <div className="chanRefs">
               {e.attachments.map((a) => (
-                <Link key={a.id} className="refChip" to={`${base}/artifacts/${encodeURIComponent(a.id)}`} title={`Open ${a.title}`}>
+                <Link key={a.id} className="refChip" to={`${base}/artifacts/${urlId(a.id)}`} title={`Open ${a.title}`}>
                   <FileText className="i" aria-hidden /> <span>{a.fileName ?? a.title}</span>
                 </Link>
               ))}
               {e.links.map((l) =>
                 l.artifactId ? (
-                  <Link key={l.url} className="refChip" to={`${base}/artifacts/${encodeURIComponent(l.artifactId)}`} title={l.url}>
+                  <Link key={l.url} className="refChip" to={`${base}/artifacts/${urlId(l.artifactId)}`} title={l.url}>
                     <Link2 className="i" aria-hidden /> <span>{l.title ?? shortUrl(l.url)}</span>
                   </Link>
                 ) : (
@@ -215,7 +217,7 @@ function Voice({ e, projectId, base }: { e: ChannelEntry; projectId: string; bas
             {e.playable ? (
               <button type="button" className="voiceAt" onClick={() => seek(m.start)} aria-label={`Play from ${clock(m.start)}`}>{clock(m.start)}</button>
             ) : (
-              <Link className="voiceAt" to={`${base}/artifacts/${encodeURIComponent(e.id)}?seg=${encodeURIComponent(m.segmentId)}`}>{clock(m.start)}</Link>
+              <Link className="voiceAt" to={`${base}/artifacts/${urlId(e.id)}?seg=${urlId(m.segmentId)}`}>{clock(m.start)}</Link>
             )}
             <span>{m.text}</span>
           </li>

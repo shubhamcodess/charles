@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, Play, Search, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
 import { useAsk, useCan, useSearch, useSources, type EvidenceItem } from "../api/queries";
 import { absolute, timeAgo } from "../lib/format";
@@ -12,15 +12,20 @@ import { useToast } from "../ui/Toast";
 import { codeName } from "../lib/verify";
 import { AiMark } from "../ui/AiMark";
 import { CodeLinks } from "../ui/CodeLink";
+import { Select } from "../ui/Select";
+import { useIds, useResolved } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 type Mark = "up" | "down";
 
 /** Ask a question or search, and read ranked, cited evidence that opens at the cited place. */
 export function AskPage() {
-  const { orgId, projectId } = useParams();
+  const { orgId, projectId } = useIds();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const f = askFilterFrom(params);
+  const asked = askFilterFrom(params);
+  const sourceKey = useResolved("source", projectId, asked.source);
+  const f = { ...asked, ...(asked.source ? { source: sourceKey } : {}) };
   const [typed, setTyped] = useState(f.q);
   useEffect(() => setTyped(f.q), [f.q]);
   const sources = useSources(projectId);
@@ -28,14 +33,14 @@ export function AskPage() {
   const ask = useAsk(projectId, f);
   const search = useSearch(projectId, f);
   const res = f.mode === "ask" ? ask : search;
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const set = (patch: Partial<AskFilter>) => setParams(askFilterParams({ ...f, offset: 0, ...patch }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     set({ q: typed });
   };
   const open = (it: EvidenceItem, play = false) =>
-    navigate(`${base}/artifacts/${encodeURIComponent(it.artifactId)}?seg=${encodeURIComponent(it.segmentId)}${play ? "&play=1" : ""}`, { state: { from: "results" } });
+    navigate(`${base}/artifacts/${urlId(it.artifactId)}?seg=${urlId(it.segmentId)}${play ? "&play=1" : ""}`, { state: { from: "results" } });
 
   const items = (f.mode === "ask" ? ask.data?.items : search.data?.items) ?? [];
   const queryId = f.mode === "ask" ? ask.data?.queryId : search.data?.queryId;
@@ -67,15 +72,12 @@ export function AskPage() {
           <button className="btn primary" type="submit" disabled={!typed.trim()}>{f.mode === "ask" ? "Ask" : "Search"}</button>
         </div>
         <div className="row tight askFilters">
-          <select className="input sm" aria-label="Source" value={f.source ?? ""} onChange={(e) => set({ q: typed, source: e.target.value || undefined })}>
-            <option value="">Every source</option>
-            {(sources.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
+          <Select className="sm" label="Source" value={f.source ?? ""} onChange={(v) => set({ q: typed, source: v || undefined })}
+            search={(sources.data?.length ?? 0) > 8} searchPlaceholder="Find a source"
+            options={[{ value: "", label: "Every source" }, ...(sources.data ?? []).map((s) => ({ value: s.id, label: s.name }))]} />
           {f.mode === "search" && (
-            <select className="input sm" aria-label="Kind" value={f.kinds[0] ?? ""} onChange={(e) => set({ q: typed, kinds: e.target.value ? [e.target.value] : [] })}>
-              <option value="">Every kind</option>
-              {ARTIFACT_KIND_LIST.map((k) => <option key={k} value={k}>{artifactKindLabel(k, true)}</option>)}
-            </select>
+            <Select className="sm" label="Kind" value={f.kinds[0] ?? ""} onChange={(v) => set({ q: typed, kinds: v ? [v] : [] })}
+              options={[{ value: "", label: "Every kind" }, ...ARTIFACT_KIND_LIST.map((k) => ({ value: k, label: artifactKindLabel(k, true) }))]} />
           )}
           <label className="dateField">
             <span>As of</span>

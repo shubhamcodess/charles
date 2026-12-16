@@ -25,6 +25,9 @@ import type {
   VerificationState,
 } from "@kg/core";
 
+/** The things a short id in a link can stand for. */
+export type IdPrefixKind = "Source" | "Artifact" | "Segment" | "Job";
+
 export interface SegmentFilter {
   kinds?: ArtifactKind[];
   modalities?: Modality[];
@@ -120,6 +123,11 @@ export interface KnowledgeStore {
   getArtifact(id: string): Promise<Artifact | undefined>;
   findArtifact(projectId: string, sourceId: string, externalId: string): Promise<Artifact | undefined>;
   listArtifacts(projectId: string, filter?: ArtifactFilter): Promise<Artifact[]>;
+  /**
+   * Ids in a project that start with `prefix`, for short ids in links: at most `limit`, so a caller can tell one match
+   * from several. Only kinds a short id stands for.
+   */
+  findIdsByPrefix(projectId: string, kind: IdPrefixKind, prefix: string, limit?: number): Promise<string[]>;
 
   // segments, vectors, full-text
   upsertSegments(segments: Segment[]): Promise<void>;

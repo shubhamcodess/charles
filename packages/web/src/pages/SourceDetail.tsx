@@ -2,7 +2,7 @@ import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, ArrowRight, ChevronRight, DatabaseZap, Film, History, RefreshCw, RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
 import { useCan, useJobList, useSourceHistory, useSourceStatus, useSources } from "../api/queries";
 import { absolute, fmt, timeAgo } from "../lib/format";
@@ -12,6 +12,9 @@ import { Empty, ErrorState, jobStateLabel, jobTone, ListSkeleton, PageHead, Pill
 import { useToast } from "../ui/Toast";
 import { JobDetail, useJobActions } from "./Jobs";
 import { SOURCE_ICONS } from "./Sources";
+import { useIds, useResolved } from "../shell/useScope";
+import { NotFound } from "./NotFound";
+import { urlId, shortId } from "../lib/ids";
 
 function Stat({ k, n, d, to, loading }: { k: string; n?: string; d?: ReactNode; to?: () => void; loading?: boolean }) {
   const body = (
@@ -26,7 +29,7 @@ function Stat({ k, n, d, to, loading }: { k: string; n?: string; d?: ReactNode; 
 
 /** One source: what it holds by kind and modality, its sync history and its media work, each count opening its list. */
 export function SourceDetailPage() {
-  const { orgId, projectId, sourceId } = useParams();
+  const { orgId, projectId, sourceId } = useIds();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const st = useSourceStatus(projectId, sourceId);
@@ -37,10 +40,10 @@ export function SourceDetailPage() {
   const actions = useJobActions(projectId);
   const qc = useQueryClient();
   const toast = useToast();
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const sourceName = (id: string) => sources.data?.find((s) => s.id === id)?.name;
   const go = (page: string, q: Record<string, string> = {}) => navigate(`${base}/${page}?${new URLSearchParams(q)}`);
-  const openJob = params.get("job") ?? undefined;
+  const openJob = useResolved("job", projectId, params.get("job"));
   const showJob = (id?: string) => setParams(id ? { job: id } : {});
 
   const sync = useMutation({
@@ -53,6 +56,8 @@ export function SourceDetailPage() {
     onError: (e) => toast((e as Error).message, "bad"),
   });
 
+  // A source this key can't see reads the same as one that doesn't exist.
+  if (sources.data && (!sourceId || !sources.data.some((x) => x.id === sourceId))) return <NotFound />;
   if (st.isError) {
     return (
       <div className="page">
@@ -171,15 +176,18 @@ export function SourceDetailPage() {
             ) : (history.data?.syncs.items ?? []).length === 0 ? (
               <Empty icon={<History className="i" />} title="Never synced">Each sync is listed here with how long it took and what went wrong.</Empty>
             ) : (
-              <ul className="list">
+              <ul className="list links">
                 {history.data!.syncs.items.map((j) => (
-                  <li key={j.id} className="clickRow" onClick={() => showJob(j.id)}>
-                    <div className="t">
-                      {j.payload["full"] ? "Full resync" : "Sync"}
-                      {j.error ? <span className="errLine"><ErrorText error={j.error} /></span> : <small>{jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : "waiting to start"}{j.attempts > 1 ? ` · attempt ${j.attempts}` : ""}</small>}
-                    </div>
-                    <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
-                    <span className="when" title={absolute(jobTime(j))}>{timeAgo(jobTime(j))}</span>
+                  <li key={j.id}>
+                    <Link className="lrow" to={{ search: `?job=${urlId(j.id)}` }}>
+                      <div className="t">
+                        {j.payload["full"] ? "Full resync" : "Sync"}
+                        {j.error ? <span className="errLine"><ErrorText error={j.error} /></span> : <small>{jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : "waiting to start"}{j.attempts > 1 ? ` · attempt ${j.attempts}` : ""}</small>}
+                      </div>
+                      <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
+                      <span className="when" title={absolute(jobTime(j))}>{timeAgo(jobTime(j))}</span>
+                      <ChevronRight className="i go" aria-hidden />
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -199,21 +207,24 @@ export function SourceDetailPage() {
             ) : (media.data?.items ?? []).length === 0 ? (
               <Empty icon={<Film className="i" />} title="No media work">Pictures, slides and recordings from this source are read one at a time, after the sync.</Empty>
             ) : (
-              <ul className="list">
-                {media.data!.items.map((j) => (
-                  <li key={j.id} className="clickRow" onClick={() => showJob(j.id)}>
-                    <div className="t">
-                      {j.payload.doc?.title ?? j.id}
-                      {j.error ? <span className="errLine"><ErrorText error={j.error} /></span> : <small>{j.state === "queued" ? "waits for its turn" : jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : ""}</small>}
-                    </div>
-                    <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
-                    {can.write && canRetry(j) ? (
-                      <button className="btn quiet sm" disabled={actions.busy(j.id)} onClick={(e) => { e.stopPropagation(); actions.retry.mutate(j.id); }}><RotateCcw className="i" /> Retry</button>
-                    ) : (
-                      <span className="when" title={absolute(jobTime(j))}>{timeAgo(jobTime(j))}</span>
-                    )}
-                  </li>
-                ))}
+              <ul className="list links">
+                {media.data!.items.map((j) => {
+                  const retry = can.write && canRetry(j);
+                  return (
+                    <li key={j.id} className={retry ? "withAct" : undefined}>
+                      <Link className="lrow" to={{ search: `?job=${urlId(j.id)}` }}>
+                        <div className="t">
+                          {j.payload.doc?.title ?? shortId(j.id)}
+                          {j.error ? <span className="errLine"><ErrorText error={j.error} /></span> : <small>{j.state === "queued" ? "waits for its turn" : jobDuration(j) ? `${j.finishedAt ? "took" : "running for"} ${jobDuration(j)}` : ""}</small>}
+                        </div>
+                        <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
+                        {!retry && <span className="when" title={absolute(jobTime(j))}>{timeAgo(jobTime(j))}</span>}
+                        {!retry && <ChevronRight className="i go" aria-hidden />}
+                      </Link>
+                      {retry && <button className="btn quiet sm" disabled={actions.busy(j.id)} onClick={() => actions.retry.mutate(j.id)}><RotateCcw className="i" /> Retry</button>}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

@@ -1,7 +1,8 @@
 import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Building2, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { Building2, ChevronRight, MoreHorizontal, Plus, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { api, unwrap, type Organization } from "../api/client";
 import { useAllProjects, useOrganizations } from "../api/queries";
@@ -11,6 +12,7 @@ import { ConfirmDelete, Dialog } from "../ui/Dialog";
 import { Empty, ErrorState, PageHead, PageLink, Pill, Skeleton } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { NotFound } from "./NotFound";
+import { urlId, shortId } from "../lib/ids";
 
 /** Organizations: each holds projects. Create one; delete one that has no projects left. */
 export function OrganizationsPage() {
@@ -49,8 +51,8 @@ export function OrganizationsPage() {
                 <div className="top">
                   <span className="ic"><Building2 className="i" /></span>
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <h3>{o.name}</h3>
-                    <div className="meta mono">{o.id}</div>
+                    <h3><Link className="titleBtn cardName" to={`/o/${urlId(o.id)}`}><span>{o.name}</span><ChevronRight className="i" aria-hidden /></Link></h3>
+                    <div className="meta mono" title={o.id}>{shortId(o.id)}</div>
                   </div>
                   <RowMenu label={`Actions for ${o.name}`}>
                     <DropdownMenu.Item className="opt bad" onSelect={() => setDeleting(o)}>
@@ -61,7 +63,7 @@ export function OrganizationsPage() {
                 <div className="foot">
                   <Pill plain>{projects.isLoading ? "…" : `${n} ${n === 1 ? "project" : "projects"}`}</Pill>
                   {o.createdAt && <span className="note" title={absolute(o.createdAt)}>Created {timeAgo(o.createdAt)}</span>}
-                  <span style={{ marginLeft: "auto" }}><PageLink to={`/o/${encodeURIComponent(o.id)}`}>Open</PageLink></span>
+                  <span style={{ marginLeft: "auto" }}><PageLink to={`/o/${urlId(o.id)}`}>Open</PageLink></span>
                 </div>
               </div>
             );
@@ -139,7 +141,7 @@ function DeleteOrganization({ org, projects, onClose }: { org?: Organization; pr
     return (
       <Dialog open={!!org} onClose={onClose} title={`${org?.name} still has projects`} actions={<button className="btn primary" onClick={onClose}>Close</button>}>
         <p>Delete its {projects} {projects === 1 ? "project" : "projects"} first. An organization is only deleted when it is empty, so nothing is removed by surprise.</p>
-        {org && <PageLink to={`/o/${encodeURIComponent(org.id)}/projects`} variant="secondary">See its projects</PageLink>}
+        {org && <PageLink to={`/o/${urlId(org.id)}/projects`} variant="secondary">See its projects</PageLink>}
       </Dialog>
     );
   return (

@@ -2,7 +2,6 @@ import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Plus, ShieldAlert } from "lucide-react";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
 import { api, unwrap } from "../api/client";
 import { useKeys, useServerInfo, useWhoami, type ApiKeyRecord } from "../api/queries";
 import { useSession } from "../api/session";
@@ -12,6 +11,8 @@ import { ConfirmDelete, Dialog } from "../ui/Dialog";
 import { Empty, ErrorState, ListSkeleton, PageHead, PageLink, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { NotFound } from "./NotFound";
+import { useIds } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 type Scope = "read" | "write" | "admin";
 const SCOPES: { id: Scope; label: string; help: string }[] = [
@@ -22,7 +23,7 @@ const SCOPES: { id: Scope; label: string; help: string }[] = [
 
 /** The project's API keys: one per agent or person, shown once when made, revoked here. */
 export function KeysPage() {
-  const { projectId, orgId } = useParams();
+  const { projectId, orgId } = useIds();
   const session = useSession();
   const keys = useKeys(session.kind === "operator" ? projectId : undefined);
   const who = useWhoami(projectId);
@@ -42,7 +43,7 @@ export function KeysPage() {
       <div className="tile">
         <div className="listHead">
           <h2>Keys in use</h2>
-          {orgId && projectId && <PageLink to={`/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}/agent`}>Agent setup</PageLink>}
+          {orgId && projectId && <PageLink to={`/o/${urlId(orgId)}/p/${urlId(projectId)}/agent`}>Agent setup</PageLink>}
         </div>
         <div className="screen">
           {keys.isLoading ? (

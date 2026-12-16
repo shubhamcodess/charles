@@ -24,6 +24,9 @@ let base: string;
 const keys: Record<string, string> = {};
 let secretPage = "";
 let secretSeg = "";
+let openPage = "";
+let kgStore: MemoryStore;
+let projectId = "";
 
 const call = async (method: string, path: string, key: string, body?: unknown) => {
   const res = await fetch(base + path, { method, headers: { authorization: `Bearer ${key}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -33,6 +36,7 @@ const blob = (x: unknown) => JSON.stringify(x);
 
 beforeAll(async () => {
   const store = new MemoryStore();
+  kgStore = store;
   await store.init();
   const admin = new Admin(store, new SecretBox(SecretBox.generateKey()), { enforcePermissions: true });
   const org = await admin.createOrganization("Org");
@@ -42,6 +46,7 @@ beforeAll(async () => {
   keys.all = (await admin.createApiKey(p.id, "auditor", ["read"], ["*"])).key;
   await expect(admin.createApiKey(p.id, "bad", ["read"], ["payments"])).rejects.toThrow(/not a principal/);
 
+  projectId = p.id;
   const src = await admin.addSource({ projectId: p.id, kind: "folder", name: "wiki", route: "local", root: { path: "/tmp" } });
   const ingestor = new Ingestor(store);
   const run = await IngestRun.open(store, p.id);
@@ -59,6 +64,7 @@ beforeAll(async () => {
   const arts = await store.listArtifacts(p.id);
   secretPage = arts.find((a) => a.title === "Refund fraud thresholds")!.id;
   secretSeg = (await store.listSegmentsByArtifact(secretPage))[0]!.id;
+  openPage = arts.find((a) => a.title === "Refund runbook")!.id;
   await ledger.record(p.id, { statement: "Refunds above 900 euros are held for a fraud review.", author: "agent:risk", origin: "agent", evidence: [secretSeg] });
   const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions: new HeuristicDecisionModel() });
   const channel = new Channel({ store, ledger, embedder, workDir: await mkdtemp(join(tmpdir(), "kg-acl-")) });
@@ -92,6 +98,28 @@ describe("source permissions in central mode", () => {
     const ov = await call("GET", "/api/v1/overview", keys.everyone!);
     expect(ov.json.artifactsByKind.page.count).toBe(1);
     expect(ov.json.segments).toBeUndefined();
+  });
+
+  it("finds the full id behind a short one only where the key can read it", async () => {
+    const short = (id: string) => id.slice(id.indexOf("_") + 1, id.indexOf("_") + 9);
+    expect((await call("GET", `/api/v1/resolve?kind=artifact&id=${short(openPage)}`, keys.everyone!)).json).toEqual({ id: openPage });
+    // A restricted page and its passages answer exactly like ids that do not exist.
+    const hidden = await call("GET", `/api/v1/resolve?kind=artifact&id=${short(secretPage)}`, keys.everyone!);
+    const nothing = await call("GET", "/api/v1/resolve?kind=artifact&id=00000000", keys.everyone!);
+    expect([hidden.status, nothing.status]).toEqual([404, 404]);
+    expect((await call("GET", `/api/v1/resolve?kind=segment&id=${short(secretSeg)}`, keys.everyone!)).status).toBe(404);
+    expect((await call("GET", `/api/v1/resolve?kind=artifact&id=${short(secretPage)}`, keys.payments!)).json).toEqual({ id: secretPage });
+    expect((await call("GET", `/api/v1/resolve?kind=segment&id=${short(secretSeg)}`, keys.payments!)).json).toEqual({ id: secretSeg });
+    // A page id under the segment kind finds nothing; bad input says what is wrong.
+    expect((await call("GET", `/api/v1/resolve?kind=segment&id=${short(openPage)}`, keys.all!)).status).toBe(404);
+    expect((await call("GET", "/api/v1/resolve?kind=claim&id=abcdef12", keys.all!)).status).toBe(400);
+    expect((await call("GET", "/api/v1/resolve?kind=artifact&id=abc", keys.all!)).status).toBe(400);
+    expect((await call("GET", "/api/v1/resolve?kind=artifact&id=zzzzzzzz", keys.all!)).status).toBe(400);
+    // Two items sharing the first characters: the short id is not enough, and more of it is.
+    for (const n of ["1", "2"])
+      await kgStore.upsertArtifact({ id: `art_abcdef0${n}${"0".repeat(24)}`, projectId, sourceId: "src_none", kind: "page", externalId: `twin:${n}`, title: "Twin", authors: [], version: 1, contentHash: n, status: "live", authority: 0.5, recordedAt: "2026-11-01T00:00:00.000Z" });
+    expect((await call("GET", "/api/v1/resolve?kind=artifact&id=abcdef0", keys.all!)).status).toBe(409);
+    expect((await call("GET", "/api/v1/resolve?kind=artifact&id=abcdef01", keys.all!)).json).toEqual({ id: `art_abcdef01${"0".repeat(24)}` });
   });
 
   it("hides restricted passages and decisions resting only on them from the timeline", async () => {

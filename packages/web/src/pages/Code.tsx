@@ -1,12 +1,15 @@
 import { ChevronLeft, ChevronRight, Code2, FileText, GitCommitHorizontal, GitPullRequest, History, Scale, Search, Ticket } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCan, useCodeSymbols, useCodeView, useHistory, type CodeTarget, type EvidenceItem } from "../api/queries";
 import { CODE_KINDS, codeKindLabel, codeViewPath, codeWhere, qualifiedName, stableCodeAddress, type CodeMention } from "../lib/code";
 import { artifactKindLabel } from "../lib/jobs";
 import { CopyButton } from "../ui/Copy";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { EvidenceCard, Insufficient } from "./Ask";
+import { Select } from "../ui/Select";
+import { useIds } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -16,7 +19,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 
  * `?key=` (symbol key), `?nodeId=` or `?repo=&path=` pick the code.
  */
 export function CodePage() {
-  const { projectId } = useParams();
+  const { projectId } = useIds();
   const [params] = useSearchParams();
   const t: CodeTarget = {
     ...(params.get("key") ? { key: params.get("key")! } : {}),
@@ -38,7 +41,7 @@ export function CodePage() {
 // ---- Finding code ----
 
 function FindCode({ projectId }: { projectId: string }) {
-  const { orgId } = useParams();
+  const { orgId } = useIds();
   const [params, setParams] = useSearchParams();
   const f = { q: params.get("q") ?? "", repo: params.get("repo") ?? undefined, kind: params.get("kind") ?? undefined, offset: Number(params.get("offset")) || 0 };
   const [typed, setTyped] = useState(f.q);
@@ -53,7 +56,7 @@ function FindCode({ projectId }: { projectId: string }) {
     setParams(p);
   };
   const list = useCodeSymbols(projectId, f);
-  const base = `/o/${encodeURIComponent(orgId!)}/p/${encodeURIComponent(projectId)}`;
+  const base = `/o/${urlId(orgId!)}/p/${urlId(projectId)}`;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     set({ q: typed });
@@ -70,14 +73,11 @@ function FindCode({ projectId }: { projectId: string }) {
           <button className="btn primary" type="submit">Find</button>
         </div>
         <div className="row tight askFilters">
-          <select className="input sm" aria-label="Repository" value={f.repo ?? ""} onChange={(e) => set({ q: typed, repo: e.target.value || undefined })}>
-            <option value="">Every repository</option>
-            {(list.data?.repos ?? []).map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-          <select className="input sm" aria-label="Kind" value={f.kind ?? ""} onChange={(e) => set({ q: typed, kind: e.target.value || undefined })}>
-            <option value="">Every kind</option>
-            {CODE_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
-          </select>
+          <Select className="sm" label="Repository" value={f.repo ?? ""} onChange={(v) => set({ q: typed, repo: v || undefined })}
+            search={(list.data?.repos.length ?? 0) > 8} searchPlaceholder="Find a repository"
+            options={[{ value: "", label: "Every repository" }, ...(list.data?.repos ?? []).map((r) => ({ value: r, label: r }))]} />
+          <Select className="sm" label="Kind" value={f.kind ?? ""} onChange={(v) => set({ q: typed, kind: v || undefined })}
+            options={[{ value: "", label: "Every kind" }, ...CODE_KINDS.map((k) => ({ value: k.id, label: k.label }))]} />
         </div>
       </form>
       {list.isLoading ? (
@@ -101,7 +101,7 @@ function FindCode({ projectId }: { projectId: string }) {
               <li key={c.symbolKey}>
                 <Link className="codeRow" to={codeViewPath(base, c.symbolKey)}>
                   <span className="chip">{codeKindLabel(c.kind)}</span>
-                  <span className="t"><code>{c.name}</code><small>{codeWhere(c)}</small></span>
+                  <span className="t"><code>{c.name}</code><small className="pth" title={codeWhere(c)}><span>{codeWhere(c)}</span></small></span>
                   <ChevronRight className="i" aria-hidden />
                 </Link>
               </li>
@@ -129,17 +129,17 @@ const HISTORY_ICON: Record<string, ReactNode> = {
 };
 
 function CodeDetail({ projectId, t }: { projectId: string; t: CodeTarget }) {
-  const { orgId } = useParams();
+  const { orgId } = useIds();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const withHistory = params.get("history") === "true";
   const view = useCodeView(projectId, t, withHistory);
   const can = useCan(projectId);
-  const base = `/o/${encodeURIComponent(orgId!)}/p/${encodeURIComponent(projectId)}`;
+  const base = `/o/${urlId(orgId!)}/p/${urlId(projectId)}`;
   const target = view.data?.target;
   const hist = useHistory(projectId, { symbolKey: target?.symbolKey });
   const open = (it: EvidenceItem, play = false) =>
-    navigate(`${base}/artifacts/${encodeURIComponent(it.artifactId)}?seg=${encodeURIComponent(it.segmentId)}${play ? "&play=1" : ""}`, { state: { from: "code" } });
+    navigate(`${base}/artifacts/${urlId(it.artifactId)}?seg=${urlId(it.segmentId)}${play ? "&play=1" : ""}`, { state: { from: "code" } });
   const [allHistory, setAllHistory] = useState(false);
 
   if (view.isLoading) return <div className="tile"><ListSkeleton rows={5} /></div>;
@@ -165,7 +165,7 @@ function CodeDetail({ projectId, t }: { projectId: string; t: CodeTarget }) {
           <div>
             <h2><code>{target.name}</code></h2>
             <p className="codeFqn">{qualifiedName(target.symbolKey)}</p>
-            <p className="note">{codeWhere(target)}</p>
+            <p className="note wrapAny">{codeWhere(target)}</p>
           </div>
           <Pill plain>{codeKindLabel(target.kind)}</Pill>
         </div>
@@ -223,7 +223,7 @@ function CodeDetail({ projectId, t }: { projectId: string; t: CodeTarget }) {
                   <li key={e.id} className="withIcon">
                     <span className="histIcon" aria-hidden>{HISTORY_ICON[e.kind] ?? <FileText className="i" />}</span>
                     {e.type === "artifact" ? (
-                      <Link className="t" to={`${base}/artifacts/${encodeURIComponent(e.id)}`} state={{ from: "code" }}>{e.title}<small>{artifactKindLabel(e.kind)} · {day(e.at)}</small></Link>
+                      <Link className="t" to={`${base}/artifacts/${urlId(e.id)}`} state={{ from: "code" }}>{e.title}<small>{artifactKindLabel(e.kind)} · {day(e.at)}</small></Link>
                     ) : (
                       <Link className="t" to={`${base}/decisions?tab=decisions&q=${encodeURIComponent(e.title)}`}>{e.title}<small>decision · {day(e.at)}</small></Link>
                     )}

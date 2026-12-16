@@ -46,7 +46,7 @@ Design source: the plan doc "Knowledge layer for Cerebro: implementation plan" (
 | 3 | Verification and agentic retrieval | Real-model exit test passes (40/40 stale facts, no false alarms); relation queries checked against the code graph's source (D-084), live run pending |
 | 4 | Images, then audio and video | Real pictures, speech and slide videos read end to end; diagrams and pictures match text, meetings rank second (0.37 gap, recording authority); diarization pending |
 | 5 | Scale and team use | Built and green with fakes; real feedback for learned ranking, Qdrant at scale and central mode with real Atlassian permissions pending (Mac) |
-| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099) and 6j (verification and ranking, D-100) and 6k (code view, D-101) and 6l (conventions, D-102): all of Phase 6 built, with no links into the code graph's UI (D-103); checking it on the Mac next |
+| 6 | User interface | Planned as parts 6a to 6l (D-087); 6a and 6b (admin, media, jobs and sign-in API, D-088 to D-091) and 6c (app shell, D-092) and 6d (admin pages, D-093) and 6e (sources, D-094) and 6f (status and jobs, D-095) and 6g (ask, search and the reader, D-096) built and green, with review feedback applied across them (D-097), and 6h (decisions and history, D-098) and 6i (interview channel, D-099) and 6j (verification and ranking, D-100) and 6k (code view, D-101) and 6l (conventions, D-102): all of Phase 6 built, with no links into the code graph's UI (D-103) and the code graph's review fixes applied (D-105); checking it on the Mac next |
 
 ## 3. Decision ledger
 
@@ -702,6 +702,24 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   and "Code graph" (for the operator, a link to the pairing page), or "Pair code graph" / "No code graph" in
   muted text. Cerebro is changing its header the same way so the two match.
 
+- **D-105 · 2026-12-16 · The UI review fixes made in the code graph apply here too: own dropdowns, one scrollbar, item pages, short ids, names that open their pages.**
+  Shubham reviewed the code graph's UI and asked for the same fixes in this one. Every picker is now one
+  `Select` (`packages/web/src/ui/Select.tsx`, the code graph's, with a several-at-once mode): no native
+  `<select>` is left, and a picker opened in a dialog sits above it, fully in view, and closes on Escape
+  without closing the dialog. Fields in a row line up at the top. A dialog scrolls only its body, with the
+  title and buttons fixed; pages scroll only in the main panel, so code blocks, transcripts and the question
+  panel no longer carry a scrollbar of their own. Tables go by the width of their card (a container query), so
+  beside an open sidebar on a tablet they drop the same columns as on a phone; tab rows wrap; a file path keeps
+  its file name and line and cuts its start. Long list-and-detail pages became a list and a page per item:
+  `verification/:segmentId` and `conventions/:conventionId`, and Ranking has Weights and Query log tabs.
+  Addresses and labels show the first 8 hex characters of a generated id (`lib/ids.ts`); organizations,
+  projects, sources and conventions are matched against the loaded lists, everything else through the new
+  `GET /api/v1/resolve?kind=&id=`, which answers only for what the key can read (a hidden item is a 404 like
+  a missing one, two matches a 409) backed by `KnowledgeStore.findIdsByPrefix`. An old link with a full id
+  still opens and the address switches to the short form; an id that finds nothing shows "Page not found".
+  `GET /verification` takes `segment=` for one passage's page. Names on the overview, organization, project,
+  job, source and item lists open their pages, as links, not only through the "…" menus.
+
 ## 4. Architecture
 
 ```
@@ -856,7 +874,7 @@ cannot be completed in the cloud build environment; their code paths are built a
 
 ### Phase 6 — User interface
 
-Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l built (D-102); no links into the code graph's UI (D-103); the name Charles and calmer header states (D-104). The UI uses the code
+Status: 6a and 6b built (D-088 to D-091); 6c built (D-092); 6d built (D-093); 6e built (D-094); 6f built (D-095); 6g built (D-096); review feedback applied (D-097); 6h built (D-098); 6i built (D-099); 6j built (D-100); 6k built (D-101); 6l built (D-102); no links into the code graph's UI (D-103); the name Charles and calmer header states (D-104); the code graph's review fixes (D-105). The UI uses the code
 graph's design system (`design/`, a copy of Cerebro's) and its stack, so the two products look and work like
 siblings (Cerebro's NORTHSTAR §17k, parts 9a to 9i). Each part is built on its own branch and checked on its
 own, in order; `pnpm --filter @kg/web demo` runs the app on sample data.
@@ -1274,3 +1292,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · 6l Conventions: per-repository page to confirm, reword, reject or reopen mined rules; `reopen` verdict; commit rules can't be confirmed or reworded; mining reports only new rules; placeholder page removed (D-102).
 - 2026-12-15 · No links into the code graph's UI: code references open this app's code view, the header shows the pairing as a status, the `codeProject=` address is gone; pairing and MCP unchanged (D-103).
 - 2026-12-15 · The UI shows the name Charles (from `brand.ts`), and the header's API and code-graph states are plain icon and text, with colour only when the API is down (D-104).
+- 2026-12-16 · The code graph's UI review fixes applied: one styled dropdown everywhere, aligned fields, one scrollbar inside the panel, tables that fit their card, item pages for verification and conventions, ranking tabs, short ids in addresses with `GET /resolve`, and names that open their pages (D-105).

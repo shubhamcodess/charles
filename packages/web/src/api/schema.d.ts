@@ -596,6 +596,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The full id a short id in a link stands for
+         * @description A project key with read scope, or the operator naming the project.
+         */
+        get: operations["getApiV1Resolve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/verification": {
         parameters: {
             query?: never;
@@ -2994,6 +3014,55 @@ export interface operations {
             };
         };
     };
+    getApiV1Resolve: {
+        parameters: {
+            query: {
+                /** @description source|artifact|segment|job */
+                kind: string;
+                /** @description the short id (6 to 32 hex characters) or a full id */
+                id: string;
+            };
+            header?: {
+                /** @description The project, when the operator token is used instead of a project key (or ?project=). */
+                "x-kg-project"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key, a wrong key, or too little scope */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found, or not visible to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getApiV1Verification: {
         parameters: {
             query?: {
@@ -3002,6 +3071,8 @@ export interface operations {
                 /** @description at most 100 (default 30) */
                 limit?: number;
                 offset?: number;
+                /** @description one passage by its full id, whatever its state */
+                segment?: string;
             };
             header?: {
                 /** @description The project, when the operator token is used instead of a project key (or ?project=). */

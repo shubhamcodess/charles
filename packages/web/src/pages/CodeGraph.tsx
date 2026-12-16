@@ -2,7 +2,6 @@ import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Network, PlugZap, XCircle } from "lucide-react";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
 import { api, unwrap, type Project } from "../api/client";
 import { useProjectDetail, useServerInfo } from "../api/queries";
 import { useSession } from "../api/session";
@@ -11,12 +10,13 @@ import { ConfirmDelete } from "../ui/Dialog";
 import { ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { NotFound } from "./NotFound";
+import { useIds } from "../shell/useScope";
 
 type TestResult = { ok: true; repositories?: number; sample?: string[] } | { ok: false; error: string };
 
 /** The project's pairing with a code graph: pair, test, open, unpair. */
 export function CodeGraphPage() {
-  const { projectId } = useParams();
+  const { projectId } = useIds();
   const session = useSession();
   const detail = useProjectDetail(projectId, session.kind === "operator");
   if (session.kind !== "operator") return <NotFound />;

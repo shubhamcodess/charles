@@ -1,7 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Bot, CheckCircle2, KeyRound, PlugZap, ShieldAlert, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
 import { getToken } from "../api/client";
 import { useServerInfo, useWhoami } from "../api/queries";
 import { useSession } from "../api/session";
@@ -10,6 +9,8 @@ import { CodeBlock, CopyField } from "../ui/Copy";
 import { PageHead, PageLink, Pill } from "../ui/States";
 import { CreateKey } from "./Keys";
 import skill from "../../../../skills/code-and-knowledge/SKILL.md?raw";
+import { useIds } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 type Client = "claude" | "json" | "other";
 const CLIENTS: { id: Client; label: string }[] = [
@@ -20,7 +21,7 @@ const CLIENTS: { id: Client; label: string }[] = [
 
 /** Connect a coding agent: the MCP address, a key, the config to paste, a live check and the skill. */
 export function AgentPage() {
-  const { projectId, orgId } = useParams();
+  const { projectId, orgId } = useIds();
   const session = useSession();
   const operator = session.kind === "operator";
   const server = useServerInfo();
@@ -60,7 +61,7 @@ export function AgentPage() {
         <section className="tile">
           <div className="listHead">
             <h2><span className="stepNo">2</span> A key for the agent</h2>
-            {operator && projectId && orgId && <PageLink to={`/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}/keys`}>All keys</PageLink>}
+            {operator && projectId && orgId && <PageLink to={`/o/${urlId(orgId)}/p/${urlId(projectId)}/keys`}>All keys</PageLink>}
           </div>
           <div className="pad">
             {made ? (

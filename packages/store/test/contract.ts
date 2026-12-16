@@ -58,6 +58,28 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect(await store.listArtifacts(projectId, { kinds: ["issue"] })).toHaveLength(0);
     });
 
+    it("finds ids by their first characters within one project and kind", async () => {
+      const hex = artifactId.slice(4, 12);
+      expect(await store.findIdsByPrefix(projectId, "Artifact", `art_${hex}`)).toEqual([artifactId]);
+      expect(await store.findIdsByPrefix(projectId, "Segment", `art_${hex}`)).toEqual([]);
+      expect(await store.findIdsByPrefix("prj_other", "Artifact", `art_${hex}`)).toEqual([]);
+      expect(await store.findIdsByPrefix(projectId, "Source", "src")).toEqual(["src1"]);
+      // A second project with two items, so one project's lookup never sees the other's and the limit holds.
+      const other = newId("prj");
+      await store.upsertProject({ id: other, organizationId: "org1", name: "Other", createdAt: T0 });
+      const two = [newId("art"), newId("art")];
+      for (const [i, id] of two.entries())
+        await store.upsertArtifact({ id, projectId: other, sourceId: "src1", kind: "page", externalId: `x${i}`, title: "Other", authors: [], version: 1, contentHash: "x", status: "live", authority: 0.5, recordedAt: T0 });
+      try {
+        expect(await store.findIdsByPrefix(other, "Artifact", "art_", 10)).toEqual([...two].sort());
+        expect(await store.findIdsByPrefix(other, "Artifact", "art_")).toHaveLength(2);
+        expect(await store.findIdsByPrefix(other, "Artifact", "art_", 1)).toHaveLength(1);
+        expect(await store.findIdsByPrefix(projectId, "Artifact", "art_", 10)).toEqual([artifactId]);
+      } finally {
+        await store.deleteProject(other);
+      }
+    });
+
     it("counts what each source holds", async () => {
       const counts = await store.countBySource(projectId);
       expect(counts["src1"]?.artifacts).toBeGreaterThanOrEqual(1);

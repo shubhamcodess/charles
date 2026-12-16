@@ -1,7 +1,7 @@
 import { ErrorList, ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowRight, ChevronLeft, ChevronRight, Cpu, RotateCcw, XCircle } from "lucide-react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap, type Job } from "../api/client";
 import { useCan, useJob, useJobList, useSources } from "../api/queries";
 import { absolute, fmt, jobKindLabel, timeAgo } from "../lib/format";
@@ -12,6 +12,9 @@ import {
 import { Dialog } from "../ui/Dialog";
 import { Empty, ErrorState, jobStateLabel, jobTone, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
+import { Select } from "../ui/Select";
+import { useIds, useResolved } from "../shell/useScope";
+import { urlId, shortId } from "../lib/ids";
 
 /** Cancel and retry, with the lists that show jobs read again after. */
 export function useJobActions(projectId?: string) {
@@ -36,23 +39,26 @@ export function useJobActions(projectId?: string) {
 
 /** Every job in the project with its live state; filter by state, kind and source; cancel and retry. */
 export function JobsPage() {
-  const { orgId, projectId } = useParams();
+  const { orgId, projectId } = useIds();
   const [params, setParams] = useSearchParams();
-  const filter = jobFilterFrom(params);
-  const list = useJobList(projectId, jobQuery(filter));
+  const asked = jobFilterFrom(params);
+  // The address carries short ids: the source filter and the open job are matched back to full ones first.
+  const sourceKey = useResolved("source", projectId, asked.source);
+  const filter = { ...asked, ...(asked.source ? { source: sourceKey } : {}) };
+  const list = useJobList(!asked.source || sourceKey ? projectId : undefined, jobQuery(filter));
   const sources = useSources(projectId);
   const can = useCan(projectId);
   const actions = useJobActions(projectId);
   const sourceName = (id: string) => sources.data?.find((s) => s.id === id)?.name;
   const set = (patch: Partial<JobFilter>) => setParams(jobFilterParams({ ...filter, offset: 0, ...patch }));
-  const openJob = params.get("job") ?? undefined;
+  const openJob = useResolved("job", projectId, params.get("job"));
   const showJob = (id?: string) => {
     const next = new URLSearchParams(params);
     if (id) next.set("job", id);
     else next.delete("job");
     setParams(next);
   };
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
 
   const counts = list.data?.counts;
   const total = counts ? Object.values(counts).reduce((a, b) => a + b, 0) : undefined;
@@ -76,15 +82,15 @@ export function JobsPage() {
             ))}
           </div>
           <div className="row tight jobFilters">
-            <select className="input sm" aria-label="Kind" value={filter.kind ?? ""} onChange={(e) => set({ kind: e.target.value || undefined })}>
-              <option value="">Every kind</option>
-              {JOB_KINDS.map((k) => <option key={k} value={k}>{jobKindLabel(k)}</option>)}
-            </select>
-            <select className="input sm" aria-label="Source" value={filter.source ?? ""} onChange={(e) => set({ source: e.target.value || undefined })}>
-              <option value="">Every source</option>
-              {(sources.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              {filter.source && !sourceName(filter.source) && <option value={filter.source}>{filter.source}</option>}
-            </select>
+            <Select className="sm" label="Kind" value={filter.kind ?? ""} onChange={(v) => set({ kind: v || undefined })}
+              options={[{ value: "", label: "Every kind" }, ...JOB_KINDS.map((k) => ({ value: k, label: jobKindLabel(k) }))]} />
+            <Select className="sm" label="Source" value={filter.source ?? ""} onChange={(v) => set({ source: v || undefined })}
+              search={(sources.data?.length ?? 0) > 8} searchPlaceholder="Find a source"
+              options={[
+                { value: "", label: "Every source" },
+                ...(sources.data ?? []).map((s) => ({ value: s.id, label: s.name })),
+                ...(filter.source && !sourceName(filter.source) ? [{ value: filter.source, label: filter.source }] : []),
+              ]} />
           </div>
         </div>
         {active > 0 && (
@@ -111,8 +117,8 @@ export function JobsPage() {
                   return (
                     <tr key={j.id} className="clickRow" onClick={() => showJob(j.id)}>
                       <td>
-                        <b>{jobKindLabel(j.kind)}{HEAVY_JOB_KINDS.has(j.kind) && <Cpu className="i heavyMark" aria-label="heavy" />}</b>
-                        <small>{subject ?? j.id}</small>
+                        <button type="button" className="titleBtn" onClick={(e) => { e.stopPropagation(); showJob(j.id); }}>{jobKindLabel(j.kind)}{HEAVY_JOB_KINDS.has(j.kind) && <Cpu className="i heavyMark" aria-label="heavy" />}</button>
+                        <small>{subject ?? shortId(j.id)}</small>
                         {j.error && <span className="errLine"><ErrorText error={j.error} /></span>}
                       </td>
                       <td>
@@ -179,7 +185,7 @@ export function JobDetail({ projectId, jobId, onClose, sourceName, base }: {
         ["Lease runs out", j.leaseUntil ? absolute(j.leaseUntil) : undefined],
         ["Last sign of life", j.heartbeatAt ? timeAgo(j.heartbeatAt) : undefined, absolute(j.heartbeatAt)],
         ["File", j.payload.doc?.title],
-        ["Job id", j.id],
+        ["Job id", shortId(j.id), j.id],
       ]
     : [];
   return (
@@ -191,7 +197,7 @@ export function JobDetail({ projectId, jobId, onClose, sourceName, base }: {
         j && (
           <>
             {sourceId && sourceName(sourceId) && (
-              <button className="btn secondary grow" onClick={() => { onClose(); navigate(`${base}/sources/${encodeURIComponent(sourceId)}`); }}>
+              <button className="btn secondary grow" onClick={() => { onClose(); navigate(`${base}/sources/${urlId(sourceId)}`); }}>
                 {sourceName(sourceId)} <ArrowRight className="i" />
               </button>
             )}
@@ -210,7 +216,7 @@ export function JobDetail({ projectId, jobId, onClose, sourceName, base }: {
         <>
           <div className="jobHead">
             <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
-            {sourceId && <span className="note">{sourceName(sourceId) ?? sourceId}</span>}
+            {sourceId && <span className="note">{sourceName(sourceId) ?? shortId(sourceId)}</span>}
             {j.state === "running" && <span className="spin" aria-label="running" />}
           </div>
           {waitingText(j) && <p className="note">This job {waitingText(j)}.</p>}

@@ -1,11 +1,12 @@
-import { Activity, ArrowRight, DatabaseZap, FileText, FolderOpen, GitBranch, Github, MessagesSquare, Upload, type LucideIcon } from "lucide-react";
+import { Activity, ArrowRight, ChevronRight, DatabaseZap, FileText, FolderOpen, GitBranch, Github, MessagesSquare, Upload, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useJobs, useOverview } from "../api/queries";
 import { absolute, fmt, jobKindLabel, sourceKindLabel, timeAgo } from "../lib/format";
 import { artifactKindLabel } from "../lib/jobs";
 import { projectPath, useScope } from "../shell/useScope";
 import { Empty, ErrorState, jobStateLabel, jobTone, ListSkeleton, PageHead, PageLink, Pill, Skeleton } from "../ui/States";
+import { urlId, shortId } from "../lib/ids";
 
 const SOURCE_ICONS: Record<string, LucideIcon> = {
   git: GitBranch, github: Github, confluence: FileText, jira: FileText, folder: FolderOpen, upload: Upload, channel: MessagesSquare,
@@ -72,18 +73,21 @@ export function Overview() {
                 Add a repository, a Confluence space, a Jira project or a folder, and it is read into the project. Add one from Sources.
               </Empty>
             ) : (
-              <ul className="list">
+              <ul className="list links">
                 {sources.map((s) => {
                   const Icon = SOURCE_ICONS[s.kind] ?? DatabaseZap;
                   return (
-                    <li key={s.id} className="withIcon clickRow" onClick={() => navigate(`${base("sources")}/${encodeURIComponent(s.id)}`)}>
-                      <span className="srcKind" aria-hidden><Icon /></span>
-                      <div className="t">
-                        {s.name}
-                        {s.lastError ? <span className="errLine" title={s.lastError}>{s.lastError}</span> : <small>{sourceKindLabel(s.kind)} · {ROUTES[s.route] ?? s.route}</small>}
-                      </div>
-                      {s.lastError ? <Pill tone="bad">Failed</Pill> : s.lastSyncAt ? <Pill tone="ok">Synced</Pill> : <Pill>Not synced</Pill>}
-                      <span className="when" title={absolute(s.lastSyncAt)}>{timeAgo(s.lastSyncAt)}</span>
+                    <li key={s.id}>
+                      <Link className="lrow withIcon" to={`${base("sources")}/${urlId(s.id)}`}>
+                        <span className="srcKind" aria-hidden><Icon /></span>
+                        <div className="t">
+                          {s.name}
+                          {s.lastError ? <span className="errLine" title={s.lastError}>{s.lastError}</span> : <small>{sourceKindLabel(s.kind)} · {ROUTES[s.route] ?? s.route}</small>}
+                        </div>
+                        {s.lastError ? <Pill tone="bad">Failed</Pill> : s.lastSyncAt ? <Pill tone="ok">Synced</Pill> : <Pill>Not synced</Pill>}
+                        <span className="when" title={absolute(s.lastSyncAt)}>{timeAgo(s.lastSyncAt)}</span>
+                        <ChevronRight className="i go" aria-hidden />
+                      </Link>
                     </li>
                   );
                 })}
@@ -106,15 +110,18 @@ export function Overview() {
               <Empty icon={<Activity className="i" />} title="No jobs yet">A job starts when a source syncs.</Empty>
             ) : (
               <>
-                <ul className="list">
+                <ul className="list links">
                   {jobs.data!.items.map((j) => (
-                    <li key={j.id} className="clickRow" onClick={() => navigate(`${base("jobs")}?job=${encodeURIComponent(j.id)}`)}>
-                      <div className="t">
-                        {jobKindLabel(j.kind)}{j.payload.doc?.title ? `: ${j.payload.doc.title}` : ""}
-                        {j.error ? <span className="errLine" title={j.error}>{j.error}</span> : <small>{j.id}{j.attempts > 1 ? ` · attempt ${j.attempts}` : ""}</small>}
-                      </div>
-                      <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
-                      <span className="when" title={absolute(j.finishedAt ?? j.startedAt ?? j.createdAt)}>{timeAgo(j.finishedAt ?? j.startedAt ?? j.createdAt)}</span>
+                    <li key={j.id}>
+                      <Link className="lrow" to={`${base("jobs")}?job=${urlId(j.id)}`}>
+                        <div className="t">
+                          {jobKindLabel(j.kind)}{j.payload.doc?.title ? `: ${j.payload.doc.title}` : ""}
+                          {j.error ? <span className="errLine" title={j.error}>{j.error}</span> : <small>{shortId(j.id)}{j.attempts > 1 ? ` · attempt ${j.attempts}` : ""}</small>}
+                        </div>
+                        <Pill tone={jobTone(j.state)}>{jobStateLabel(j.state)}</Pill>
+                        <span className="when" title={absolute(j.finishedAt ?? j.startedAt ?? j.createdAt)}>{timeAgo(j.finishedAt ?? j.startedAt ?? j.createdAt)}</span>
+                        <ChevronRight className="i go" aria-hidden />
+                      </Link>
                     </li>
                   ))}
                 </ul>

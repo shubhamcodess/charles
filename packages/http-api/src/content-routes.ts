@@ -12,6 +12,14 @@ import { HttpError, page, paging, route, str, strs, type Route } from "./router.
 import type { HttpApiDeps } from "./server.js";
 
 /** Sources as callers see them: no sync cursor, no credential id. */
+/** What /resolve takes: the kind a short id stands for, its store label and its id prefix. */
+const RESOLVE_KINDS: Record<string, { label: "Source" | "Artifact" | "Segment" | "Job"; prefix: string }> = {
+  source: { label: "Source", prefix: "src" },
+  artifact: { label: "Artifact", prefix: "art" },
+  segment: { label: "Segment", prefix: "seg" },
+  job: { label: "Job", prefix: "job" },
+};
+
 export function publicSource<T extends { cursor?: unknown; credentialId?: string }>(s: T): Omit<T, "cursor" | "credentialId"> & { hasCredential: boolean } {
   const { cursor: _c, credentialId, ...rest } = s;
   return { ...rest, hasCredential: !!credentialId };
@@ -284,9 +292,26 @@ export function verifyRoutes(deps: HttpApiDeps): Route[] {
   const VERDICTS = ["supported", "contradicted", "insufficient"];
   const STATES = ["drifted", "verified", "unverifiable"] as const;
   return [
+    // A short id in a link (the first characters after the prefix) back to the full id. Something the
+    // viewer cannot read answers exactly like something that is not there.
+    route("GET", "/api/v1/resolve", "read", { tag: "Knowledge", summary: "The full id a short id in a link stands for", query: { kind: "*string, source|artifact|segment|job", id: "*string, the short id (6 to 32 hex characters) or a full id" } }, async ({ projectId, query, viewer }) => {
+      const kind = RESOLVE_KINDS[query.get("kind") ?? ""];
+      if (!kind) throw new InputError(`kind must be one of ${Object.keys(RESOLVE_KINDS).join(", ")}`);
+      const raw = (query.get("id") ?? "").trim().toLowerCase();
+      const hex = raw.startsWith(`${kind.prefix}_`) ? raw.slice(kind.prefix.length + 1) : raw;
+      if (!/^[0-9a-f]{6,32}$/.test(hex)) throw new InputError("id must be 6 to 32 hex characters, or a full id");
+      const found = await store.findIdsByPrefix(projectId, kind.label, `${kind.prefix}_${hex}`, 10);
+      const vis = new VisibilityCheck(store, viewer);
+      const seen = kind.label === "Segment" ? await vis.visibleSegments(found) : undefined;
+      const mine = [];
+      for (const id of found) if (kind.label === "Artifact" ? await vis.artifactVisible(id) : seen ? seen.has(id) : true) mine.push(id);
+      if (mine.length === 0) throw new NotFoundError(query.get("kind")!, raw);
+      if (mine.length > 1) throw new HttpError(409, `more than one ${query.get("kind")} starts with ${raw}; use more of the id`);
+      return { id: mine[0]! };
+    }),
     // What was checked and how it came out, a state at a time. A plain read of the store, so it answers
     // on a server without a verifier too (everything shows as never checked there).
-    route("GET", "/api/v1/verification", "read", { tag: "Verification", summary: "Checked passages by state, with their claims and the commit each was checked at", query: { state: "string, drifted|verified|unverifiable (default drifted)", limit: "integer, at most 100 (default 30)", offset: "integer" } }, async ({ projectId, query, viewer }) => {
+    route("GET", "/api/v1/verification", "read", { tag: "Verification", summary: "Checked passages by state, with their claims and the commit each was checked at", query: { state: "string, drifted|verified|unverifiable (default drifted)", limit: "integer, at most 100 (default 30)", offset: "integer", segment: "string, one passage by its full id, whatever its state" } }, async ({ projectId, query, viewer }) => {
       const state = (query.get("state") ?? "drifted") as (typeof STATES)[number];
       if (!STATES.includes(state)) throw new InputError(`state must be one of ${STATES.join(", ")}`);
       const p = paging(query, 30, 100);
@@ -295,7 +320,8 @@ export function verifyRoutes(deps: HttpApiDeps): Route[] {
       const visible = checked.filter((x) => seen.has(x.id));
       const counts = Object.fromEntries(STATES.map((st) => [st, visible.filter((x) => x.verification === st).length])) as Record<(typeof STATES)[number], number>;
       // Newest first: a stale page is often the newer one, so its date gives nothing away.
-      const one = page(visible.filter((x) => x.verification === state).sort((a, b) => b.validFrom.localeCompare(a.validFrom) || a.id.localeCompare(b.id)), p);
+      const only = query.get("segment");
+      const one = page(visible.filter((x) => (only ? x.id === only : x.verification === state)).sort((a, b) => b.validFrom.localeCompare(a.validFrom) || a.id.localeCompare(b.id)), p);
       const claims = await store.listClaims(projectId, one.items.map((x) => x.id));
       const titles = new Map<string, string>();
       for (const id of new Set(one.items.map((x) => x.artifactId))) titles.set(id, (await store.getArtifact(id))?.title ?? "");

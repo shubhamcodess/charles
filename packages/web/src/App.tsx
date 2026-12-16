@@ -22,9 +22,9 @@ import { ReaderPage } from "./pages/Reader";
 import { DecisionsPage } from "./pages/Decisions";
 import { InterviewPage } from "./pages/Interview";
 import { CodePage } from "./pages/Code";
-import { ConventionsPage } from "./pages/Conventions";
+import { ConventionItemPage, ConventionsPage } from "./pages/Conventions";
 import { RankingPage } from "./pages/Ranking";
-import { VerificationPage } from "./pages/Verification";
+import { VerificationItemPage, VerificationPage } from "./pages/Verification";
 import { OrgRedirect, RootRedirect, CodeRedirect } from "./pages/Redirects";
 import { SignIn, Unreachable } from "./pages/SignIn";
 import { SystemPage } from "./pages/System";
@@ -54,9 +54,11 @@ function makeRouter(signOut: () => void, canSignOut: () => boolean) {
         { path: "o/:orgId/p/:projectId/decisions", element: <DecisionsPage /> },
         { path: "o/:orgId/p/:projectId/channel", element: <InterviewPage /> },
         { path: "o/:orgId/p/:projectId/verification", element: <VerificationPage /> },
+        { path: "o/:orgId/p/:projectId/verification/:segmentId", element: <VerificationItemPage /> },
         { path: "o/:orgId/p/:projectId/ranking", element: <RankingPage /> },
         { path: "o/:orgId/p/:projectId/code", element: <CodePage /> },
         { path: "o/:orgId/p/:projectId/conventions", element: <ConventionsPage /> },
+        { path: "o/:orgId/p/:projectId/conventions/:conventionId", element: <ConventionItemPage /> },
         { path: "o/:orgId/p/:projectId/credentials", element: <CredentialsPage /> },
         { path: "o/:orgId/p/:projectId/keys", element: <KeysPage /> },
         { path: "o/:orgId/p/:projectId/code-graph", element: <CodeGraphPage /> },

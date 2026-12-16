@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useSession } from "../api/session";
+import { shortenAddress } from "../lib/ids";
 import { useStored, useTheme } from "../lib/prefs";
+import { NotFound } from "../pages/NotFound";
+import { ListSkeleton } from "../ui/States";
 import { Header } from "./Header";
 import { Sidebar } from "./Sidebar";
 import { useScope } from "./useScope";
@@ -15,7 +18,14 @@ export function AppShell({ onSignOut, canSignOut }: { onSignOut: () => void; can
   const [theme, toggleTheme] = useTheme();
   const [collapsed, setCollapsed] = useStored("kg.sidebarCollapsed", false);
   const [drawer, setDrawer] = useState(false);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+
+  // An old link with full ids opens the same page with short ones.
+  useEffect(() => {
+    const short = shortenAddress(pathname, search);
+    if (short) navigate(short, { replace: true });
+  }, [pathname, search, navigate]);
 
   const togglePanel = useCallback(() => (isNarrow() ? setDrawer((d) => !d) : setCollapsed(!collapsed)), [collapsed, setCollapsed]);
 
@@ -42,7 +52,9 @@ export function AppShell({ onSignOut, canSignOut }: { onSignOut: () => void; can
       <div className="main">
         <Header scope={scope} theme={theme} onToggleTheme={toggleTheme} onTogglePanel={togglePanel} onSignOut={onSignOut} canSignOut={canSignOut} />
         <main className="content" id="main">
-          <Tooltip.Provider delayDuration={300}><Outlet /></Tooltip.Provider>
+          <Tooltip.Provider delayDuration={300}>
+            {scope.missing ? <NotFound /> : scope.resolving ? <div className="page"><ListSkeleton rows={4} /></div> : <Outlet />}
+          </Tooltip.Provider>
         </main>
       </div>
     </div>

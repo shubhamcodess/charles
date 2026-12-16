@@ -8,6 +8,7 @@ import { useSession } from "../api/session";
 import type { Theme } from "../lib/prefs";
 import { Switcher } from "./Switcher";
 import { projectPath, type RouteScope } from "./useScope";
+import { urlId } from "../lib/ids";
 
 export function Tip({ label, kbd, children, side = "bottom" }: { label: ReactNode; kbd?: string; children: ReactNode; side?: "bottom" | "right" }) {
   return (
@@ -137,7 +138,7 @@ export function Header({ scope, theme, onToggleTheme, onTogglePanel, onSignOut, 
             value={scope.orgId}
             loading={orgs.isLoading}
             options={(orgs.data ?? []).map((o) => ({ id: o.id, name: o.name }))}
-            onPick={(id) => nav(`/o/${encodeURIComponent(id)}`)}
+            onPick={(id) => nav(`/o/${urlId(id)}`)}
             footer={
               session.kind === "operator" ? (
                 <Menu.Item className="opt" onSelect={() => nav("/admin/organizations")}>
@@ -157,7 +158,7 @@ export function Header({ scope, theme, onToggleTheme, onTogglePanel, onSignOut, 
             onPick={(id) => scope.orgId && nav(projectPath(scope.orgId, id, page))}
             footer={
               session.kind === "operator" && scope.orgId ? (
-                <Menu.Item className="opt" onSelect={() => nav(`/o/${encodeURIComponent(scope.orgId!)}/projects`)}>
+                <Menu.Item className="opt" onSelect={() => nav(`/o/${urlId(scope.orgId!)}/projects`)}>
                   <Boxes className="i" /> Manage projects
                   <ArrowRight className="i arrowEnd" aria-hidden />
                 </Menu.Item>
