@@ -19,13 +19,21 @@ and decision behind it.
 Status, decisions and the full plan: [`NORTHSTAR.md`](NORTHSTAR.md). Working on the code:
 [`CLAUDE.md`](CLAUDE.md).
 
-## Quick start (development)
+## Run it on your Mac
+
+**[docs/local-setup.md](docs/local-setup.md)** goes step by step from a fresh Mac to a running server
+with your first Jira, Confluence and Git sources, and covers backups, the master key, updating after a
+`git pull`, running beside the code graph and troubleshooting. Your data lives in `~/.knowledge-layer`,
+outside the repository, so no amount of work in the repository touches it.
+
+The short version:
 
 ```bash
-pnpm install
-pnpm test
-docker compose up -d neo4j        # own Neo4j on bolt://localhost:7688
-cp .env.example .env              # set KG_NEO4J_PASSWORD and KG_MASTER_KEY
+pnpm install && pnpm build
+cp .env.example .env              # set KG_NEO4J_PASSWORD; kg and docker compose both read it
+docker compose up -d neo4j        # own Neo4j on bolt://localhost:7688, data in ~/.knowledge-layer/neo4j
+pnpm cli init                     # data folder and master key
+pnpm cli serve                    # http://127.0.0.1:8790/ (start the worker and Ollama first)
 ```
 
 ## Running models on a Mac

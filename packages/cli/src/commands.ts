@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { webUiDir } from "./web-ui.js";
 import { openRuntime, writeMasterKey, type Runtime } from "./runtime.js";
+import { dataDirWarning } from "./local-setup.js";
 
 export interface Io {
   out: (line: string) => void;
@@ -75,12 +76,17 @@ Secrets are never taken as command-line arguments; pass them through an environm
 const SCOPES: KeyScope[] = ["read", "write", "admin"];
 
 export async function run(argv: string[], io: Io): Promise<number> {
-  const [cmd, sub, ...rest] = argv;
+  // pnpm 10 passes the "--" of `pnpm cli -- <args>` through to the script.
+  const [cmd, sub, ...rest] = argv[0] === "--" ? argv.slice(1) : argv;
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") {
     io.out(HELP);
     return 0;
   }
   const settings = loadSettings(io.env);
+  if (cmd === "init" || cmd === "serve") {
+    const warning = dataDirWarning(settings.dataDir);
+    if (warning) io.err(`Warning: ${warning}`);
+  }
   if (cmd === "init") {
     const k = await writeMasterKey(settings);
     io.out(`Data folder: ${settings.dataDir}`);
