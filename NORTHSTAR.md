@@ -720,6 +720,19 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   `GET /verification` takes `segment=` for one passage's page. Names on the overview, organization, project,
   job, source and item lists open their pages, as links, not only through the "…" menus.
 
+### Local setup
+
+- **D-106 · 2026-12-16 · Data lives outside the repository; `kg` reads the checkout's `.env`.**
+  Shubham is setting the product up on his Mac and wants his data to survive any amount of work in the
+  repository. Docker Compose kept Neo4j's files in `./data` inside the checkout (lost with `git clean -fdx`, a
+  fresh clone or a removed worktree), while the CLI and the worker defaulted to `~/.knowledge-layer`, and the
+  CLI never read `.env`, so a password or data folder set there reached the database but not the server.
+  Now Compose defaults to `${HOME}/.knowledge-layer` too and publishes Neo4j on 127.0.0.1 only;
+  `.env.example` leaves `KG_DATA_DIR` unset; `kg` lays the checkout's `.env` under the shell's environment
+  (the shell wins, `packages/cli/src/local-setup.ts`); `kg init` and `kg serve` warn when the data folder sits
+  inside a git checkout; and a leading `--` (passed through by `pnpm cli -- ...` in pnpm 10) is ignored. The
+  step-by-step Mac guide, with backups, the master key, updates and a clean reset, is `docs/local-setup.md`.
+
 ## 4. Architecture
 
 ```
@@ -1293,3 +1306,4 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · No links into the code graph's UI: code references open this app's code view, the header shows the pairing as a status, the `codeProject=` address is gone; pairing and MCP unchanged (D-103).
 - 2026-12-15 · The UI shows the name Charles (from `brand.ts`), and the header's API and code-graph states are plain icon and text, with colour only when the API is down (D-104).
 - 2026-12-16 · The code graph's UI review fixes applied: one styled dropdown everywhere, aligned fields, one scrollbar inside the panel, tables that fit their card, item pages for verification and conventions, ranking tabs, short ids in addresses with `GET /resolve`, and names that open their pages (D-105).
+- 2026-12-16 · Mac setup guide (`docs/local-setup.md`); data folder outside the repository for Neo4j too, `kg` reads `.env`, data-in-checkout warning, Neo4j on loopback only (D-106).
