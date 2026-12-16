@@ -515,3 +515,37 @@ describe("conventions helpers (6l)", () => {
     expect([...list].sort(byStrength).map((c) => c.id)).toEqual(["3", "2", "1"]);
   });
 });
+
+import { fullId, isFullId, shortenAddress, shortId, urlId } from "../src/lib/ids.js";
+
+describe("short ids in addresses and on screen", () => {
+  const art = "art_52634f47ea902e8514c47907cc1296bf";
+  const src = "src_5e616b4f39238f06d99ef32d892d8daa";
+  it("shortens generated ids and leaves readable ones alone", () => {
+    expect(shortId(art)).toBe("52634f47");
+    expect(shortId("prj_shop")).toBe("prj_shop");
+    expect(shortId("eval-org")).toBe("eval-org");
+    expect(urlId("org 1")).toBe("org%201");
+  });
+  it("tells a short key from a full id", () => {
+    expect(isFullId("52634f47")).toBe(false);
+    expect(isFullId(art)).toBe(true);
+    expect(isFullId("prj_shop")).toBe(true);
+    expect(isFullId("eval-org")).toBe(true);
+  });
+  it("finds the one full id a short key names", () => {
+    const other = "art_52634f48aaaaaaaaaaaaaaaaaaaaaaaa";
+    expect(fullId("52634f47", [art, other])).toBe(art);
+    expect(fullId(art, [art])).toBe(art);
+    expect(fullId("5263", [art])).toBeUndefined();
+    expect(fullId("52634f4", [art, "art_52634f4bbbbbbbbbbbbbbbbbbbbbbbbb"])).toBeUndefined();
+    expect(fullId("prj_shop", ["prj_shop"])).toBe("prj_shop");
+    expect(fullId("deadbeef", [art])).toBeUndefined();
+  });
+  it("rewrites long ids in an address and keeps search words as typed", () => {
+    expect(shortenAddress(`/o/eval-org/p/prj_shop/artifacts/${art}`, "")).toBe("/o/eval-org/p/prj_shop/artifacts/52634f47");
+    expect(shortenAddress("/o/eval-org/p/prj_shop/jobs", `?source=${src}&kind=sync`)).toBe("/o/eval-org/p/prj_shop/jobs?source=5e616b4f&kind=sync");
+    expect(shortenAddress("/o/eval-org/p/prj_shop/ask", `?q=${art}`)).toBeUndefined();
+    expect(shortenAddress("/o/eval-org/p/prj_shop/artifacts/52634f47", "")).toBeUndefined();
+  });
+});

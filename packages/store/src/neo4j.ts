@@ -39,6 +39,7 @@ import type {
   SegmentFilter,
   SegmentPatch,
   SnapshotRecord,
+  IdPrefixKind,
 } from "./port.js";
 
 export interface Neo4jOptions {
@@ -259,6 +260,15 @@ export class Neo4jStore implements KnowledgeStore {
     return (
       await this.getMany<Artifact>("Artifact", "n.sourceId = $s AND n.externalId = $e AND n.projectId = $p", { p: projectId, s: sourceId, e: externalId })
     )[0];
+  }
+  async findIdsByPrefix(projectId: string, kind: IdPrefixKind, prefix: string, limit = 2) {
+    // The item_id constraint's index serves STARTS WITH, so this stays a range seek however big the project.
+    const r = await this.read((tx) =>
+      tx.run(`MATCH (n:Item) WHERE n.id STARTS WITH $pre AND n:${kind} AND n.projectId = $p RETURN n.id AS id ORDER BY n.id LIMIT $lim`, {
+        pre: prefix, p: projectId, lim: neo4j.int(limit),
+      }),
+    );
+    return r.records.map((x) => x.get("id") as string);
   }
   listArtifacts(projectId: string, f: ArtifactFilter = {}) {
     return this.getMany<Artifact>(

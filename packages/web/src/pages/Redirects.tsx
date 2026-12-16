@@ -1,14 +1,15 @@
 import { Boxes, Building2, Plus } from "lucide-react";
 import { useState } from "react";
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useAllProjects, useOrganizations, useProjects } from "../api/queries";
 import { useSession } from "../api/session";
 import { loadScope } from "../lib/prefs";
-import { projectPath } from "../shell/useScope";
+import { projectPath, useIds } from "../shell/useScope";
 import { Empty, ErrorState, ListSkeleton, PageHead } from "../ui/States";
 import { CreateOrganization } from "./Organizations";
 import { CreateProject } from "./Projects";
 import { NotFound } from "./NotFound";
+import { urlId } from "../lib/ids";
 
 /** "/": a project key goes to its project; the operator to the last project used, else the first organization. */
 export function RootRedirect() {
@@ -22,7 +23,7 @@ export function RootRedirect() {
   const list = orgs.data ?? [];
   const last = loadScope();
   if (last.orgId && last.projectId && list.some((o) => o.id === last.orgId)) return <Navigate to={projectPath(last.orgId, last.projectId)} replace />;
-  if (list.length > 0) return <Navigate to={`/o/${encodeURIComponent(list[0]!.id)}`} replace />;
+  if (list.length > 0) return <Navigate to={`/o/${urlId(list[0]!.id)}`} replace />;
   return (
     <div className="page">
       <PageHead title="Welcome" desc="This server keeps what a software project knows outside its code, and serves it to people and agents." />
@@ -35,14 +36,14 @@ export function RootRedirect() {
           An organization holds projects, and a project holds the sources that are read together. Start with an organization, then add a project to it.
         </Empty>
       </div>
-      <CreateOrganization open={creating} onClose={() => setCreating(false)} onCreated={(o) => nav(`/o/${encodeURIComponent(o.id)}`)} />
+      <CreateOrganization open={creating} onClose={() => setCreating(false)} onCreated={(o) => nav(`/o/${urlId(o.id)}`)} />
     </div>
   );
 }
 
 /** "/o/:orgId": the last project of this organization, else its first project. */
 export function OrgRedirect() {
-  const { orgId } = useParams();
+  const { orgId } = useIds();
   const session = useSession();
   const projects = useProjects(orgId);
   const [creating, setCreating] = useState(false);

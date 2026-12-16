@@ -2536,6 +2536,72 @@
         }
       }
     },
+    "/api/v1/resolve": {
+      "get": {
+        "operationId": "getApiV1Resolve",
+        "summary": "The full id a short id in a link stands for",
+        "description": "A project key with read scope, or the operator naming the project.",
+        "tags": [
+          "Knowledge"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "source|artifact|segment|job"
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "the short id (6 to 32 hex characters) or a full id"
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        }
+      }
+    },
     "/api/v1/verification": {
       "get": {
         "operationId": "getApiV1Verification",
@@ -2578,6 +2644,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "segment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "one passage by its full id, whatever its state"
           },
           {
             "name": "x-kg-project",

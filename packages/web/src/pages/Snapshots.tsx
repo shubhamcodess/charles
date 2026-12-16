@@ -2,15 +2,16 @@ import { ErrorText } from "../ui/ErrorText";
 import { useQueryClient } from "@tanstack/react-query";
 import { Camera, CheckCircle2, Download, Upload, XCircle } from "lucide-react";
 import { useRef, useState } from "react";
-import { useParams } from "react-router-dom";
 import { AUTH_EVENT, authHeader, getToken } from "../api/client";
 import { useOrganizations, useServerInfo, useWhoami } from "../api/queries";
 import { useSession } from "../api/session";
 import { fmt } from "../lib/format";
 import { errorText } from "../lib/http";
-import { projectPath } from "../shell/useScope";
+import { projectPath, useIds } from "../shell/useScope";
 import { Empty, ListSkeleton, PageHead, PageLink } from "../ui/States";
 import { NotFound } from "./NotFound";
+import { Select } from "../ui/Select";
+import { urlId } from "../lib/ids";
 
 export interface ImportReport {
   project: string;
@@ -23,7 +24,7 @@ export interface ImportReport {
 
 /** Download a project as a snapshot, or load one made on another machine. */
 export function SnapshotsPage() {
-  const { projectId } = useParams();
+  const { projectId } = useIds();
   const session = useSession();
   const server = useServerInfo();
   if (session.kind !== "operator") return <NotFound />;
@@ -61,7 +62,7 @@ function DownloadSnapshot({ projectId }: { projectId: string }) {
     setBusy(true);
     setError(undefined);
     try {
-      const res = await fetch(`/api/v1/admin/projects/${encodeURIComponent(projectId)}/snapshot`, { headers: authHeader(getToken()) });
+      const res = await fetch(`/api/v1/admin/projects/${urlId(projectId)}/snapshot`, { headers: authHeader(getToken()) });
       if (res.status === 401) window.dispatchEvent(new Event(AUTH_EVENT));
       if (!res.ok) throw new Error(errorText(res.status, await res.text()));
       const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `${projectId}.tar`;
@@ -144,9 +145,8 @@ function ImportSnapshot() {
         </div>
         <div className="field">
           <label htmlFor="snapOrg">Organization</label>
-          <select id="snapOrg" className="input" value={orgId} onChange={(e) => setOrg(e.target.value)}>
-            {(orgs.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
+          <Select id="snapOrg" value={orgId} onChange={setOrg} search={(orgs.data?.length ?? 0) > 8} searchPlaceholder="Find an organization"
+            options={(orgs.data ?? []).map((o) => ({ value: o.id, label: o.name }))} />
         </div>
         <label className="check">
           <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />

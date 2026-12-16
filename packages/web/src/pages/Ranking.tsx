@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, FlaskConical, MessageSquareText, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
 import { useCan, useQueryLog, useRank, type LearnReport, type RankWeights } from "../api/queries";
 import { timeAgo } from "../lib/format";
@@ -10,27 +10,43 @@ import { Dialog } from "../ui/Dialog";
 import { ErrorText } from "../ui/ErrorText";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
+import { useIds } from "../shell/useScope";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /** The weights that order answers, learning them from feedback, and the query log they learn from. */
 export function RankingPage() {
-  const { projectId } = useParams();
+  const { projectId } = useIds();
   const can = useCan(projectId);
+  const [params, setParams] = useSearchParams();
+  // Two pages in one: the weights and learning them, and the query log they learn from.
+  const tab = can.admin && params.get("tab") === "log" ? "log" : "weights";
+  const pick = (t: "weights" | "log") => {
+    const next = new URLSearchParams(params);
+    if (t === "log") next.set("tab", "log");
+    else next.delete("tab");
+    next.delete("offset");
+    setParams(next);
+  };
   return (
     <div className="page">
       <PageHead
         title="Ranking"
         desc="How answers are ordered. The weights start at hand-set defaults and can be learned from the helpful and unhelpful marks that people and agents leave on results."
       />
-      <InUse projectId={projectId!} admin={can.admin} />
-      {can.admin ? (
-        <>
-          <Learn projectId={projectId!} />
-          <QueryLog projectId={projectId!} />
-        </>
+      {can.admin && (
+        <div className="seg tabsSeg" role="tablist" aria-label="Ranking">
+          <button role="tab" aria-selected={tab === "weights"} aria-pressed={tab === "weights"} onClick={() => pick("weights")}>Weights</button>
+          <button role="tab" aria-selected={tab === "log"} aria-pressed={tab === "log"} onClick={() => pick("log")}>Query log</button>
+        </div>
+      )}
+      {tab === "log" ? (
+        <QueryLog projectId={projectId!} />
       ) : (
-        <p className="note sec">Learning weights and the query log need an admin key for this project.</p>
+        <>
+          <InUse projectId={projectId!} admin={can.admin} />
+          {can.admin ? <Learn projectId={projectId!} /> : <p className="note sec">Learning weights and the query log need an admin key for this project.</p>}
+        </>
       )}
     </div>
   );

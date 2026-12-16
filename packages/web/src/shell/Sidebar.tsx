@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { navFor, type NavItem } from "./nav";
 import { projectPath, type RouteScope } from "./useScope";
 import { APP_NAME } from "../brand";
+import { urlId } from "../lib/ids";
 
 function RailTip({ show, label, kbd, children }: { show: boolean; label: string; kbd?: string; children: ReactNode }) {
   if (!show) return <>{children}</>;
@@ -23,7 +24,7 @@ function RailTip({ show, label, kbd, children }: { show: boolean; label: string;
 
 function hrefFor(item: NavItem, scope: RouteScope): string | undefined {
   if (item.scope === "admin") return `/admin/${item.page}`;
-  if (item.page === "projects" && scope.orgId) return `/o/${encodeURIComponent(scope.orgId)}/projects`;
+  if (item.page === "projects" && scope.orgId) return `/o/${urlId(scope.orgId)}/projects`;
   if (scope.orgId && scope.projectId) return projectPath(scope.orgId, scope.projectId, item.page);
   return undefined;
 }

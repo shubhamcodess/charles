@@ -472,6 +472,15 @@ export const useVerification = (projectId: string | undefined, state: Verificati
     queryFn: () => unwrap<VerificationList>(api.GET("/api/v1/verification", { params: { ...projectHeader(projectId!), query: { state, limit: 20, offset } } } as never)),
   });
 
+/** One checked passage by its full id, whatever its state, for its own page; undefined when this key can't see it. */
+export const useVerificationItem = (projectId: string | undefined, segmentId: string | undefined) =>
+  useQuery({
+    queryKey: ["verification", projectId, "one", segmentId],
+    enabled: !!projectId && !!segmentId,
+    queryFn: async () =>
+      (await unwrap<VerificationList>(api.GET("/api/v1/verification", { params: { ...projectHeader(projectId!), query: { segment: segmentId!, limit: 1 } } } as never))).items[0] ?? null,
+  });
+
 export interface RankWeights { rerank: number; fusion: number; freshness: number; authority: number; proximity: number; popularity: number; verified: number; statusPenalty: number }
 export interface RankState { learned: boolean; weights: RankWeights; defaults: RankWeights; appliedAt?: string; pairs?: number; queries?: number; heldOut?: { pairs: number; before: number; after: number } }
 export interface LearnReport {

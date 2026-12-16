@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CalendarClock, Check, FileText, GitCommitHorizontal, GitPullRequest, History, ListChecks, Plus, Scale, Search, Ticket, X } from "lucide-react";
+import { ArrowUpRight, CalendarClock, FileText, GitCommitHorizontal, GitPullRequest, History, ListChecks, Plus, Scale, Search, Ticket, X } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
 import {
   useCan, useChanges, useDecisionTimeline, useHistory, useRecordedDecisions,
@@ -17,19 +17,22 @@ import { Dialog } from "../ui/Dialog";
 import { ErrorText } from "../ui/ErrorText";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
+import { Select } from "../ui/Select";
+import { useIds } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Decisions over time, the history of anything the project knows by name, and how much changed when. */
 export function DecisionsPage() {
-  const { orgId, projectId } = useParams();
+  const { orgId, projectId } = useIds();
   const [params, setParams] = useSearchParams();
   const f = decisionsFilterFrom(params);
   const set = (patch: Partial<DecisionsFilter>) => setParams(decisionsFilterParams({ ...f, ...patch }));
   const can = useCan(projectId);
   const [recording, setRecording] = useState(false);
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const tabs: Array<{ id: DecisionsTab; label: string }> = [
     { id: "decisions", label: "Decisions" },
     { id: "history", label: "History of a name" },
@@ -90,10 +93,12 @@ function DecisionsView({ f, set, projectId, base }: { f: DecisionsFilter; set: (
           <button className="btn primary" type="submit" disabled={!typed.trim() && !f.q}>Show the timeline</button>
         </div>
         <div className="row tight askFilters">
-          <select className="input sm" aria-label="Scope" value={f.scope ?? ""} onChange={(e) => set({ q: typed, scope: e.target.value || undefined })}>
-            <option value="">Every scope</option>
-            {(recorded.data?.scopes ?? []).map((s) => <option key={s.name} value={s.name}>{s.name} ({s.count})</option>)}
-          </select>
+          <Select className="sm" label="Scope" value={f.scope ?? ""} onChange={(v) => set({ q: typed, scope: v || undefined })}
+            search={(recorded.data?.scopes.length ?? 0) > 8} searchPlaceholder="Find a scope"
+            options={[
+              { value: "", label: "Every scope" },
+              ...(recorded.data?.scopes ?? []).map((s) => ({ value: s.name, label: s.name, hint: String(s.count) })),
+            ]} />
           <AsOf value={f.asOf} onChange={(v) => set({ q: typed, asOf: v })} />
           {asking && <button type="button" className="btn quiet sm" onClick={() => { setTyped(""); set({ q: "", scope: undefined }); }}><X className="i" /> Clear</button>}
         </div>
@@ -154,7 +159,7 @@ function Timeline({ entries, asOf, base, known }: { entries: DecisionTimelineEnt
                   {e.authors.length > 0 && <span className="note">{e.authors.join(", ")}</span>}
                   {e.citation && <span className="note">{e.citation}</span>}
                   {e.type === "passage" && e.artifactId && (
-                    <button className="btn quiet sm" onClick={() => navigate(`${base}/artifacts/${encodeURIComponent(e.artifactId!)}?seg=${encodeURIComponent(e.id)}${gone ? "&history=1" : ""}`, { state: { from: "decisions" } })}>
+                    <button className="btn quiet sm" onClick={() => navigate(`${base}/artifacts/${urlId(e.artifactId!)}?seg=${urlId(e.id)}${gone ? "&history=1" : ""}`, { state: { from: "decisions" } })}>
                       <FileText className="i" /> Open the passage
                     </button>
                   )}
@@ -296,20 +301,24 @@ function RecordDecision({ projectId, open, onClose }: { projectId: string; open:
           <textarea id="decAlt" className="input area" rows={2} value={v.alternatives} onChange={(e) => setV({ ...v, alternatives: e.target.value })} placeholder="One option per line" />
         </div>
         <div className="field span2">
-          <span className="fieldLabel">Replaces</span>
+          <label htmlFor="decReplaces">Replaces <span className="optional">optional</span></label>
           {standing.length ? (
-            <div className="pickList replaceList" role="listbox" aria-multiselectable aria-label="Decisions this one replaces">
-              {standing.map((d) => {
-                const on = v.supersedes.includes(d.id);
-                return (
-                  <button type="button" key={d.id} role="option" aria-selected={on} className={on ? "on" : undefined} onClick={() => setV({ ...v, supersedes: on ? v.supersedes.filter((x) => x !== d.id) : [...v.supersedes, d.id] })}>
-                    <span className="tick box" aria-hidden>{on && <Check className="i" />}</span>
-                    <span className="pickName">{decisionLabel(d)}</span>
-                    <span className="note">{day(d.decidedAt)}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <Select
+              id="decReplaces"
+              placeholder="Nothing; this is a new decision"
+              search={standing.length > 8}
+              searchPlaceholder={`Search ${standing.length} decisions`}
+              value=""
+              onChange={() => undefined}
+              multi={{
+                values: v.supersedes,
+                onToggle: (id) => setV({ ...v, supersedes: v.supersedes.includes(id) ? v.supersedes.filter((x) => x !== id) : [...v.supersedes, id] }),
+                summary: v.supersedes.length === 1
+                  ? decisionLabel(standing.find((d) => d.id === v.supersedes[0]) ?? standing[0])
+                  : `${v.supersedes.length} decisions`,
+              }}
+              options={standing.map((d) => ({ value: d.id, label: decisionLabel(d), hint: day(d.decidedAt) }))}
+            />
           ) : (
             <span className="help">No recorded decision stands yet, so this one replaces nothing.</span>
           )}
@@ -366,7 +375,7 @@ function HistoryView({ f, set, projectId, base }: { f: DecisionsFilter; set: (p:
                     <span className="t">{e.title}<small>{e.type === "decision" ? "decision" : artifactKindLabel(e.kind)} · {e.via.join(", ")}</small></span>
                     <span className="when">{day(e.at)}</span>
                     {e.type === "artifact" ? (
-                      <button className="btn quiet sm" onClick={() => navigate(`${base}/artifacts/${encodeURIComponent(e.id)}`, { state: { from: "decisions" } })}>Open <ArrowUpRight className="i" /></button>
+                      <button className="btn quiet sm" onClick={() => navigate(`${base}/artifacts/${urlId(e.id)}`, { state: { from: "decisions" } })}>Open <ArrowUpRight className="i" /></button>
                     ) : (
                       <button className="btn quiet sm" onClick={() => set({ tab: "decisions", q: e.title })}>Timeline <ArrowUpRight className="i" /></button>
                     )}
@@ -412,7 +421,7 @@ function ChangesView({ f, set, projectId, base }: { f: DecisionsFilter; set: (p:
                 <span className="note">{day(c.data!.from)} to {day(c.data!.to)}</span>
               </div>
               <ul className="chgList">
-                {groups.map((g, i) => <ChangeRow key={g.key} g={g} heights={heights[i]!} bucket={f.bucket} onOpen={(id) => navigate(`${base}/artifacts/${encodeURIComponent(id)}`, { state: { from: "decisions" } })} />)}
+                {groups.map((g, i) => <ChangeRow key={g.key} g={g} heights={heights[i]!} bucket={f.bucket} onOpen={(id) => navigate(`${base}/artifacts/${urlId(id)}`, { state: { from: "decisions" } })} />)}
               </ul>
               {c.data?.others && <p className="note chgOthers">{fmt(c.data.others.groups)} more {c.data.others.groups === 1 ? "group" : "groups"}: {fmt(changeTotal(c.data.others))} changes together.</p>}
             </div>

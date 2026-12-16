@@ -1,30 +1,33 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleSlash, GitCommitHorizontal, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleSlash, GitCommitHorizontal, RefreshCw, ShieldCheck, UserRound, X } from "lucide-react";
 import { useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
-import { useCan, useVerification, type CheckedClaim, type CheckedPassage, type VerdictInfo, type VerdictName, type VerificationStateName } from "../api/queries";
+import { useCan, useVerification, useVerificationItem, type CheckedClaim, type CheckedPassage, type VerdictInfo, type VerdictName, type VerificationStateName } from "../api/queries";
 import { timeAgo } from "../lib/format";
 import { artifactKindLabel } from "../lib/jobs";
-import { METHOD, PREDICATE, STATES, VERDICT, claimLine, claimOrder, readableEvidence, shortCommit, verdictNote } from "../lib/verify";
+import { METHOD, PREDICATE, STATES, VERDICT, claimLine, claimSummary, claimOrder, readableEvidence, shortCommit, verdictNote } from "../lib/verify";
 import { AiMark } from "../ui/AiMark";
 import { CodeLink } from "../ui/CodeLink";
 import { Dialog } from "../ui/Dialog";
 import { ErrorText } from "../ui/ErrorText";
 import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
+import { Select } from "../ui/Select";
+import { useIds, useResolved } from "../shell/useScope";
+import { NotFound } from "./NotFound";
+import { urlId } from "../lib/ids";
 
 const PAGE = 20;
 
 /** What the pages say about the code, checked against the latest scan, a state at a time. */
 export function VerificationPage() {
-  const { orgId, projectId } = useParams();
+  const { orgId, projectId } = useIds();
   const [params, setParams] = useSearchParams();
   const state = (STATES.find((s) => s.id === params.get("state"))?.id ?? "drifted") as VerificationStateName;
   const offset = Math.max(0, Number(params.get("offset")) || 0);
   const list = useVerification(projectId, state, offset);
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
-  const [marking, setMarking] = useState<CheckedPassage>();
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const go = (patch: { state?: string; offset?: number }) => {
     const next = new URLSearchParams(params);
     if (patch.state) next.set("state", patch.state);
@@ -53,8 +56,12 @@ export function VerificationPage() {
           </Empty>
         ) : (
           <>
-            <div className="vList">
-              {list.data.items.map((p) => <PassageCard key={p.segmentId} p={p} projectId={projectId!} base={base} onMark={() => setMarking(p)} />)}
+            <div className="tile vRows">
+              <div className="screen">
+                <ul className="list links">
+                  {list.data.items.map((p) => <PassageRow key={p.segmentId} p={p} base={base} />)}
+                </ul>
+              </div>
             </div>
             {list.data.total > PAGE && (
               <div className="pager">
@@ -67,7 +74,45 @@ export function VerificationPage() {
             )}
           </>
         )}
-      {marking && <VerdictDialog p={marking} projectId={projectId!} onClose={() => setMarking(undefined)} />}
+    </div>
+  );
+}
+
+/** One passage in the list: its page, where it sits, its state and how its claims came out. The row opens its own page. */
+function PassageRow({ p, base }: { p: CheckedPassage; base: string }) {
+  const state = STATES.find((s) => s.id === p.state);
+  return (
+    <li>
+      <Link className="lrow" to={`${base}/verification/${urlId(p.segmentId)}`}>
+        <div className="t">
+          <span className="tl">{p.title || "Untitled"}</span>
+          <small>{[artifactKindLabel(p.kind), ...p.headingPath.slice(1)].join(" › ")}</small>
+        </div>
+        <span className="vSum">{claimSummary(p)}</span>
+        <span className="rowState"><Pill tone={p.state === "drifted" ? "bad" : p.state === "verified" ? "ok" : undefined}>{state?.label ?? "Not checked"}</Pill></span>
+        <ChevronRight className="i go" aria-hidden />
+      </Link>
+    </li>
+  );
+}
+
+/** One checked passage on its own page: the quote, every claim with its evidence, and what can be done about it. */
+export function VerificationItemPage() {
+  const { orgId, projectId, segmentId } = useIds();
+  const navigate = useNavigate();
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
+  const seg = useResolved("segment", projectId, segmentId);
+  const item = useVerificationItem(projectId, seg);
+  const [marking, setMarking] = useState(false);
+  const back = <button className="btn quiet sm backBtn" onClick={() => navigate(`${base}/verification`)}><ArrowLeft className="i" /> Verification</button>;
+  if (!seg || item.isPending) return <div className="page">{back}<div className="tile"><ListSkeleton rows={5} /></div></div>;
+  if (item.isError) return <div className="page">{back}<div className="tile"><ErrorState error={item.error} what="This passage" onRetry={() => item.refetch()} /></div></div>;
+  if (!item.data) return <NotFound />;
+  return (
+    <div className="page">
+      {back}
+      <PassageCard p={item.data} projectId={projectId!} base={base} onMark={() => setMarking(true)} />
+      {marking && <VerdictDialog p={item.data} projectId={projectId!} onClose={() => setMarking(false)} />}
     </div>
   );
 }
@@ -91,7 +136,7 @@ function PassageCard({ p, projectId, base, onMark }: { p: CheckedPassage; projec
     <article className="card vCard">
       <header className="vHead">
         <div className="vTitle">
-          <button className="titleBtn" onClick={() => navigate(`${base}/artifacts/${encodeURIComponent(p.artifactId)}?seg=${encodeURIComponent(p.segmentId)}`, { state: { from: "verification" } })}>
+          <button className="titleBtn" onClick={() => navigate(`${base}/artifacts/${urlId(p.artifactId)}?seg=${urlId(p.segmentId)}`, { state: { from: "verification" } })}>
             {p.title || "Untitled"} <ArrowUpRight className="i" aria-hidden />
           </button>
           {p.headingPath.length > 1 && <span className="vPath">{p.headingPath.slice(1).join(" › ")}</span>}
@@ -213,10 +258,11 @@ function VerdictDialog({ p, projectId, onClose }: { p: CheckedPassage; projectId
       <p className="note">A person's verdict on the whole passage holds until the code changes again. On one claim, it joins the code check.</p>
       <div className="field">
         <label htmlFor="vTarget">About</label>
-        <select id="vTarget" className="input" value={target} onChange={(e) => setTarget(e.target.value)}>
-          <option value={p.segmentId}>The whole passage</option>
-          {p.claims.map((c) => <option key={c.id} value={c.id}>{`${PREDICATE[c.predicate] ?? c.predicate}: ${claimLine(c)}`}</option>)}
-        </select>
+        <Select id="vTarget" value={target} onChange={setTarget}
+          options={[
+            { value: p.segmentId, label: "The whole passage" },
+            ...p.claims.map((c) => ({ value: c.id, label: `${PREDICATE[c.predicate] ?? c.predicate}: ${claimLine(c)}` })),
+          ]} />
       </div>
       <fieldset className="field">
         <legend className="fieldLabel">Verdict</legend>

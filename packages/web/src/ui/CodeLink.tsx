@@ -1,6 +1,7 @@
 import { Code2 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { codeViewPath, codeWhere, distinctNames, type CodeMention } from "../lib/code";
+import { urlId } from "../lib/ids";
 
 /**
  * A code reference. Its name opens this app's code view, with everything the project knows about it; it
@@ -9,7 +10,7 @@ import { codeViewPath, codeWhere, distinctNames, type CodeMention } from "../lib
  */
 export function CodeLink({ code, showWhere }: { code: Pick<CodeMention, "symbolKey" | "name"> & Partial<CodeMention>; showWhere?: boolean }) {
   const { orgId, projectId } = useParams();
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const gone = code.exists === false;
   const where = code.repo ? codeWhere({ repo: code.repo, path: code.path, line: code.line }) : undefined;
   const title = gone
@@ -28,7 +29,7 @@ export function CodeLink({ code, showWhere }: { code: Pick<CodeMention, "symbolK
       ) : (
         <span className="codeName" title={title}>{inner}</span>
       )}
-      {showWhere && where && <small className="codeWhere">{where}</small>}
+      {showWhere && where && <small className="codeWhere pth" title={where}><span>{where}</span></small>}
     </span>
   );
 }

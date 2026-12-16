@@ -37,6 +37,7 @@ import type {
   SegmentFilter,
   SegmentPatch,
   SnapshotRecord,
+  IdPrefixKind,
 } from "./port.js";
 
 const clone = <T>(x: T): T => structuredClone(x);
@@ -144,6 +145,10 @@ export class MemoryStore implements KnowledgeStore {
   async findArtifact(projectId: string, sourceId: string, externalId: string) {
     const a = [...this.artifacts.values()].find((x) => x.projectId === projectId && x.sourceId === sourceId && x.externalId === externalId);
     return a && clone(a);
+  }
+  async findIdsByPrefix(projectId: string, kind: IdPrefixKind, prefix: string, limit = 2) {
+    const pool: Map<string, { id: string; projectId: string }> = { Source: this.sources, Artifact: this.artifacts, Segment: this.segments, Job: this.jobs }[kind];
+    return [...pool.values()].filter((x) => x.projectId === projectId && x.id.startsWith(prefix)).map((x) => x.id).sort().slice(0, limit);
   }
   async listArtifacts(projectId: string, f: ArtifactFilter = {}) {
     const all = [...this.artifacts.values()]

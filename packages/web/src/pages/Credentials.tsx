@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileKey2, Network } from "lucide-react";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
 import { api, unwrap } from "../api/client";
 import { useCredentials, useSources, type CredentialRecord } from "../api/queries";
 import { useSession } from "../api/session";
@@ -12,6 +11,8 @@ import { Empty, ErrorState, ListSkeleton, PageHead, PageLink, Pill } from "../ui
 import { useToast } from "../ui/Toast";
 import { NotFound } from "./NotFound";
 import { SOURCE_ICONS } from "./Sources";
+import { useIds } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 export const CREDENTIAL_KINDS: Record<SecretKind, string> = {
   "github-pat": "GitHub token",
@@ -24,13 +25,13 @@ export const CREDENTIAL_KINDS: Record<SecretKind, string> = {
 
 /** Stored tokens and sign-ins: what each is and what uses it. Values are never shown or sent back. */
 export function CredentialsPage() {
-  const { projectId, orgId } = useParams();
+  const { projectId, orgId } = useIds();
   const session = useSession();
   const creds = useCredentials(session.kind === "operator" ? projectId : undefined);
   const sources = useSources(session.kind === "operator" ? projectId : undefined);
   const [deleting, setDeleting] = useState<CredentialRecord>();
   if (session.kind !== "operator") return <NotFound />;
-  const base = orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : "";
+  const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const kindOf = (id: string) => sources.data?.find((s) => s.id === id)?.kind;
   const list = creds.data ?? [];
   const unused = list.filter((c) => c.usedBy.length === 0).length;

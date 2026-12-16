@@ -150,6 +150,15 @@ describe("HTTP API", () => {
     expect((await call("GET", "/api/v1/verification", readKey)).json).toMatchObject({ state: "drifted", items: [], counts: { drifted: 0 } });
     expect((await call("GET", "/api/v1/verification?state=stale", readKey)).status).toBe(400);
     expect((await call("GET", "/api/v1/verification?state=verified", otherKey)).json.items).toEqual([]);
+    // One passage by id, whatever state the list is set to, for the passage's own page.
+    const one = await call("GET", `/api/v1/verification?segment=${seg}`, readKey);
+    expect(one.json.items.map((x: { segmentId: string }) => x.segmentId)).toEqual([seg]);
+    expect((await call("GET", `/api/v1/verification?segment=${seg}`, otherKey)).json.items).toEqual([]);
+    // Its short id in a link finds it again; another project's key finds nothing.
+    const short = seg.slice(4, 12);
+    expect((await call("GET", `/api/v1/resolve?kind=segment&id=${short}`, readKey)).json).toEqual({ id: seg });
+    expect((await call("GET", `/api/v1/resolve?kind=segment&id=${seg}`, readKey)).json).toEqual({ id: seg });
+    expect((await call("GET", `/api/v1/resolve?kind=segment&id=${short}`, otherKey)).status).toBe(404);
   });
 
   it("shows everything known about a piece of code, and finds code by name (6k)", async () => {

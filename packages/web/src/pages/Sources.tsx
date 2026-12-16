@@ -5,7 +5,7 @@ import {
   ChevronRight, Plus, RefreshCw, Upload, XCircle, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { api, AUTH_EVENT, authHeader, getToken, projectHeader, unwrap } from "../api/client";
 import { useCan, useIngestStatus, useServerInfo, useSources, type SignInState } from "../api/queries";
 import { useSession } from "../api/session";
@@ -22,6 +22,9 @@ import { useToast } from "../ui/Toast";
 import { RowMenu } from "./Organizations";
 import { RepoPicker } from "./RepoPicker";
 import { ErrorText } from "../ui/ErrorText";
+import { Select } from "../ui/Select";
+import { useIds } from "../shell/useScope";
+import { urlId } from "../lib/ids";
 
 export const SOURCE_ICONS: Record<SourceKind, LucideIcon> = {
   git: GitBranch, github: Github, confluence: FileText, jira: FileText, folder: FolderOpen, upload: Upload, channel: MessagesSquare,
@@ -36,7 +39,7 @@ type Dialogs =
 
 /** The project's sources: add each kind, pick the Atlassian route, sign in or upload, sync, switch and remove. */
 export function SourcesPage() {
-  const { projectId, orgId } = useParams();
+  const { projectId, orgId } = useIds();
   const session = useSession();
   const can = useCan(projectId);
   const sources = useSources(projectId);
@@ -84,7 +87,7 @@ export function SourcesPage() {
       <div className="tile">
         <div className="listHead">
           <h2>{list.length === 1 ? "1 source" : `${list.length} sources`}{failing > 0 && <Pill tone="bad">{failing} failing</Pill>}</h2>
-          {orgId && projectId && <PageLink to={`/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}/jobs`}>Jobs</PageLink>}
+          {orgId && projectId && <PageLink to={`/o/${urlId(orgId)}/p/${urlId(projectId)}/jobs`}>Jobs</PageLink>}
         </div>
         <div className="screen">
           {sources.isLoading ? (
@@ -108,7 +111,7 @@ export function SourcesPage() {
                   state={running.get(s.id)}
                   can={can}
                   syncing={sync.isPending && sync.variables?.source.id === s.id}
-                  base={orgId && projectId ? `/o/${encodeURIComponent(orgId)}/p/${encodeURIComponent(projectId)}` : ""}
+                  base={orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : ""}
                   onSync={(full) => sync.mutate({ source: s, full })}
                   onOpen={(type) => setOpen(type === "token" ? { type: "route", source: s, tokenOnly: true } : { type, source: s })}
                 />
@@ -165,7 +168,7 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen, base }: {
 }) {
   const Icon = SOURCE_ICONS[s.kind] ?? DatabaseZap;
   const navigate = useNavigate();
-  const detail = `${base}/sources/${encodeURIComponent(s.id)}`;
+  const detail = `${base}/sources/${urlId(s.id)}`;
   const step = nextStep(s);
   const partial = s.partialFields ?? [];
   const routes = routeChoices(s.kind, true);
@@ -196,7 +199,7 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen, base }: {
       </div>
       <div className="srcNums">
         {s.counts && s.counts.artifacts > 0 ? (
-          <button className="numBtn" onClick={() => navigate(`${base}/artifacts?source=${encodeURIComponent(s.id)}`)} aria-label={`${fmt(s.counts.artifacts)} items from ${s.name}, open the list`}>
+          <button className="numBtn" onClick={() => navigate(`${base}/artifacts?source=${urlId(s.id)}`)} aria-label={`${fmt(s.counts.artifacts)} items from ${s.name}, open the list`}>
             <b>{fmt(s.counts.artifacts)}</b> {s.counts.artifacts === 1 ? "item" : "items"} · {fmt(s.counts.segments)} {s.counts.segments === 1 ? "passage" : "passages"}
           </button>
         ) : s.counts ? <span><b>{fmt(s.counts.artifacts)}</b> {s.counts.artifacts === 1 ? "item" : "items"} · {fmt(s.counts.segments)} {s.counts.segments === 1 ? "passage" : "passages"}</span> : null}
@@ -406,7 +409,7 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
     <Dialog
       open={open}
       onClose={close}
-      title={`Add ${label === "Interview channel" ? "the interview channel" : `a ${label} source`}`}
+      title={`Add ${label === "Interview channel" ? "the interview channel" : `${/^[AEIOU]/.test(label) ? "an" : "a"} ${label} source`}`}
       wide
       onSubmit={submit}
       actions={
@@ -444,9 +447,8 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
             <div key={f.key} className={`field${f.key === "cql" || f.key === "jql" || f.key === "url" || f.key === "mcpUrl" || f.key === "path" || f.options ? " span2" : ""}`}>
               <label htmlFor={`root-${f.key}`}>{f.label}{!f.required && !f.options && <span className="optional">optional</span>}</label>
               {f.options ? (
-                <select id={`root-${f.key}`} className="input" value={values[f.key] ?? ""} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}>
-                  {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
+                <Select id={`root-${f.key}`} value={values[f.key] ?? ""} onChange={(v) => setValues({ ...values, [f.key]: v })}
+                  options={f.options.map((o) => ({ value: o.value, label: o.label }))} />
               ) : (
                 <input
                   id={`root-${f.key}`}
@@ -472,10 +474,8 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
         <div className="fieldGrid">
           <div className="field">
             <label htmlFor="srcSchedule">Sync</label>
-            <select id="srcSchedule" className="input" value={schedule} onChange={(e) => setSchedule(e.target.value)}>
-              {SCHEDULE_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-              <option value="custom">Another interval…</option>
-            </select>
+            <Select id="srcSchedule" value={schedule} onChange={setSchedule}
+              options={[...SCHEDULE_PRESETS.map((p) => ({ value: p.value, label: p.label })), { value: "custom", label: "Another interval…" }]} />
           </div>
           {schedule === "custom" && (
             <div className="field">
