@@ -69,6 +69,11 @@ export interface ConnectorLogger {
 }
 
 export interface ConnectorContext {
+  atlassianBackfill?: {
+    resume?: { token: string; newest?: string; processed?: number; total?: number };
+    invalidate: () => void;
+    save: (token: string, newest?: string, processed?: number, total?: number) => Promise<void>;
+  };
   source: Source;
   /** Decrypted credential for this source, if it has one. Never log it. */
   secret(): Promise<string | undefined>;
@@ -76,6 +81,9 @@ export interface ConnectorContext {
   updateSecret?(value: string): Promise<void>;
   /** Working directory for this source under the data dir (mirrors, unpacked exports). */
   workDir: string;
+  missingPages?(externalIds: string[]): Promise<string[]>;
+  deltaOnly?: boolean;
+  priorImages?(externalId: string): Promise<Map<string, string>>;
   converters: DocumentConverter[];
   media?: { processor: MediaProcessor; transcriber: Transcriber; vision: VisionDescriber };
   fetch: typeof fetch;
@@ -84,6 +92,7 @@ export interface ConnectorContext {
 }
 
 export interface Connector {
+  readPage?(ctx: ConnectorContext, pageId: string): Promise<CanonicalDocument>;
   readonly kind: string;
   /** Stream changes since `cursor` (or everything when undefined). Newest first where the source allows. */
   sync(ctx: ConnectorContext, cursor: string | undefined): AsyncIterable<ConnectorEvent>;

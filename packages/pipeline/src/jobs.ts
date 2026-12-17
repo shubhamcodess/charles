@@ -1,5 +1,6 @@
 import { newId, now, type Job, type JobKind, type JobRetryPolicy, type Source } from "@kg/core";
 import type { KnowledgeStore } from "@kg/store";
+import { SourceCooldown } from "@kg/connectors";
 
 export const PRIORITY = { interactive: 0, scheduled: 50, backfill: 100 } as const;
 
@@ -62,11 +63,14 @@ export class JobRunner {
     return job;
   }
 
-  /** Queue a sync unless one for this source is already queued or running. */
-  async enqueueSync(source: Source, priority: number = PRIORITY.scheduled, full = false): Promise<Job | undefined> {
+  /** A stronger manual request must wait for, not be swallowed by, a scheduled delta. */
+  async enqueueSync(source: Source, priority: number = PRIORITY.scheduled, full = false, scheduled = false): Promise<Job | undefined> {
     const open = await this.store.listJobs(source.projectId, ["queued", "running"]);
-    if (open.some((j) => j.kind === "sync-source" && j.payload["sourceId"] === source.id)) return undefined;
-    return this.enqueue(source.projectId, "sync-source", { sourceId: source.id, full }, priority);
+    const pending = open.filter(job => job.kind === "sync-source" && job.payload["sourceId"] === source.id);
+    if (pending.some(job => (scheduled || !job.payload.scheduled) && (!full || job.payload.full))) return undefined;
+    const prior = pending.find(job => !job.payload.scheduled) ?? pending[0];
+    return this.enqueue(source.projectId, "sync-source", { sourceId: source.id, full, ...(scheduled ? { scheduled } : {}),
+      ...(prior ? { afterJobId: prior.id } : {}) }, priority);
   }
 
   /**
@@ -117,6 +121,10 @@ export class JobRunner {
         await handler(job, abort.signal);
         await this.store.finishJob(job.id, abort.signal.aborted ? "cancelled" : "done", undefined, job.claimId);
       } catch (e) {
+        if (e instanceof SourceCooldown && job.kind === "sync-source" && job.claimId && !abort.signal.aborted) {
+          await this.store.deferJob(job.id, job.claimId, e.notBefore);
+          return;
+        }
         const msg = e instanceof Error ? e.message : String(e);
         // A claim that was reclaimed changes nothing here: the job already belongs to someone else.
         await this.store.finishJob(job.id, abort.signal.aborted ? "cancelled" : "failed", msg.slice(0, 500), job.claimId).catch(() => false);

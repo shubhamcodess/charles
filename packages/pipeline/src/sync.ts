@@ -1,13 +1,23 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { now, type Job, type Source } from "@kg/core";
-import type { KnowledgeStore } from "@kg/store";
+import { now, sha256, type Job, type Source } from "@kg/core";
+import { retryDelay, SourceCooldown } from "@kg/connectors";
+import { MemoryStore, type KnowledgeStore } from "@kg/store";
 import type { DocumentConverter, Embedder } from "@kg/inference";
 import { createConnector, GitConnector, silentLogger, type CanonicalDocument, type Connector, type ConnectorContext, type ConnectorLogger, type Packs } from "@kg/connectors";
 import { McpCodeGraph, McpToolCaller, SourceScanCodeGraph, syncCodeRefs, type CodeGraph } from "@kg/linking";
 import { Ingestor, IngestRun, artifactIdFor, idScope } from "./ingest.js";
 import { embedPending } from "./embed.js";
 import { fileSha256, MediaExpander } from "./media.js";
+import { DEFAULT_SEGMENTER } from "./segmenter.js";
+
+const processingVersions = { jira: 1, confluence: 1, redaction: 1, segmentation: 1 };
+
+function processingFingerprint(source: Source): string | undefined {
+  if (source.kind !== "confluence" && source.kind !== "jira") return undefined;
+  return sha256(JSON.stringify([source.kind, source.route, processingVersions[source.kind], processingVersions.redaction,
+    processingVersions.segmentation, DEFAULT_SEGMENTER]));
+}
 
 export const CODE_EXTENSIONS = new Set(["java", "kt", "kts", "scala", "ts", "tsx", "js", "jsx", "cs", "go", "py"]);
 
@@ -17,6 +27,7 @@ export interface SecretAccess {
 }
 
 export interface SyncDeps {
+  checkpointBox?: { encrypt(value: string): string; decrypt(value: string): string };
   store: KnowledgeStore;
   secrets: SecretAccess;
   packs: Packs;
@@ -56,6 +67,7 @@ export interface MediaRetryPolicy {
 export const MEDIA_RETRY: MediaRetryPolicy = { maxAttempts: 3, backoffMs: 5 * 60_000 };
 
 export interface SyncReport {
+  connectorFetches?: number;
   sourceId: string;
   documents: number;
   unchanged: number;
@@ -84,21 +96,144 @@ export class SyncService {
     this.ingestor = new Ingestor(deps.store);
   }
 
-  async syncSource(sourceId: string, opts: { full?: boolean; signal?: AbortSignal } = {}): Promise<SyncReport> {
+  async readPilot(projectId: string, sourceId: string, pageId: string, signal: AbortSignal, missingOnly = false) {
+    const source = await this.deps.store.getSource(sourceId);
+    if (!source || source.projectId !== projectId || source.kind !== "confluence" || source.route !== "rest-token" ||
+        source.root.liveRead !== "true" || source.root.scopeMode !== "single" || source.root.pageId !== pageId || !source.credentialId) return;
+    if (missingOnly) {
+      const id = artifactIdFor(projectId, idScope(source.kind, source.id, source.root), `page:${pageId}`);
+        const existing = await this.deps.store.getArtifact(id);
+        if (existing && (existing.sourceId !== source.id || existing.status !== "live" || existing.metadata?.ingestPending ||
+          existing.visibility === "unknown" || existing.visibility === "restricted" || existing.acl?.length ||
+          existing.metadata?.processingFingerprint === processingFingerprint(source))) return;
+    }
+    const connector = this.deps.connectorFor?.(source) ?? createConnector(source, this.deps.packs);
+    if (!connector.readPage) return;
+    const ctx = this.context(source, signal);
+    delete ctx.updateSecret;
+    delete ctx.media;
+    delete ctx.priorImages;
+    signal.throwIfAborted();
+    const attempts = this.trackRequests(ctx, 4);
+    const doc = await connector.readPage(ctx, pageId);
+    signal.throwIfAborted();
+    if (doc.externalId !== `page:${pageId}` || doc.kind !== "page") return;
+    const transient = new MemoryStore();
+    await transient.upsertSource(source);
+    const run = await IngestRun.open(transient, projectId);
+    await new Ingestor(transient).ingest(run, source, doc);
+    signal.throwIfAborted();
+    if (this.deps.embedder) await embedPending(transient, this.deps.embedder, projectId, { signal });
+    const current = await this.deps.store.getSource(sourceId);
+    if (!current || current.scopeGeneration !== source.scopeGeneration || current.credentialId !== source.credentialId || current.root.liveRead !== "true") return;
+    signal.throwIfAborted();
+    return { store: transient, attempts: attempts(), partialFields: doc.partialFields ?? [] };
+  }
+
+  private trackRequests(ctx: ConnectorContext, limit = Infinity) {
+    const { store } = this.deps;
+    const { source } = ctx;
+    const transport = ctx.fetch;
+    let connectorFetches = 0;
+    const atlassian = source.kind === "jira" || source.kind === "confluence";
+    const site = atlassian ? sha256(source.root.baseUrl ? new URL(source.root.baseUrl).origin : source.root.siteId || source.id) : undefined;
+    ctx.fetch = async (input, init) => {
+      if (site) {
+        const until = await store.siteCooldown(site);
+        if (until && until > now()) throw new SourceCooldown(until);
+      }
+      ctx.signal?.throwIfAborted();
+      if (connectorFetches >= limit) throw new Error("Read attempt limit reached");
+      connectorFetches++;
+      const response = await transport(input, Number.isFinite(limit) ? { ...init, redirect: "error", signal: ctx.signal ?? null } : init);
+      if (site && response.status === 429) {
+        const wait = retryDelay(response.headers) || 5_000;
+        const until = new Date(Date.now() + wait + Math.floor(Math.random() * 500)).toISOString();
+        const deadline = await store.siteCooldown(site, until);
+        await response.body?.cancel();
+        throw new SourceCooldown(deadline ?? until);
+      }
+      return response;
+    };
+    return () => connectorFetches;
+  }
+
+  async syncSource(sourceId: string, opts: { full?: boolean; signal?: AbortSignal; localScheduled?: boolean } = {}): Promise<SyncReport> {
     const t0 = Date.now();
     const { store } = this.deps;
     const source = await store.getSource(sourceId);
     if (!source) throw new Error(`source not found: ${sourceId}`);
     const connector = this.deps.connectorFor?.(source) ?? createConnector(source, this.deps.packs);
     const ctx = this.context(source, opts.signal);
+    const attempts = this.trackRequests(ctx);
+    const atlassian = source.kind === "jira" || source.kind === "confluence";
+    let expected = source;
+    let invalidBackfill = false;
     try {
       const codeRefs = await this.refreshCodeRefs(source, connector, ctx);
       const run = await IngestRun.open(store, source.projectId);
-      const cursor = opts.full ? undefined : source.cursor;
+      if (atlassian) run.staging = { embedder: this.deps.embedder, signal: opts.signal, dataDir: this.deps.media?.d.dataDir };
+      const fingerprint = processingFingerprint(source);
+      run.processingFingerprint = fingerprint;
+      const rebuild = fingerprint !== undefined && fingerprint !== source.processingFingerprint;
+      const cursor = opts.full || rebuild ? undefined : source.cursor;
+        const inventoryMinutes = Number(source.root.inventoryIntervalMinutes);
+        const inventoryAge = t0 - Date.parse(source.lastInventoryAt ?? "");
+        if (opts.localScheduled && cursor && source.kind === "confluence" && source.route === "rest-token" &&
+            (source.root.scopeMode === "space" || source.root.scopeMode === "tree") && !source.root.label && !source.root.cql &&
+          !source.lastError && !source.encryptedBackfill && Number.isSafeInteger(inventoryMinutes) && inventoryMinutes > 0 &&
+          inventoryMinutes <= 1440 && inventoryAge >= 0 && inventoryAge < inventoryMinutes * 60_000) ctx.deltaOnly = true;
+        let reconciled = false;
       const media: NonNullable<SyncReport["media"]> = { queued: 0, expanded: 0, unchanged: 0 };
       const mediaSeen = new Set<string>();
+      let checkpoint: string | undefined;
+      const partialFields = new Set(source.partialFields ?? []);
+      let relinked = 0;
+      let embedded = 0;
+      const finishPage = async (changedTerms: string[] = []) => {
+        const terms = [...changedTerms, ...run.newTicketKeys];
+        if (terms.length) relinked += await this.ingestor.relink(run, terms);
+        if (this.deps.embedder) embedded += await embedPending(store, this.deps.embedder, source.projectId, { signal: opts.signal, ...(this.deps.media ? { dataDir: this.deps.media.d.dataDir } : {}) });
+        if (this.deps.afterIngest && run.addedSegments.length) await this.deps.afterIngest(source.projectId, [...run.addedSegments], opts.signal);
+        opts.signal?.throwIfAborted();
+        run.newTicketKeys.clear();
+        run.addedSegments.length = 0;
+      };
+      const box = this.deps.checkpointBox;
+      if (box && atlassian && !cursor && !opts.full && !source.root.boardId && source.root.scopeMode !== "single") {
+        const binding = sha256(JSON.stringify([source.projectId, source.id, source.createdAt, source.scopeGeneration, source.route, source.credentialId, source.root, fingerprint]));
+        let resume: NonNullable<ConnectorContext["atlassianBackfill"]>["resume"];
+        if (source.encryptedBackfill) {
+          try {
+            const saved = JSON.parse(box.decrypt(source.encryptedBackfill));
+            if (saved.binding === binding && saved.expires > Date.now() && typeof saved.token === "string" && saved.token) {
+              for (const field of saved.partialFields) partialFields.add(field);
+              resume = { token: saved.token, newest: saved.newest, processed: saved.processed, total: saved.total };
+            }
+          } catch {
+            resume = undefined;
+          }
+        }
+        ctx.atlassianBackfill = { resume, invalidate: () => { invalidBackfill = true; }, save: async (token, newest, processed, total) => {
+          await finishPage();
+          const encryptedBackfill = box.encrypt(JSON.stringify({ binding, token, newest, processed, total, partialFields: [...partialFields], expires: Date.now() + 3_600_000 }));
+          const next = { ...expected, encryptedBackfill };
+          if (!await store.replaceSourceIfCurrent(expected, next)) throw new Error("Source changed during backfill");
+          expected = next;
+        } };
+      }
       for await (const event of connector.sync(ctx, cursor)) {
         if (opts.signal?.aborted) throw new Error("sync cancelled");
+        if (atlassian) {
+          const current = await store.getSource(sourceId);
+          if (!current || current.scopeGeneration !== source.scopeGeneration) throw new Error("Source scope changed during sync");
+          if (event.type === "cursor") { checkpoint = event.cursor; continue; }
+          if (event.type === "inventory" && source.kind === "confluence" && source.route === "rest-token") {
+            if (ctx.deltaOnly) throw new Error("Unexpected inventory during delta sync");
+            reconciled = event.externalIds.length > 0;
+          }
+          if (event.type === "document") for (const field of event.doc.partialFields ?? []) partialFields.add(field);
+        }
         if (event.type === "document" && event.doc.mediaPath && this.deps.media) {
           mediaSeen.add(event.doc.externalId);
           const state = await this.mediaState(source, event.doc);
@@ -124,28 +259,71 @@ export class SyncService {
         const retried = await this.retryFailedMedia(source, mediaSeen);
         if (retried) media.retried = retried;
       }
-      const terms = [...(codeRefs?.changedTerms ?? []), ...run.newTicketKeys];
-      const relinked = terms.length ? await this.ingestor.relink(run, terms) : 0;
-      const latest = (await store.getSource(source.id)) ?? source;
-      const { lastError: _e, ...rest } = latest;
-      await store.upsertSource({ ...rest, lastSyncAt: now() });
-      const embedded = this.deps.embedder ? await embedPending(store, this.deps.embedder, source.projectId, { signal: opts.signal, ...(this.deps.media ? { dataDir: this.deps.media.d.dataDir } : {}) }) : 0;
-      if (this.deps.afterIngest && run.addedSegments.length) await this.deps.afterIngest(source.projectId, run.addedSegments, opts.signal);
-      return { sourceId, ...run.stats, relinked, embedded, ...(media.queued + media.expanded + media.unchanged + (media.retried ?? 0) ? { media } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
+      await finishPage(codeRefs?.changedTerms);
+      const latest = atlassian ? expected : await store.getSource(source.id);
+      if (!latest || latest.scopeGeneration !== source.scopeGeneration) throw new Error("Source scope changed during sync");
+      const { lastError: _e, encryptedBackfill: _backfill, ...rest } = latest;
+      const completedAt = now();
+      const completed = { ...rest, lastSyncAt: completedAt, ...(checkpoint !== undefined ? { cursor: checkpoint } : {}),
+        ...(fingerprint ? { processingFingerprint: fingerprint } : {}),
+        ...(reconciled ? { lastInventoryAt: new Date(t0).toISOString() } : {}),
+        ...(atlassian ? { lastRun: { documents: run.stats.documents, unchanged: run.stats.unchanged, requests: attempts(),
+            partialFields: [...partialFields].sort(), scopeGeneration: source.scopeGeneration ?? 0, completedAt } } : {}) };
+          if (!await store.replaceSourceIfCurrent(latest, completed)) throw new Error("Source changed during sync");
+      return { sourceId, ...run.stats, relinked, embedded: embedded + run.stagedEmbeddings, connectorFetches: attempts(), ...(media.queued + media.expanded + media.unchanged + (media.retried ?? 0) ? { media } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
     } catch (e) {
-      const latest = (await store.getSource(source.id)) ?? source;
-      await store.upsertSource({ ...latest, lastError: String(e instanceof Error ? e.message : e).slice(0, 500) });
+      if (e instanceof SourceCooldown) throw e;
+      const latest = atlassian ? expected : await store.getSource(source.id);
+      if (latest && latest.scopeGeneration === source.scopeGeneration) {
+        const failed = { ...latest, lastError: String(e instanceof Error ? e.message : e).slice(0, 500) };
+        if (invalidBackfill) delete failed.encryptedBackfill;
+        await store.replaceSourceIfCurrent(latest, failed);
+      }
       throw e;
     }
   }
 
   private context(source: Source, signal?: AbortSignal): ConnectorContext {
     const { secrets } = this.deps;
+    const fingerprint = processingFingerprint(source);
+    const compatibleOwners = new Map<string, boolean>([[source.id, true]]);
     return {
       source,
       secret: async () => (source.credentialId ? secrets.revealSecret(source.credentialId) : undefined),
       updateSecret: source.credentialId ? (v) => secrets.updateSecret(source.credentialId!, v) : undefined,
       workDir: join(this.deps.mirrorsDir, source.id),
+      missingPages: async externalIds => {
+        const scope = idScope(source.kind, source.id, source.root);
+        const ids = externalIds.map(externalId => artifactIdFor(source.projectId, scope, externalId));
+        const artifacts = await this.deps.store.getArtifacts(ids);
+        const complete = new Set<string>();
+        for (const artifact of artifacts) {
+            if (artifact.status !== "live" || artifact.metadata?.ingestPending === true ||
+              (artifact.sourceId === source.id && artifact.metadata?.processingFingerprint !== fingerprint)) continue;
+          if (!compatibleOwners.has(artifact.sourceId) && source.root.siteId && source.credentialId) {
+            const owner = await this.deps.store.getSource(artifact.sourceId);
+            compatibleOwners.set(artifact.sourceId, Boolean(owner && owner.projectId === source.projectId && owner.kind === source.kind &&
+              owner.root.siteId === source.root.siteId && owner.credentialId === source.credentialId && owner.route === source.route));
+          }
+          if (compatibleOwners.get(artifact.sourceId)) complete.add(artifact.externalId);
+        }
+        return externalIds.filter(externalId => !complete.has(externalId));
+      },
+      priorImages: async (externalId) => {
+        const id = artifactIdFor(source.projectId, idScope(source.kind, source.id, source.root), externalId);
+        const prior = new Map<string, string>();
+        const seen = new Set<string>();
+        const artifact = await this.deps.store.getArtifact(id);
+        if (artifact?.sourceId !== source.id || artifact.status !== "live") return prior;
+        for (const segment of await this.deps.store.listSegmentsByArtifact(id)) {
+          const key = segment.locator.imageFingerprint;
+          if (!key || segment.modality !== "image" || segment.sourceId !== source.id) continue;
+          if (seen.has(key) || segment.status !== "live") prior.delete(key);
+          else prior.set(key, segment.text);
+          seen.add(key);
+        }
+        return prior;
+      },
       converters: this.deps.converters,
       ...(this.deps.media ? { media: { processor: this.deps.media.d.processor, transcriber: this.deps.media.d.transcriber, vision: this.deps.media.d.vision } } : {}),
       fetch: this.deps.fetch ?? fetch,

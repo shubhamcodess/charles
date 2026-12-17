@@ -6,7 +6,7 @@ import type { Channel } from "@kg/ledger";
 export async function knowledgeOverview(store: KnowledgeStore, projectId: string, channel?: Channel, viewer?: Viewer) {
   const project = await store.getProject(projectId);
   const sources = await store.listSources(projectId);
-  const artifacts = (await store.listArtifacts(projectId)).filter((a) => canSee(a.acl, viewer));
+  const artifacts = (await store.listArtifacts(projectId)).filter((a) => canSee(a, viewer));
   const byKind: Partial<Record<ArtifactKind, { count: number; newest?: string }>> = {};
   for (const a of artifacts) {
     const e = (byKind[a.kind] ??= { count: 0 });
@@ -33,17 +33,19 @@ export async function knowledgeOverview(store: KnowledgeStore, projectId: string
 }
 
 /** Per-source sync state and queued or running work. */
-export async function ingestStatus(store: KnowledgeStore, projectId: string) {
+export async function ingestStatus(store: KnowledgeStore, projectId: string, viewer?: Viewer) {
   const sources = await store.listSources(projectId);
   const jobs = await store.listJobs(projectId, ["queued", "running", "failed"]);
   return {
     sources: sources.map((s) => ({
       id: s.id, kind: s.kind, name: s.name, route: s.route, schedule: s.schedule,
       lastSyncAt: s.lastSyncAt ?? null, lastError: s.lastError ?? null,
+      ...(!viewer && (s.kind === "jira" || s.kind === "confluence") ? { scopeGeneration: s.scopeGeneration ?? 0,
+        lastRun: s.lastRun?.scopeGeneration === (s.scopeGeneration ?? 0) ? s.lastRun : null } : {}),
       cursor: s.cursor ? summariseCursor(s.cursor) : null,
       partialFields: s.partialFields ?? [],
     })),
-    jobs: jobs.slice(-50).map((j) => ({ id: j.id, kind: j.kind, state: j.state, attempts: j.attempts, sourceId: j.payload["sourceId"], createdAt: j.createdAt, startedAt: j.startedAt, finishedAt: j.finishedAt, error: j.error })),
+    jobs: jobs.slice(-50).map((j) => ({ id: j.id, kind: j.kind, state: j.state, attempts: j.attempts, notBefore: j.notBefore, sourceId: j.payload["sourceId"], createdAt: j.createdAt, startedAt: j.startedAt, finishedAt: j.finishedAt, error: j.error })),
   };
 }
 
@@ -81,7 +83,7 @@ export async function readArtifact(store: KnowledgeStore, projectId: string, inp
   }
   const a = await store.getArtifact(artifactId);
   // Not readable looks the same as not there.
-  if (!a || a.projectId !== projectId || !canSee(a.acl, viewer)) return undefined;
+  if (!a || a.projectId !== projectId || !canSee(a, viewer)) return undefined;
   const segs = (await store.listSegmentsByArtifact(a.id, !!input.includeHistory)).sort((x, y) => x.ordinal - y.ordinal || x.recordedAt.localeCompare(y.recordedAt));
   let offset = input.offset ?? 0;
   if (input.offset === undefined) {

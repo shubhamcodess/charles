@@ -28,9 +28,11 @@ import {
   type Verification,
 } from "@kg/core";
 import { cosine, decisionMatches, segmentMatches } from "./filters.js";
+import { preserveAssessment } from "./port.js";
 import type {
   ArtifactFilter,
   DecisionFilter,
+  ArtifactRevision,
   EmbeddingRecord,
   KnowledgeStore,
   ScoredId,
@@ -116,6 +118,11 @@ export class MemoryStore implements KnowledgeStore {
   async upsertSource(s: Source) {
     this.sources.set(s.id, clone(s));
   }
+  async replaceSourceIfCurrent(expected: Source, next: Source) {
+    if (expected.id !== next.id || JSON.stringify(this.sources.get(expected.id)) !== JSON.stringify(expected)) return false;
+    this.sources.set(next.id, clone(next));
+    return true;
+  }
   async getSource(id: string) {
     const s = this.sources.get(id);
     return s && clone(s);
@@ -135,12 +142,41 @@ export class MemoryStore implements KnowledgeStore {
     this.sources.delete(id);
     return { artifacts: artIds.size, segments: segIds.size };
   }
+  async publishRevision({ source, previous, artifact, segments, retired, links, embeddings }: ArtifactRevision) {
+    const current = this.sources.get(source.id);
+    if (!current || current.scopeGeneration !== source.scopeGeneration || current.credentialId !== source.credentialId ||
+        current.projectId !== artifact.projectId || artifact.sourceId !== source.id || previous.id !== artifact.id ||
+        JSON.stringify(this.artifacts.get(artifact.id)) !== JSON.stringify(previous)) return false;
+    const revision = clone({ artifact, segments, retired, links });
+    const ids = new Set(segments.map(segment => segment.id));
+    if (embeddings) {
+      if (embeddings.records.some(record => !ids.has(record.segmentId) || record.vector.length !== embeddings.dimensions)) throw new Error("Invalid revision vector");
+      const vectors = this.vecMap(embeddings.model, embeddings.dimensions);
+      for (const record of embeddings.records) vectors.set(record.segmentId, [...record.vector]);
+    }
+    for (const [id, link] of this.links) {
+      if ((ids.has(link.from) && link.type === "NEXT") || (artifact.status === "live" && !artifact.metadata?.ingestPending && link.from === artifact.id &&
+          ["LINKS_TO", "REFERENCES_TICKET", "DESCRIBES"].includes(link.type))) this.links.delete(id);
+    }
+    for (const segment of [...revision.retired, ...revision.segments]) {
+      this.segments.set(segment.id, preserveAssessment(segment, this.segments.get(segment.id)));
+    }
+    for (const link of revision.links) {
+      if (this.links.get(link.id)?.rejected) link.rejected = true;
+      this.links.set(link.id, link);
+    }
+    this.artifacts.set(artifact.id, revision.artifact);
+    return true;
+  }
   async upsertArtifact(a: Artifact) {
     this.artifacts.set(a.id, clone(a));
   }
   async getArtifact(id: string) {
     const a = this.artifacts.get(id);
     return a && clone(a);
+  }
+  async getArtifacts(ids: string[]) {
+    return ids.map((id) => this.artifacts.get(id)).filter((artifact): artifact is Artifact => !!artifact).map(clone);
   }
   async findArtifact(projectId: string, sourceId: string, externalId: string) {
     const a = [...this.artifacts.values()].find((x) => x.projectId === projectId && x.sourceId === sourceId && x.externalId === externalId);
@@ -357,6 +393,10 @@ export class MemoryStore implements KnowledgeStore {
   async claimJob(o: { heavyAllowed: boolean; kinds?: Job["kind"][]; at?: Instant }) {
     const at = o.at ?? new Date().toISOString();
     const next = [...this.jobs.values()]
+      .filter(job => {
+        const prior = typeof job.payload.afterJobId === "string" ? this.jobs.get(job.payload.afterJobId) : undefined;
+        return prior?.state !== "queued" && prior?.state !== "running";
+      })
       .filter((j) => j.state === "queued" && (!j.notBefore || j.notBefore <= at) && (o.heavyAllowed || !j.heavy) && (!o.kinds?.length || o.kinds.includes(j.kind)))
       .sort((a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt))[0];
     if (!next) return undefined;
@@ -367,6 +407,23 @@ export class MemoryStore implements KnowledgeStore {
     next.claimId = newId("claim");
     next.attempts += 1;
     return clone(next);
+  }
+  private readonly cooldowns = new Map<string, Instant>();
+  async siteCooldown(site: string, extendUntil?: Instant) {
+    const current = this.cooldowns.get(site);
+    if (extendUntil && (!current || current < extendUntil)) this.cooldowns.set(site, extendUntil);
+    return this.cooldowns.get(site);
+  }
+  async deferJob(id: string, claimId: string, notBefore: Instant) {
+    const job = this.jobs.get(id);
+    if (!job || job.state !== "running" || job.claimId !== claimId) return false;
+    job.state = "queued";
+    job.notBefore = notBefore;
+    job.attempts = Math.max(0, job.attempts - 1);
+    delete job.startedAt;
+    delete job.heartbeatAt;
+    delete job.claimId;
+    return true;
   }
   async finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string, claimId?: string) {
     const j = this.jobs.get(id);

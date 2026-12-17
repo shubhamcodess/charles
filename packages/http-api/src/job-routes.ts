@@ -78,12 +78,13 @@ export function jobRoutes(deps: HttpApiDeps): Route[] {
       "/api/v1/sources/:id/history",
       "read",
       { tag: "Sources", summary: "A source's last sync, last error and its sync jobs, newest first", query: { limit: "number (default 20, max 200)", offset: "number" } },
-      async ({ projectId, params, query }) => {
+      async ({ projectId, params, query, viewer }) => {
         const s = await ownSource(deps, projectId, params.id!);
         const syncs = (await store.listJobs(projectId)).filter((j) => j.kind === "sync-source" && j.payload["sourceId"] === s.id).sort(newestFirst);
         const p = page(syncs, paging(query, 20));
         const { id, name, kind, route: r, lastSyncAt, lastError } = s;
-        return { source: { id, name, kind, route: r, lastSyncAt, lastError }, syncs: { ...p, items: p.items.map((j) => publicJob(j)) } };
+        return { source: { id, name, kind, route: r, lastSyncAt, lastError, partialFields: s.partialFields, scopeMode: s.root.scopeMode,
+          ...(!viewer && s.lastRun ? { lastRun: s.lastRun } : {}) }, syncs: { ...p, items: p.items.map((j) => publicJob(j)) } };
       },
     ),
     route(
@@ -104,7 +105,8 @@ export function jobRoutes(deps: HttpApiDeps): Route[] {
         // Counts would include content a central-mode viewer may not read, so those callers get none (as GET /sources).
         const held = viewer ? {} : { counts: (await store.countBySource(projectId))[s.id] ?? { artifacts: 0, segments: 0 }, ...(await store.sourceBreakdown(projectId, s.id)) };
         return {
-          source: { id, name, kind, route: r, schedule, createdAt, lastSyncAt, lastError, partialFields: partialFields ?? [], hasCredential: !!s.credentialId },
+          source: { id, name, kind, route: r, schedule, createdAt, lastSyncAt, lastError, partialFields: partialFields ?? [], hasCredential: !!s.credentialId,
+            ...(!viewer && s.lastRun ? { lastRun: s.lastRun } : {}) },
           ...held,
           syncs: tally("sync-source"),
           media: tally("media"),

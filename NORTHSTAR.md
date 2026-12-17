@@ -733,6 +733,86 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   inside a git checkout; and a leading `--` (passed through by `pnpm cli -- ...` in pnpm 10) is ignored. The
   step-by-step Mac guide, with backups, the master key, updates and a clean reset, is `docs/local-setup.md`.
 
+- **D-118 · 2026-12-17 · Bind Atlassian sync progress to processing versions.**
+  Bump the relevant parser, redaction or segmentation revision in `processingVersions` when
+  processing semantics change. Unversioned or mismatched sources restart enumeration on next
+  sync. Reparse local exports; remote routes refetch within scope. Bind encrypted continuations
+  to the fingerprint, publish the source marker only on success and retain unchanged vectors.
+  A transform change alone must not transfer a shared artifact to a different owner. Model-only
+  changes remain local re-embedding work. This is not generation-wide rollback.
+
+- **D-117 · 2026-12-17 · Separate scheduled local Confluence inventory from content refresh.**
+  Default to inventory on every sync. Only unfiltered REST spaces and trees with an explicit
+  interval, a cursor and recent successful inventory may skip reconciliation on local scheduled
+  runs. Manual, full and central syncs retain inventory. Queue stronger requests behind earlier
+  weaker jobs. A delta never refreshes inventory age. Moves and deletions can lag until inventory.
+
+- **D-116 · 2026-12-17 · Stage live Atlassian document replacements.**
+  Prepare changed embeddings before switching the artifact, segment history, links and native
+  vectors. Compare the previous artifact under lock and preserve current ledger assessments.
+  Hide permission changes from central readers before inference; failure must not restore access.
+  Fence tombstones against the same revision. External vectors are written before graph publication
+  and may leave unused points on failure. Initial ingestion, claim extraction and generation-wide
+  rollback are separate. Verify the transactional contract on isolated Neo4j before rollout.
+
+- **D-115 · 2026-12-17 · Resume Confluence content, restart inventory.**
+  Save opaque REST cursors, processed counts and optional totals under the encrypted backfill
+  binding. Keep offsets transient. Repair missing or pending pages with scoped CQL before
+  reconciliation. Only the main listing advances the watermark. Reuse another source's live
+  page for inventory checks only with matching project, explicit site, route and credential.
+  This does not provide atomic generation switches or multi-owner deletion tracking.
+
+- **D-114 · 2026-12-17 · Separate Jira Cloud backfill from the incremental cursor.**
+  For initial REST searches only, encrypt the continuation, newest timestamp and partial fields
+  after page processing. Bind to source scope and credential identity, expire after one hour,
+  and omit from snapshots. Rejected resumes restart on retry. Compare the source document
+  under lock before publishing progress. Board and Data Center offsets are not checkpoints.
+  This fences source metadata, not individual artifact writes or whole index generations.
+
+- **D-112 · 2026-12-17 · Personal single-page reads are opt-in and transient.**
+  In local mode only, an operator can set `root.liveRead` to the string `true` on a REST-token
+  Confluence source with `scopeMode=single`. Use `kg ask PROJECT "question" --source SOURCE --page 42 --mode live`
+  or pass `sourceIds: [SOURCE]`, `pageId: "42"` and `mode: "live"` to HTTP or MCP. `auto` only
+  considers a missing exact page after an insufficient local pass. `local_only`, historical reads,
+  central viewers and ambiguous sources never use the provider. No project content or cursor writes;
+  429 cooldowns are shared with sync. Four transport attempts maximum, six-second response deadline.
+  Existing in-flight inference may finish after timeout. Live results cover page body, not comments or images.
+- **D-113 · 2026-12-17 · Stream MCP results and delay the sync watermark.**
+  MCP streams documents and follows declared tokens or offsets. REST Jira `projectKey` and `boardId`
+  narrow JQL; board reconciliation requires a complete, consistent count. Board membership is re-read
+  on every sync. Advance the final Atlassian cursor only after embedding and post-processing. Retry
+  pending artifact writes. `lastRun` is a single run's counters and partial fields, not proof of a
+  complete replica. Old offsets can still drift. The hosted v2 tool map needs live confirmation.
+
+- **D-110 · 2026-12-17 · Single-page pilots are explicit source bindings.**
+  New Confluence forms default to `scopeMode=single` with a positive numeric page ID. Without a mode,
+  `pageId` retains tree semantics. REST and MCP direct reads skip search, inventory and cursor updates.
+  Use a separate source for a different pilot scope. MCP discovery requires one matching site.
+  REST pilots with media enabled read up to eight referenced images (8 MiB each), distinguish OCR
+  from visual interpretation and reuse matching active image evidence. Downloads still occur to check
+  bytes. OCR identity falls back to the processor class when no model identifier is supplied.
+- **D-111 · 2026-12-17 · Reuse query vectors, not answers.**
+  The local ranker caches up to 128 exact project/model query vectors for 60 seconds, including
+  in-flight calls. Every retrieval checks visibility again. Read candidate metadata in batches of 80,
+  retain filters on retries, and enforce the estimated evidence budget even for the first item.
+  No query-time use of a shared sync credential. Linked-caller authorization is still required for live reads.
+
+- **D-107 · 2026-12-17 · Measure upstream reads separately from local retrieval.**
+  The Atlassian baseline uses real REST connectors with local fixtures, the memory store and fake models.
+  Count repeated sync reads separately from embedding work and traffic during questions. Set
+  `KG_EVAL_TIMINGS=1` for the Jira fixture's single-run timings. The no-fetch assertion guards the
+  local ranker, not a future live coordinator. The benchmark measures 20 warmed questions; graph
+  time is included in parallel recall, and repeated passes accumulate per question.
+
+- **D-108 · 2026-12-17 · Opt in to site namespaces; keep legacy ids until reviewed.**
+  Use a stable `root.siteId` for new bindings. Preview existing artifact collisions without changing
+  the database. Partial restrictions are unknown to central readers even with a wildcard key.
+  A route change increments the source generation. Legacy history migration is not automatic.
+
+- **D-109 · 2026-12-17 · Defer throttled syncs using the existing job queue.**
+  Sync REST and MCP requests share a stored cooldown per site origin. Only the current job claim
+  may requeue itself. Real Neo4j and vendor limits still require integration validation.
+
 ## 4. Architecture
 
 ```
@@ -786,6 +866,24 @@ Package dependencies only point "down": core ← config ← inference/store ← 
 7. Pack: MMR across artifacts, neighbours, token budget, citations, score breakdown, `needsVerification`.
 
 ## 5. Phase plan
+
+### Native Atlassian integration: foundations
+
+- [x] Measure Confluence repeat sync and Jira local retrieval (D-107).
+- [x] Exercise exact-page REST and MCP reads, attachment reuse and changed bytes with fixtures (D-110).
+- [x] Preserve retry scope, batch artifact reads and bound local vector reuse (D-111).
+- [ ] Validate inherited permissions, complete rich-page pilot and model-specific OCR reuse on approved data.
+- [x] Wire opt-in personal exact-page reads, streamed MCP, board scope and last-run counters (D-112, D-113).
+- [x] Resume initial Jira Cloud searches, check child pagination and bound model-only rebuilds (D-114).
+- [x] Resume cursor-based Confluence content and repair missing inventory pages (D-115).
+- [x] Stage replacement documents and conditionally publish Atlassian tombstones (D-116).
+- [x] Separate scheduled local content refresh and inventory frequency (D-117).
+- [x] Version Atlassian processing and bind resumable syncs to the processing fingerprint (D-118).
+- [ ] Validate hosted tool discovery, per-caller central authorization, real Neo4j and real model behavior.
+- [ ] Complete resumable backfill, versioned reprocessing, rollback and durable scope coverage before rollout.
+- [x] Opt-in site identity, migration preview, scope generations and partial restriction handling.
+- [x] Shared 429 cooldown, retry cancellation and claim-checked deferral for sync jobs.
+- [ ] Validate real site permissions, legacy mapping, cross-process cooldowns and quota dimensions.
 
 Tick items as they land (`- [x]`). Items marked **(Mac)** need real models or the user's machine and
 cannot be completed in the cloud build environment; their code paths are built and tested with fakes.
@@ -1269,6 +1367,15 @@ must be run once on the MacBook Pro:
 - Whether the two UIs share a component package instead of each keeping a copy of the design system (D-092).
 
 ## 9. Change log
+
+- 2026-12-17 · Personal live page reads, streamed searches, Jira board scopes and run reporting (D-112, D-113).
+- 2026-12-17 · Encrypted Jira Cloud search checkpoints and conditional sync publication (D-114).
+- 2026-12-17 · Confluence cursor recovery, pagination checks and scoped gap repair (D-115).
+- 2026-12-17 · Conditional document replacement and rollback on failed preparation (D-116).
+- 2026-12-17 · Opt-in scheduled Confluence inventory cadence and ordered manual follow-up (D-117).
+- 2026-12-17 · Versioned Atlassian reprocessing with stable vector reuse (D-118).
+- 2026-12-17 · Direct Confluence pilot sources and bounded local evidence retrieval (D-110, D-111).
+- 2026-12-17 · Native Atlassian baselines, site identifiers, visibility and sync cooldowns (D-107 to D-109).
 
 - 2026-12-11 · Repository created. Skeleton, core, config, inference and store packages; store contract green on memory and Neo4j 2025.10.
 - 2026-12-11 · Admin (orgs, projects, keys, credentials, pairing), linking (lexicon, git chain), connectors (git, GitHub, folder, Confluence and Jira by REST, MCP sign-in and export), source packs.

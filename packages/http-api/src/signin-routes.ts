@@ -74,7 +74,8 @@ export function signInRoutes(deps: HttpApiDeps): Route[] {
         let credentialId = s.credentialId;
         if (!credentialId) {
           credentialId = (await admin.putSecret(s.projectId, "mcp-oauth", `${s.name} sign-in`, "{}")).id;
-          await store.upsertSource({ ...s, credentialId });
+          const { encryptedBackfill: _checkpoint, lastInventoryAt: _inventory, ...rest } = s;
+          await store.upsertSource({ ...rest, credentialId });
         }
         const initial = await admin.revealSecret(credentialId);
         const redirectUrl = redirectFor(req);

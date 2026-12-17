@@ -26,6 +26,7 @@ export function renderItem(i: EvidenceItem, n: number): string {
 
 export function renderPack(p: EvidencePack, extra: string[] = []): string {
   const head = [
+    ...(p.retrieval === "live" ? [`Live page body. Requests: ${p.coverage?.attempts ?? 1}. Missing: ${p.coverage?.partialFields.join(", ") || "none"}.`] : []),
     `status: ${p.status}  queryId: ${p.queryId}  tokens: ${p.usedTokens}/${p.budgetTokens}${p.truncated ? " (cut to budget)" : ""}`,
     `query: intent ${p.query.intent}${p.query.anchors.length ? `, anchors ${p.query.anchors.join(", ")}` : ""}${p.query.history ? ", with history" : ""}${p.query.asOf ? `, as of ${p.query.asOf}` : ""}`,
     ...extra,

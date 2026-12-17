@@ -115,10 +115,11 @@ describe("source forms (6e)", () => {
     expect(keys("git", "rest-token")).toEqual(["url", "branch", "repo", "maxCommits"]);
     expect(keys("git", "local")).toEqual(["path", "branch", "repo"]);
     expect(keys("github", "rest-token")).toEqual(["owner", "repos", "apiUrl"]);
-    expect(keys("confluence", "rest-token")).toEqual(["baseUrl", "space", "pageId", "label", "cql"]);
-    expect(keys("confluence", "mcp-oauth")).toEqual(["mcpUrl", "baseUrl", "space", "pageId", "label", "cql"]);
-    expect(keys("jira", "rest-token")).toEqual(["baseUrl", "jql", "fields"]);
-    expect(keys("jira", "mcp-oauth")).toEqual(["mcpUrl", "baseUrl", "jql"]);
+    expect(keys("confluence", "rest-token")).toEqual(["baseUrl", "scopeMode", "space", "pageId", "label", "cql", "inventoryIntervalMinutes"]);
+    expect(keys("confluence", "mcp-oauth")).toEqual(["mcpUrl", "baseUrl", "scopeMode", "space", "pageId", "label", "cql"]);
+    expect(missing("confluence", "rest-token", { baseUrl: "https://wiki.test", scopeMode: "single", space: "OPS" })).toContain("a numeric page id");
+    expect(keys("jira", "rest-token")).toEqual(["baseUrl", "jql", "projectKey", "boardId", "fields"]);
+    expect(keys("jira", "mcp-oauth")).toEqual(["mcpUrl", "baseUrl", "jql", "projectKey"]);
     expect(keys("upload", "export-upload")).toEqual(["product"]);
     expect(keys("channel", "local")).toEqual([]);
     // No form offers a path except on the local route.

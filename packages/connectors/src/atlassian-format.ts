@@ -36,9 +36,12 @@ export function storageToBlocks(storage: string): { blocks: DocumentBlock[]; ref
   // Decision and task lists (Confluence's decision macro renders as ac:task-list / adf decision items).
   s = s.replace(/<ac:adf-node type="decision-item"[^>]*>([\s\S]*?)<\/ac:adf-node>/g, (_, inner: string) => `<p>Decision: ${inner}</p>`);
   s = s.replace(/<ac:task>[\s\S]*?<ac:task-status>(\w+)<\/ac:task-status>[\s\S]*?<ac:task-body>([\s\S]*?)<\/ac:task-body>[\s\S]*?<\/ac:task>/g, (_, st: string, body: string) => `<li>[${st === "complete" ? "x" : " "}] ${body}</li>`);
-  // Keep bodies of layout macros (panel, info, note, expand...), drop parameters and images.
+  // Keep layout bodies and the location of embedded images.
   s = s.replace(/<ac:parameter[^>]*>[\s\S]*?<\/ac:parameter>/g, "");
-  s = s.replace(/<ac:image[\s\S]*?<\/ac:image>/g, "");
+  s = s.replace(/<ac:image\b([^>]*?)(?:\/>|>([\s\S]*?)<\/ac:image>)/g, (_, attrs: string, body?: string) => {
+    const name = /ri:filename="([^"]+)"/.exec(body ?? "")?.[1] ?? /ac:alt="([^"]+)"/.exec(attrs)?.[1];
+    return name ? ` [Image: ${escapeHtml(decodeAttr(name))}] ` : " [Image] ";
+  });
   s = s.replace(/<\/?(ac|ri):[^>]*>/g, "");
   const md = htmlToMarkdown(s).markdown;
   return { blocks: blocksFromConverted(markdownSections(md)), references };

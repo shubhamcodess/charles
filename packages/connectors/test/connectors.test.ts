@@ -8,6 +8,139 @@ import {
   storageToBlocks, parseCsv, kindForPath, fillArgs, packsFrom, createConnector, mcpServerUrl, type ToolSession,
 } from "../src/index.js";
 import { collect, ctx, cursorOf, docs, fakeFetch, source, tmp } from "./helpers.js";
+import { JsonClient, retryDelay } from "../src/http.js";
+import { fakeModelSuite } from "@kg/inference";
+
+it("keeps the embedded image and adds cited local OCR for the selected page only", async ({ onTestFinished }) => {
+  const workDir = await tmp();
+  onTestFinished(() => rm(workDir, { force: true, recursive: true }));
+  const models = fakeModelSuite();
+  let reads = 0;
+  let image = "fixture";
+  models.media.ocr = async () => ++reads === 1 ? "Queue to manual review" : "Revised queue";
+  const src = source("confluence", { baseUrl: "https://wiki.test", pageId: "42", scopeMode: "single" });
+  const fetch = fakeFetch([
+    [/content\/42$/, () => ({ id: "42", title: "Pilot", body: { storage: { value: '<p><ac:image><ri:attachment ri:filename="flow.png"/></ac:image></p>' } } })],
+    [/child\/comment$/, () => ({ results: [] })],
+    [/child\/attachment$/, () => ({ results: [{ id: "31", title: "flow.png", version: { number: 3 }, extensions: { mediaType: "image/png" } }] })],
+  ]);
+  const context = ctx(src, {
+    workDir, media: { processor: models.media, transcriber: models.transcriber, vision: models.vision },
+    fetch: async (input, init) => String(input) === "https://wiki.test/download/attachments/42/flow.png?version=3"
+        ? new Response(image, { headers: { "content-type": "image/png" } }) : fetch(input, init),
+      });
+      const events = await collect(new ConfluenceRestConnector(), context);
+  const blocks = docs(events)[0]!.blocks;
+  expect(blocks[0]?.text).toContain("flow.png");
+  expect(blocks.at(-1)).toMatchObject({ headingPath: [...blocks[0]!.headingPath, "flow.png (v3, id 31)"], locator: { path: "page/42/attachment/31/version/3" }, modality: "image", text: "OCR: Queue to manual review" });
+  expect(docs(await collect(new ConfluenceRestConnector(), context))[0]?.blocks).toEqual(blocks);
+  expect(reads).toBe(1);
+  const saved = blocks.at(-1)!;
+  const fresh = fakeModelSuite();
+  fresh.media.ocr = async () => { reads++; return "Unexpected OCR"; };
+  const restored = await collect(new ConfluenceRestConnector(), { ...context,
+    media: { ...context.media!, processor: fresh.media },
+    priorImages: async () => new Map([[saved.locator!.imageFingerprint!, saved.text]]),
+  });
+  expect(docs(restored)[0]?.blocks).toEqual(blocks);
+  expect(reads).toBe(1);
+  image = "changed";
+  expect(docs(await collect(new ConfluenceRestConnector(), context))[0]?.blocks.at(-1)?.text).toBe("OCR: Revised queue");
+  expect(reads).toBe(2);
+});
+
+it("continues offset paging on unknown totals and flags missing Jira security", async () => {
+  const connector = new AtlassianMcpConnector("jira", { name: "offset", jiraSearch: { tool: "search", args: { start_at: "{start}" } } }, async () => ({
+    async call(_tool, args) {
+      const start = Number(args.start_at);
+      return { total: -1, issues: Array.from({ length: start ? 1 : 50 }, (_, index) => ({ key: `OPS-${start + index + 1}`, fields: { summary: "Test" } })) };
+    },
+    async close() {},
+  }));
+  const events = await collect(connector, ctx(source("jira", { jql: "project = OPS" }, "mcp-oauth")));
+  expect(docs(events)).toHaveLength(51);
+  expect(docs(events)[50]?.partialFields).toContain("restrictions");
+});
+
+it("follows MCP Jira tokens across short overlapping pages", async () => {
+  const tokens: unknown[] = [];
+  const issue = (key: string) => ({ key, fields: { summary: key } });
+  const connector = new AtlassianMcpConnector("jira", { name: "tokens", jiraSearch: { tool: "search", args: { nextPageToken: "{nextPageToken}" } } }, async () => ({
+    async call(_tool, args) {
+      tokens.push(args.nextPageToken);
+      return args.nextPageToken ? { issues: [issue("OPS-1"), issue("OPS-2")], isLast: true } : { issues: [issue("OPS-1")], nextPageToken: "second" };
+    },
+    async close() {},
+  }));
+  const events = await collect(connector, ctx(source("jira", { jql: "project = OPS" }, "mcp-oauth")));
+  expect(tokens).toEqual([undefined, "second"]);
+  expect(docs(events).map((doc) => doc.externalId)).toEqual(["issue:OPS-1", "issue:OPS-2"]);
+  expect(events.at(-1)?.type).toBe("cursor");
+});
+
+it("streams MCP pages before the next search and never checkpoints a repeated page", async () => {
+  let searches = 0;
+  let closed = false;
+  const connector = new AtlassianMcpConnector("confluence", { name: "stream", confluenceSearch: { tool: "search", args: { start: "{start}" } } }, async () => ({
+    async call() {
+      searches++;
+      return Array.from({ length: 25 }, (_, index) => ({ id: String(index + 1), title: "Page", body: "Document" }));
+    },
+    async close() { closed = true; },
+  }));
+  const events = connector.sync(ctx(source("confluence", { space: "OPS" }, "mcp-oauth")), undefined)[Symbol.asyncIterator]();
+  for (let index = 0; index < 25; index++) expect((await events.next()).value.type).toBe("document");
+  expect(searches).toBe(1);
+  await expect(events.next()).rejects.toThrow(/repeated Confluence/);
+  expect(closed).toBe(true);
+});
+
+it("uses only the selected MCP site and direct page tool, without emitting a bulk cursor", async () => {
+  const calls: string[] = [];
+  const connector = new AtlassianMcpConnector("confluence", { name: "pilot", resources: { tool: "sites" },
+    confluencePage: { tool: "page", args: { cloudId: "{cloudId}", pageId: "{pageId}" } } }, async () => ({
+    async call(tool, args) {
+      calls.push(tool);
+      if (tool === "sites") return [{ id: "wrong", url: "https://ops.test.example" }, { id: "right", url: "https://ops.test" }];
+      expect(args).toEqual({ cloudId: "right", pageId: "42" });
+      return { id: "42", title: "Pilot", body: "Manual review" };
+    },
+    async close() {},
+  }));
+  const root = { scopeMode: "single", pageId: "42", baseUrl: "https://ops.test/wiki" };
+  const events = await collect(connector, ctx(source("confluence", root, "mcp-oauth")));
+  expect(events).toMatchObject([{ type: "document", doc: { externalId: "page:42" } }]);
+  expect(calls).toEqual(["sites", "page"]);
+  await expect(collect(connector, ctx(source("confluence", { ...root, baseUrl: "" }, "mcp-oauth")))).rejects.toThrow(/matching Atlassian site/);
+  expect(calls).toEqual(["sites", "page", "sites"]);
+});
+
+describe("source backoff", () => {
+  it("honours server delays over a minute and never repeats a write", async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const client = new JsonClient({ baseUrl: "https://site.test", headers: {}, sleep: async (ms) => { waits.push(ms); },
+      fetch: async () => ++calls === 2 ? Response.json({ ok: true }) : new Response(null, { status: 429, headers: { "Retry-After": "120" } }),
+    });
+    const start = Date.now();
+    const deferred = await client.get("/read").catch((error: unknown) => error);
+    expect(deferred).toHaveProperty("notBefore");
+    expect(Date.parse((deferred as { notBefore: string }).notBefore)).toBeGreaterThanOrEqual(start + 120_000);
+    expect(waits).toEqual([]);
+    expect(await client.get("/read")).toEqual({ ok: true });
+    await expect(client.post("/write", {})).rejects.toMatchObject({ status: 429 });
+    expect(calls).toBe(3);
+    expect(retryDelay(new Headers({ "Retry-After": "Thu, 01 Jan 1970 00:02:00 GMT" }), 0)).toBe(120_000);
+  });
+
+  it("cancels before a retry", async () => {
+    const controller = new AbortController();
+    const client = new JsonClient({ baseUrl: "https://site.test", headers: {}, signal: controller.signal,
+      fetch: async () => { controller.abort(); return new Response(null, { status: 503 }); },
+    });
+    await expect(client.get("/read")).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
 
 describe("folder", () => {
   it("emits only changed files and reports deletions", async () => {
@@ -123,6 +256,56 @@ describe("confluence", () => {
 });
 
 describe("jira", () => {
+  it("pages Cloud comments and histories before publication and rejects unstable children", async () => {
+    const src = source("jira", { baseUrl: "https://acme.atlassian.net", jql: "project = ORD" });
+    const connector = new JiraRestConnector();
+    let fault = "";
+    const fetch = fakeFetch([
+      [/\/search\/jql$/, () => ({ issues: [{ key: "ORD-7", fields: { summary: "Retries", security: null,
+        comment: { total: 2, comments: [] } }, changelog: { total: 2, histories: [] } }] })],
+      [/\/ORD-7\/comment$/, url => {
+        const startAt = Number(url.searchParams.get("startAt"));
+        return { startAt, total: fault === "changed" && startAt ? 3 : 2, comments: [startAt
+          ? { id: "2", body: "Private detail", visibility: { type: "role" }, author: { displayName: "Hidden" } }
+          : { id: "1", body: "Public detail" }] };
+      }],
+      [/\/ORD-7\/changelog$/, url => {
+        const startAt = Number(url.searchParams.get("startAt"));
+        return { startAt, total: 2, isLast: startAt === 1, values: [{ id: fault === "duplicate" ? "1" : String(startAt + 1),
+          created: "2026-01-01", items: [{ field: "status", toString: startAt ? "Done" : "Open" }] }] };
+      }],
+    ]);
+    const [doc] = docs(await collect(connector, ctx(src, { fetch })));
+    expect(doc?.partialFields).toEqual(["comments"]);
+    expect(JSON.stringify(doc)).not.toMatch(/Private detail|Hidden/);
+    expect(JSON.stringify(doc)).toContain("Public detail");
+    expect(doc?.blocks.at(-1)?.text).toMatch(/Open.*\n.*Done|Done.*\n.*Open/);
+    fault = "changed";
+    await expect(collect(connector, ctx(src, { fetch }))).rejects.toThrow("Incomplete Jira comment");
+    fault = "duplicate";
+    await expect(collect(connector, ctx(src, { fetch }))).rejects.toThrow("Unstable Jira changelog");
+  });
+  it("reports truncated Data Center history without calling Cloud child endpoints", async () => {
+    const src = source("jira", { baseUrl: "https://jira.test", deployment: "dc", jql: "project = ORD" });
+    const fetch = fakeFetch([[/\/search$/, () => ({ total: 1, issues: [{ key: "ORD-7", fields: { summary: "Retries",
+      comment: { total: 0, comments: [] } }, changelog: { total: 2, histories: [] } }] })]]);
+    const [doc] = docs(await collect(new JiraRestConnector(), ctx(src, { fetch })));
+    expect(doc?.partialFields).toEqual(["restrictions", "changelog"]);
+  });
+  it("reconciles only a complete project-filtered board inventory", async () => {
+    const src = source("jira", { baseUrl: "https://jira.test", boardId: "42", projectKey: "OPS", jql: "status = Open" });
+    let total = 1;
+    const fetch = fakeFetch([[/\/rest\/agile\/1.0\/board\/42\/issue$/, (url) => {
+      expect(url.searchParams.get("jql")).toBe("(status = Open) AND project = OPS ORDER BY updated DESC");
+      const startAt = Number(url.searchParams.get("startAt"));
+      return { total, startAt, issues: startAt ? [] : [{ key: "OPS-1", fields: { summary: "Hold queue" } }] };
+    }]]);
+    const connector = new JiraRestConnector();
+    const events = await collect(connector, ctx(src, { fetch }), JSON.stringify({ updated: "2026-12-12T12:00:00Z" }));
+    expect(events).toContainEqual({ type: "inventory", externalIds: ["issue:OPS-1"] });
+    total = 2;
+    await expect(collect(connector, ctx(src, { fetch }))).rejects.toThrow(/Incomplete Jira inventory/);
+  });
   it("reads issues with comments and changelog on Cloud", async () => {
     const seen: string[] = [];
     const fetch = fakeFetch([[/\/search\/jql$/, () => ({

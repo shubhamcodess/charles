@@ -12,6 +12,7 @@ import { createModelSuite, type ModelSuite } from "@kg/inference";
 import { MemoryStore, Neo4jStore, type KnowledgeStore } from "@kg/store";
 import { buildEstate, type Estate } from "./corpus.js";
 import { percentile } from "./metrics.js";
+import { Ranker } from "@kg/ranking";
 
 const WORDS = "order payment stock reservation retry decline refund approval session key rotation outbox relay email invoice warehouse customer cart price ticket review deploy rollback cache index query latency service client gateway".split(" ");
 
@@ -88,6 +89,25 @@ export async function bench(models: ModelSuite, store: KnowledgeStore, opts: { s
     q.push(ms);
   }
   rows.push({ name: `vector top-100 over ${docs * 4} segments`, value: `p50 ${percentile(q, 50).toFixed(1)} ms, p95 ${percentile(q, 95).toFixed(1)} ms` });
+  const samples = new Map<string, number[]>();
+  const totals = new Map<string, number>();
+  const ranker = new Ranker({ store, embedder: models.embedder, reranker: models.reranker, decisions: models.decisions,
+    onStage: (stage, ms) => totals.set(stage, (totals.get(stage) ?? 0) + ms),
+  });
+  await ranker.ask(projectId, { question: sentence(0, 12) });
+  for (let index = 0; index < 20; index++) {
+    totals.clear();
+    const [, elapsed] = await time(() => ranker.ask(projectId, { question: sentence(index % (docs * 4), 12) }));
+    totals.set("total", elapsed);
+    for (const [stage, ms] of totals) {
+      const values = samples.get(stage) ?? [];
+      values.push(ms);
+      samples.set(stage, values);
+    }
+  }
+  for (const [stage, values] of samples) {
+    rows.push({ name: `ask_context ${stage} (n=${values.length})`, value: `p50 ${percentile(values, 50).toFixed(2)} ms, p95 ${percentile(values, 95).toFixed(2)} ms` });
+  }
   return rows;
 }
 

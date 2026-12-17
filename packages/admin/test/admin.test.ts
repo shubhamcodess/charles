@@ -38,6 +38,8 @@ describe("admin", () => {
     expect(await store.getCredential(s.credentialId!)).toBeUndefined();
     expect(await admin.revealSecret(again.credentialId!)).toBe("me@x.com:tok456");
     const switched = await admin.switchRoute(s.id, "mcp-oauth", undefined, { mcpUrl: "https://mcp.example/v1/mcp" });
+    expect(switched.scopeGeneration).toBe(3);
+    await expect(admin.switchRoute(s.id, "rest-token", undefined, { siteId: "other" })).rejects.toThrow(/migration/);
     expect(switched.route).toBe("mcp-oauth");
     // The API token is no sign-in, so it goes; the root keeps its fields and gains the MCP address.
     expect(switched.credentialId).toBeUndefined();

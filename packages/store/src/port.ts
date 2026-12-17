@@ -47,6 +47,23 @@ export interface ScoredId {
   score: number;
 }
 
+export function preserveAssessment(segment: Segment, current?: Segment): Segment {
+  if (!current) return segment;
+  const { verifiedAt: _at, priors: _priors, ...rest } = segment;
+  return { ...rest, verification: current.verification, ...(current.verifiedAt ? { verifiedAt: current.verifiedAt } : {}),
+    ...(current.priors ? { priors: current.priors } : {}) };
+}
+
+export interface ArtifactRevision {
+  source: Source;
+  previous: Artifact;
+  artifact: Artifact;
+  segments: Segment[];
+  retired: Segment[];
+  links: Link[];
+  embeddings?: { model: string; dimensions: number; records: EmbeddingRecord[] };
+}
+
 export interface EmbeddingRecord {
   segmentId: string;
   vector: number[];
@@ -115,12 +132,15 @@ export interface KnowledgeStore {
 
   // sources and artifacts
   upsertSource(s: Source): Promise<void>;
+  replaceSourceIfCurrent(expected: Source, next: Source): Promise<boolean>;
   getSource(id: string): Promise<Source | undefined>;
   listSources(projectId: string): Promise<Source[]>;
   /** Removes a source and everything ingested from it: artifacts, segments, vectors, links. */
   purgeSource(id: string): Promise<{ artifacts: number; segments: number }>;
+  publishRevision(revision: ArtifactRevision): Promise<boolean>;
   upsertArtifact(a: Artifact): Promise<void>;
   getArtifact(id: string): Promise<Artifact | undefined>;
+  getArtifacts(ids: string[]): Promise<Artifact[]>;
   findArtifact(projectId: string, sourceId: string, externalId: string): Promise<Artifact | undefined>;
   listArtifacts(projectId: string, filter?: ArtifactFilter): Promise<Artifact[]>;
   /**
@@ -188,6 +208,8 @@ export interface KnowledgeStore {
    * reclaimed after its lease ran out returns false and changes nothing (D-086).
    */
   finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string, claimId?: string): Promise<boolean>;
+  deferJob(id: string, claimId: string, notBefore: Instant): Promise<boolean>;
+  siteCooldown(site: string, extendUntil?: Instant): Promise<Instant | undefined>;
   /** Renews the lease of running jobs whose claim still holds. Returns the ids still held. */
   heartbeatJobs(claims: Array<{ id: string; claimId: string }>, at?: Instant): Promise<string[]>;
   /**

@@ -127,9 +127,9 @@ export function toolResult(r: { isError?: boolean; structuredContent?: unknown; 
   }
 }
 
-export async function connectMcp(url: string, opts: { authProvider?: OAuthClientProvider; headers?: Record<string, string> }): Promise<ToolSession> {
+export async function connectMcp(url: string, opts: { authProvider?: OAuthClientProvider; headers?: Record<string, string>; fetch?: typeof fetch }): Promise<ToolSession> {
   const client = new Client({ name: "knowledge-layer", version: "0.1.0" });
-  const transport = new StreamableHTTPClientTransport(new URL(url), { authProvider: opts.authProvider, requestInit: { headers: opts.headers ?? {} } });
+  const transport = new StreamableHTTPClientTransport(new URL(url), { authProvider: opts.authProvider, ...(opts.fetch ? { fetch: opts.fetch } : {}), requestInit: { headers: opts.headers ?? {} } });
   try {
     await client.connect(transport);
   } catch (e) {

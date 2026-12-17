@@ -76,7 +76,8 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
       ? withVectorStore(graph, new QdrantVectorStore({ url: settings.vectors.url, ...(settings.vectors.apiKey ? { apiKey: settings.vectors.apiKey } : {}) }))
       : graph;
   const masterKey = await resolveMasterKey(settings);
-  const admin = new Admin(store, masterKey ? new SecretBox(masterKey) : undefined, { enforcePermissions: settings.mode === "central" });
+  const secretBox = masterKey ? new SecretBox(masterKey) : undefined;
+  const admin = new Admin(store, secretBox, { enforcePermissions: settings.mode === "central" });
   const models = opts.models ?? createModelSuite(settings);
   const packs = await loadPacks(packsDir());
   const ledger = new Ledger(store, models.embedder, { hints: packs.decisionHints() });
@@ -86,7 +87,7 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
   // eslint-disable-next-line prefer-const
   let jobs: JobRunner;
   const sync: SyncService = new SyncService({
-    store, secrets: admin, packs, converters: models.converters, embedder: models.embedder, mirrorsDir: paths.mirrors,
+    store, secrets: admin, checkpointBox: secretBox, packs, converters: models.converters, embedder: models.embedder, mirrorsDir: paths.mirrors,
     ...(media ? { media, deferMedia: async (projectId: string, payload: { sourceId: string; doc: CanonicalDocument }) => void (await jobs.enqueue(projectId, "media", payload, PRIORITY.backfill)) } : {}),
     // Claims about code in new segments are extracted (cheap, rule-based) once they are embedded.
     // Checking them happens lazily, when a result is about to be served.
@@ -97,6 +98,14 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
   const verifier = new Verifier({ store, codeGraphFor: (projectId) => sync.codeGraph(projectId), decisions: models.decisions });
   const weights = new WeightsFiles(paths.ranking);
   const ranker = new Ranker({
+    ...(settings.mode === "local" ? { readPage: async (projectId, input, signal) => {
+      const result = await sync.readPilot(projectId, input.sourceIds![0]!, input.pageId!, signal, input.mode !== "live");
+      if (!result) return;
+      const reader = new Ranker({ store: result.store, embedder: models.embedder, reranker: models.reranker, decisions: models.decisions, directReadSignal: signal });
+      const pack = await reader.ask(projectId, { ...input, mode: "local_only" });
+      signal.throwIfAborted();
+      return { ...pack, coverage: { partialFields: result.partialFields, attempts: result.attempts } };
+    } } : {}),
     store, embedder: models.embedder, reranker: models.reranker, decisions: models.decisions, weightsFor: (projectId) => weights.weights(projectId),
     verify: async (projectId, segmentIds, deadline) => verifier.verifySegments(projectId, segmentIds, { deadline }),
   });
@@ -106,7 +115,8 @@ export async function openRuntime(settings: Settings, opts: { store?: KnowledgeS
   const mine = (projectId: string) => mineConventions(store, projectId, models.embedder, conventionalCommit ? { conventionalCommit } : {});
   jobs.on("sync-source", async (job, signal) => {
     const sourceId = job.payload["sourceId"] as string;
-    const report = await sync.syncSource(sourceId, { signal, full: !!job.payload["full"] });
+    const report = await sync.syncSource(sourceId, { signal, full: !!job.payload["full"],
+      localScheduled: settings.mode === "local" && job.payload["scheduled"] === true });
     ranker.invalidate(job.projectId);
     // New commits or review threads can change what the repository's conventions are.
     const kind = (await store.getSource(sourceId))?.kind;

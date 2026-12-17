@@ -80,6 +80,44 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       }
     });
 
+    it("fences competing source checkpoints and never recreates a deleted source", async () => {
+      const initial = { ...(await store.getSource("src1"))!, id: newId("src") };
+      await store.upsertSource(initial);
+      const results = await Promise.all(["one", "two"].map(encryptedBackfill =>
+        store.replaceSourceIfCurrent(initial, { ...initial, encryptedBackfill })));
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const saved = (await store.getSource(initial.id))!;
+      await store.purgeSource(initial.id);
+      expect(await store.replaceSourceIfCurrent(saved, initial)).toBe(false);
+      expect(await store.getSource(initial.id)).toBeUndefined();
+    });
+
+    it("publishes only one competing artifact revision", async () => {
+      const source = { ...(await store.getSource("src1"))!, id: newId("src") };
+      await store.upsertSource(source);
+      const previous = { ...(await store.getArtifact(artifactId))!, sourceId: source.id, id: newId("art"), externalId: "revision" };
+      await store.upsertArtifact(previous);
+      const kept = seg(projectId, previous.id, 0, "Keep this assessment", { sourceId: source.id });
+      await store.upsertSegments([kept]);
+      await store.patchSegments([kept.id], { verification: "verified", verifiedAt: T0 });
+      const replacement = seg(projectId, previous.id, 1, "Unpublished replacement", { sourceId: source.id });
+      await expect(store.publishRevision({ source, previous, artifact: { ...previous, version: previous.version + 1 },
+        segments: [replacement], retired: [{ ...kept, status: "removed" }], links: [],
+        embeddings: { model: "revision-test", dimensions: 3, records: [{ segmentId: replacement.id, vector: [1, 2] }] },
+      })).rejects.toThrow("Invalid revision vector");
+      expect(await store.getArtifact(previous.id)).toEqual(previous);
+      expect(await store.getSegments([replacement.id])).toEqual([]);
+      expect((await store.getSegments([kept.id]))[0]?.status).toBe("live");
+      const results = await Promise.all(["one", "two"].map(title => store.publishRevision({ source, previous,
+        artifact: { ...previous, title, version: previous.version + 1, visibility: "restricted", acl: ["ops"] }, segments: [kept], retired: [], links: [] })));
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(await store.publishRevision({ source, previous, artifact: { ...previous, status: "deleted" },
+        segments: [], retired: [{ ...kept, status: "removed" }], links: [] })).toBe(false);
+      expect(await store.getArtifact(previous.id)).toMatchObject({ version: previous.version + 1, status: "live", acl: ["ops"] });
+      expect((await store.getSegments([kept.id]))[0]).toMatchObject({ verification: "verified", verifiedAt: T0, status: "live" });
+      await store.purgeSource(source.id);
+    });
+
     it("counts what each source holds", async () => {
       const counts = await store.countBySource(projectId);
       expect(counts["src1"]?.artifacts).toBeGreaterThanOrEqual(1);

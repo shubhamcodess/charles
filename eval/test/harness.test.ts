@@ -1,8 +1,80 @@
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { describe, expect, it, vi } from "vitest";
+import { packsFrom } from "@kg/connectors";
+import { now } from "@kg/core";
+import { SyncService } from "@kg/pipeline";
+import { Ranker } from "@kg/ranking";
+import { history } from "@kg/ledger";
 import { fakeModelSuite } from "@kg/inference";
 import { MemoryStore } from "@kg/store";
 import { PROSE_CHAINS, driftRoundTrip, evaluate, evaluateDecisionChains, evaluateDrift, evaluateMedia, freshnessViolation, loadCorpus, ndcgAt, recallAt, reciprocalRank, seedDecisionChains, snapshotRoundTrip } from "../src/index.js";
+
+describe("Atlassian baseline", () => {
+  it("serves new, repeated and reworded Jira questions locally after sync", async ({ onTestFinished }) => {
+    const mirrorsDir = await mkdtemp(resolve(tmpdir(), "kg-eval-"));
+    onTestFinished(() => rm(mirrorsDir, { recursive: true, force: true }));
+    const store = new MemoryStore();
+    await store.init();
+    const models = fakeModelSuite(256);
+    const projectId = "ops";
+    await store.upsertOrganization({ id: "org", name: "Org", createdAt: now() });
+    await store.upsertProject({ id: projectId, organizationId: "org", name: "Operations", createdAt: now() });
+    await store.upsertSource({
+      id: "jira", projectId, kind: "jira", name: "Tickets", route: "rest-token", schedule: "manual", createdAt: now(),
+      root: { baseUrl: "https://tickets.example.test", deployment: "dc", jql: "project = OPS", siteId: "ops-site" },
+    });
+    const issue = { id: "100", key: "OPS-7", fields: {
+        summary: "Inventory retries", description: "Queue failed inventory items for manual review.",
+        updated: "2026-12-10T10:00:00Z", created: "2026-12-09T10:00:00Z",
+        comment: { total: 0, comments: [] }, status: { name: "Open" }, issuetype: { name: "Task" },
+    } };
+    const other = { id: "101", key: "OPS-8", fields: { ...issue.fields, summary: "Invoice download", description: "Export monthly statements as PDFs." } };
+    const queries: string[] = [];
+    const upstream = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      expect(url.pathname).toBe("/rest/api/2/search");
+      queries.push(url.searchParams.get("jql") ?? "");
+      return Response.json({ total: 2, issues: [other, issue] });
+    });
+    const sync = new SyncService({
+      store, embedder: models.embedder, packs: packsFrom([]), converters: [], mirrorsDir,
+      secrets: { revealSecret: async () => "", updateSecret: async () => {} }, fetch: upstream,
+    });
+    const report = await sync.syncSource("jira");
+    expect(report.embedded).toBeGreaterThan(0);
+    expect(report.connectorFetches).toBe(1);
+    expect(await sync.syncSource("jira")).toMatchObject({ connectorFetches: 1, embedded: 0, unchanged: 2 });
+    expect(queries).toEqual(["(project = OPS) ORDER BY updated DESC", '(project = OPS) AND updated >= "2026-12-09" ORDER BY updated DESC']);
+    upstream.mockClear();
+    const stages = new Set<string>();
+    const ranker = new Ranker({ store, ...models, onStage: (stage, ms) => {
+      expect(ms).toBeGreaterThanOrEqual(0);
+      stages.add(stage);
+    } });
+    const question = "OPS-7 inventory retries manual review";
+    expect((await history(store, ranker, projectId, { name: "OPS-7" })).entries[0]?.title).toContain("OPS-7");
+    const queryMs: number[] = [];
+    vi.stubGlobal("fetch", upstream);
+    try {
+      for (const query of [question, question, "Where do we queue failed inventory items?"]) {
+        stages.clear();
+        const start = performance.now();
+        const pack = await ranker.ask(projectId, { question: query, sourceIds: ["jira"] });
+        queryMs.push(performance.now() - start);
+        expect(pack.status).toBe("ok");
+        expect(pack.items[0]?.citation).toContain("https://tickets.example.test/browse/OPS-7");
+        expect(pack.items.some((item) => item.text.includes("manual review"))).toBe(true);
+        expect([...stages].sort()).toEqual(["gate", "graph", "pack", "recall", "rerank"]);
+      }
+      expect(upstream).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    if (process.env["KG_EVAL_TIMINGS"]) console.info({ syncMs: report.ms, queryMs });
+  });
+});
 
 describe("metrics", () => {
   const rel = { a: 2, b: 1 };

@@ -12,7 +12,7 @@ import { useSession } from "../api/session";
 import { absolute, fmt, timeAgo } from "../lib/format";
 import { errorText } from "../lib/http";
 import {
-  buildRoot, buildSecret, fieldsFor, guessDeployment, KINDS, missing, nextStep, partialText, routeChoices, routeHelp, routeLabel,
+  buildRoot, buildSecret, fieldsFor, guessDeployment, KINDS, missing, nextStep, partialText, routeChoices, routeHelp, routeLabel, supportsInventoryInterval,
   SCHEDULE_PRESETS, scheduleLabel, secretChoices, uploadAccept, isSchedule,
   type AccessRoute, type SecretChoice, type SecretInput, type SourceKind, type SourceRecord,
 } from "../lib/sources";
@@ -400,7 +400,7 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
     );
 
   const routes = routeChoices(kind, localPaths);
-  const fields = fieldsFor(kind, route);
+  const fields = fieldsFor(kind, route).filter(field => field.key !== "inventoryIntervalMinutes" || supportsInventoryInterval(values));
   const choices = secretChoices(kind, route);
   const label = KINDS.find((k) => k.kind === kind)?.label ?? kind;
   // GitHub, and a git repository read over https, can be chosen from what the token reaches.

@@ -161,10 +161,13 @@ export class Admin {
     await this.project(input.projectId);
     const route = input.route ?? ROUTES[input.kind][0]!;
     if (!ROUTES[input.kind].includes(route)) throw new ConfigError(`${input.kind} sources cannot use the ${route} route`);
+    const atlassian = input.kind === "jira" || input.kind === "confluence";
+    if (atlassian && input.root.siteId !== undefined && !/^[A-Za-z0-9._-]{1,128}$/.test(input.root.siteId)) throw new ConfigError("Invalid site id");
     let credentialId: string | undefined;
     if (input.secret) credentialId = (await this.putSecret(input.projectId, input.secret.kind, `${input.kind}: ${input.name}`, input.secret.value)).id;
     const s: Source = {
       id: newId("src"), projectId: input.projectId, kind: input.kind, name: input.name, route, root: input.root,
+      ...(atlassian ? { scopeGeneration: 1 } : {}),
       schedule: input.schedule ?? "manual", createdAt: now(), ...(credentialId ? { credentialId } : {}),
     };
     await this.store.upsertSource(s);
@@ -176,6 +179,13 @@ export class Admin {
     const s = await this.store.getSource(sourceId);
     if (!s) throw new NotFoundError("source", sourceId);
     if (!ROUTES[s.kind].includes(route)) throw new ConfigError(`${s.kind} sources cannot use the ${route} route`);
+    const atlassian = s.kind === "jira" || s.kind === "confluence";
+    if (atlassian && root.siteId !== undefined && root.siteId !== s.root.siteId) throw new ConfigError("Changing the site id requires an explicit migration");
+    if (s.kind === "confluence" && (s.root.scopeMode === "single" || root.scopeMode === "single")) {
+      if (route === "export-upload" || ["scopeMode", "pageId", "space", "baseUrl", "cloudId"].some((field) => root[field] !== undefined && root[field] !== s.root[field])) {
+        throw new ConfigError("Use a separate source for a different single-page scope");
+      }
+    }
     let credentialId = s.credentialId;
     // A token belongs to its route (an API token is no MCP sign-in), so a new route drops the old one;
     // the same route with a new token replaces it.
@@ -185,9 +195,17 @@ export class Admin {
     }
     if (secret) credentialId = (await this.putSecret(s.projectId, secret.kind, `${s.kind}: ${s.name}`, secret.value)).id;
     // A new route reads differently, so its cursor starts over; content hashes keep the re-run cheap.
-    const { cursor: _c, partialFields: _p, credentialId: _k, ...rest } = s;
+    const { cursor: _c, partialFields: _p, credentialId: _k, encryptedBackfill: _checkpoint, ...rest } = s;
     // Root values the new route needs (an MCP address, say) are added; the rest of the root stays.
     const next: Source = { ...rest, route, root: { ...s.root, ...root }, ...(credentialId ? { credentialId } : {}) };
+    if (atlassian) {
+      next.scopeGeneration = (s.scopeGeneration ?? 0) + 1;
+      delete next.lastRun;
+      delete next.lastInventoryAt;
+      delete next.processingFingerprint;
+      delete next.lastSyncAt;
+      delete next.lastError;
+    }
     await this.store.upsertSource(next);
     return next;
   }

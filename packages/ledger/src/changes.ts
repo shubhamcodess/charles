@@ -165,7 +165,7 @@ export async function changeTimeline(store: KnowledgeStore, projectId: string, o
   const from = new Date(opts.from ?? fromDate.toISOString()).toISOString();
   const inWindow = (at: string) => at >= from && at < to;
 
-  const artifacts = (await store.listArtifacts(projectId, { kinds: ["commit", "pull-request", "issue"] })).filter((a) => canSee(a.acl, opts.viewer));
+  const artifacts = (await store.listArtifacts(projectId, { kinds: ["commit", "pull-request", "issue"] })).filter((a) => canSee(a, opts.viewer));
   const issues = artifacts.filter((a) => a.kind === "issue");
   const work = artifacts.filter((a) => a.kind !== "issue" && changeEvents(a).some((e) => inWindow(e.at)));
   const byKey = new Map<string, Artifact>();

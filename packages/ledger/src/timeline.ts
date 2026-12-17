@@ -44,7 +44,12 @@ export async function history(store: KnowledgeStore, ranker: Ranker, projectId: 
   }
   if (t.name) {
     const key = t.name.trim();
-    if (/^[A-Z][A-Z0-9]+-\d+$/.test(key)) targets.set(entityIdFor(projectId, "ticket", key), key);
+    if (/^[A-Z][A-Z0-9]+-\d+$/.test(key)) {
+      targets.set(entityIdFor(projectId, "ticket", key), key);
+      for (const ticket of await store.listEntities(projectId, ["ticket"])) {
+        if (ticket.key === key && ticket.siteId) targets.set(ticket.id, key);
+      }
+    }
     for (const m of (await loadLexicon(store, projectId)).match(key)) for (const e of m.entries) targets.set(e.targetId, e.term);
   }
   if (!targets.size) return { targets: [], entries: [], truncated: false };
@@ -68,7 +73,7 @@ export async function history(store: KnowledgeStore, ranker: Ranker, projectId: 
   const entries: TimelineEntry[] = [];
   for (const id of artifactIds) {
     const a: Artifact | undefined = await store.getArtifact(id);
-    if (!a || a.status === "deleted" || !canSee(a.acl, opts.viewer)) continue;
+    if (!a || a.status === "deleted" || !canSee(a, opts.viewer)) continue;
     const at = a.updatedAt ?? a.createdAt ?? a.recordedAt;
     if (opts.asOf && at > opts.asOf) continue;
     entries.push({ at, type: "artifact", id, kind: a.kind, title: a.title, ...(a.url ? { url: a.url } : {}), via: [...via.get(id)!] });

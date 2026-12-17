@@ -56,6 +56,18 @@ const OVERFETCH = 3;
  */
 export function withVectorStore(base: KnowledgeStore, port: VectorStorePort): KnowledgeStore {
   const overrides: Partial<KnowledgeStore> = {
+    async publishRevision({ embeddings, ...revision }) {
+      if (embeddings?.records.length) {
+        const segments = new Map(revision.segments.map(segment => [segment.id, segment]));
+        const points = embeddings.records.map(record => {
+          const segment = segments.get(record.segmentId);
+          if (!segment || record.vector.length !== embeddings.dimensions) throw new Error("Invalid revision vector");
+          return { ...record, payload: payloadOf(segment) };
+        });
+        await port.upsert(embeddings.model, embeddings.dimensions, points);
+      }
+      return base.publishRevision(revision);
+    },
     async setEmbeddings(model, dimensions, records) {
       const segs = new Map((await base.getSegments(records.map((r) => r.segmentId))).map((s) => [s.id, s]));
       const points: VectorPoint[] = [];

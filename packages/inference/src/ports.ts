@@ -101,6 +101,7 @@ export interface Keyframe {
 }
 
 export interface MediaProcessor {
+  readonly ocrModel?: string;
   keyframes(videoPath: string, outDir: string): Promise<Keyframe[]>;
   ocr(imagePath: string): Promise<string>;
   /** Extract the audio track to a 16 kHz mono wav for speech-to-text. */

@@ -101,12 +101,16 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
   const own = (projectId: string, sourceId: string) => ownSource(deps, projectId, sourceId);
   return [
     route("GET", "/api/v1/overview", "read", { tag: "Knowledge", summary: "What the project knows: sources, counts, recent decisions and open questions" }, async ({ projectId, viewer }) => knowledgeOverview(store, projectId, deps.channel, viewer)),
-    route("GET", "/api/v1/status", "read", { tag: "Sources", summary: "Ingestion status per source" }, async ({ projectId }) => ingestStatus(store, projectId)),
+    route("GET", "/api/v1/status", "read", { tag: "Sources", summary: "Ingestion status per source" }, async ({ projectId, viewer }) => ingestStatus(store, projectId, viewer)),
     // The viewer always comes from the key, never from the request body.
-    route("POST", "/api/v1/ask", "read", { tag: "Knowledge", summary: "Ranked, cited evidence for a question", body: { question: "*string", anchors: "string[], code-graph node ids or symbol keys", ...FILTER_DOC, budgetTokens: "number" } }, async ({ projectId, body, viewer }) => {
+    route("POST", "/api/v1/ask", "read", { tag: "Knowledge", summary: "Ranked, cited evidence for a question", body: { question: "*string", mode: "string, auto, local_only or live", pageId: "string, positive Confluence page id", anchors: "string[], code-graph node ids or symbol keys", ...FILTER_DOC, budgetTokens: "number" } }, async ({ projectId, body, viewer }) => {
       const b = await body();
+      const mode = b.mode ?? "auto";
+      if (mode !== "auto" && mode !== "local_only" && mode !== "live") throw new HttpError(400, "Invalid retrieval mode");
+      const pageId = b.pageId;
+      if (pageId !== undefined && (typeof pageId !== "string" || !/^[1-9]\d*$/.test(pageId))) throw new HttpError(400, "Expected a positive page id");
       const budget = typeof b.budgetTokens === "number" && Number.isFinite(b.budgetTokens) && b.budgetTokens > 0 ? { budgetTokens: Math.min(Math.floor(b.budgetTokens), 32_000) } : {};
-      return ranker.ask(projectId, { ...rankFilters(b), ...budget, ...(strs(b.anchors).length ? { anchors: strs(b.anchors) } : {}), question: str(b.question, "question")!, viewer });
+      return ranker.ask(projectId, { ...rankFilters(b), mode, ...(pageId ? { pageId } : {}), ...budget, ...(strs(b.anchors).length ? { anchors: strs(b.anchors) } : {}), question: str(b.question, "question")!, viewer });
     }),
     route("POST", "/api/v1/search", "read", { tag: "Knowledge", summary: "Search segments, paged", body: { query: "*string", ...FILTER_DOC, limit: "number (default 10, max 50)", offset: "number" } }, async ({ projectId, body, viewer }) => {
       const b = await body();
@@ -175,7 +179,7 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
         const words = (query.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
         // Filtered by what the viewer may read before paging, so the total counts only those.
         const all = (await store.listArtifacts(projectId, { ...(source ? { sourceId: source } : {}), ...(kinds.length ? { kinds: kinds as ArtifactKind[] } : {}) }))
-          .filter((a) => canSee(a.acl, viewer) && words.every((w) => a.title.toLowerCase().includes(w)))
+          .filter((a) => canSee(a, viewer) && words.every((w) => a.title.toLowerCase().includes(w)))
           .sort((a, b) => (b.updatedAt ?? b.recordedAt).localeCompare(a.updatedAt ?? a.recordedAt) || a.id.localeCompare(b.id));
         const p = page(all, paging(query));
         return {

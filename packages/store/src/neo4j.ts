@@ -30,9 +30,11 @@ import {
   type Verification,
 } from "@kg/core";
 import { decisionMatches, segmentMatches } from "./filters.js";
+import { preserveAssessment } from "./port.js";
 import type {
   ArtifactFilter,
   DecisionFilter,
+  ArtifactRevision,
   EmbeddingRecord,
   KnowledgeStore,
   ScoredId,
@@ -85,6 +87,7 @@ function props(label: Label, obj: { id: string; projectId?: string }): Record<st
     const v = (obj as unknown as Record<string, unknown>)[k];
     p[k] = v === undefined ? null : v;
   }
+  if (label === "Job") p.afterJobId = (obj as Job).payload.afterJobId ?? null;
   return p;
 }
 
@@ -148,6 +151,7 @@ export class Neo4jStore implements KnowledgeStore {
     await this.run("CREATE INDEX claim_segment IF NOT EXISTS FOR (n:Claim) ON (n.segmentId)");
     await this.run("CREATE INDEX verification_target IF NOT EXISTS FOR (n:Verification) ON (n.targetId)");
     await this.run("CREATE INDEX job_state IF NOT EXISTS FOR (n:Job) ON (n.state)");
+    await this.run("CREATE CONSTRAINT site_cooldown IF NOT EXISTS FOR (n:SiteCooldown) REQUIRE n.site IS UNIQUE");
     await this.run("CREATE FULLTEXT INDEX segment_text IF NOT EXISTS FOR (n:Segment) ON EACH [n.text]");
     await this.run("CALL db.awaitIndexes(120)");
     const res = await this.read((tx) => tx.run("SHOW VECTOR INDEXES YIELD name RETURN name"));
@@ -233,6 +237,15 @@ export class Neo4jStore implements KnowledgeStore {
   upsertSource(s: Source) {
     return this.upsert("Source", [s]);
   }
+  async replaceSourceIfCurrent(expected: Source, next: Source) {
+    if (expected.id !== next.id) return false;
+    return this.write(async tx => {
+      const result = await tx.run(`MATCH (n:Source {id: $id}) SET n._lock = true REMOVE n._lock
+        WITH n WHERE n.doc = $expected SET n += $row RETURN n.id`,
+        { id: expected.id, expected: props("Source", expected).doc, row: props("Source", next) });
+      return result.records.length === 1;
+    });
+  }
   getSource(id: string) {
     return this.getOne<Source>("Source", id);
   }
@@ -250,11 +263,51 @@ export class Neo4jStore implements KnowledgeStore {
       return { artifacts: Number(arts.records[0]?.get("n") ?? 0), segments: Number(segs.records[0]?.get("n") ?? 0) };
     });
   }
+  async publishRevision({ source, previous, artifact, segments, retired, links, embeddings }: ArtifactRevision) {
+    if (source.projectId !== artifact.projectId || artifact.sourceId !== source.id || previous.id !== artifact.id) return false;
+    const prop = embeddings?.records.length ? await this.ensureVectorIndex(embeddings.model, embeddings.dimensions) : undefined;
+    return this.write(async tx => {
+      const locked = await tx.run(`MATCH (s:Source {id: $sourceId}) SET s._lock = true REMOVE s._lock
+        WITH s MATCH (a:Artifact {id: $id}) SET a._lock = true REMOVE a._lock
+        RETURN s.doc AS source, a.doc AS artifact`, { sourceId: source.id, id: artifact.id });
+      const row = locked.records[0];
+      if (!row || row.get("artifact") !== props("Artifact", previous).doc) return false;
+      const current = parse<Source>(row.get("source"));
+      if (current.scopeGeneration !== source.scopeGeneration || current.credentialId !== source.credentialId || current.projectId !== source.projectId) return false;
+      await tx.run(`MATCH (a:Artifact {id: $id}) SET a += $row`, { id: artifact.id, row: props("Artifact", artifact) });
+      const changes = [...segments, ...retired];
+      for (let offset = 0; offset < changes.length; offset += 500) {
+        const batch = changes.slice(offset, offset + 500);
+        const currentSegments = await tx.run(`MATCH (n:Segment) WHERE n.id IN $ids SET n._lock = true REMOVE n._lock
+          RETURN n.id AS id, n.doc AS doc`, { ids: batch.map(segment => segment.id) });
+        const byId = new Map(currentSegments.records.map(record => [String(record.get("id")), parse<Segment>(record.get("doc"))]));
+        const rows = batch.map(segment => props("Segment", preserveAssessment(segment, byId.get(segment.id))));
+        await tx.run(`UNWIND $rows AS row MERGE (n:Item {id: row.id}) SET n:Segment SET n += row`, { rows });
+      }
+      if (prop && embeddings) {
+        const ids = new Set(segments.map(segment => segment.id));
+        if (embeddings.records.some(record => !ids.has(record.segmentId) || record.vector.length !== embeddings.dimensions)) throw new Error("Invalid revision vector");
+        for (let offset = 0; offset < embeddings.records.length; offset += 500) {
+          await tx.run(`UNWIND $rows AS row MATCH (n:Segment {id: row.segmentId}) CALL db.create.setNodeVectorProperty(n, '${prop}', row.vector)`,
+            { rows: embeddings.records.slice(offset, offset + 500) });
+        }
+      }
+      await tx.run(`MATCH (s:Segment)-[r:NEXT]->() WHERE s.id IN $ids DELETE r`, { ids: segments.map(segment => segment.id) });
+      if (artifact.status === "live" && !artifact.metadata?.ingestPending) {
+        await tx.run(`MATCH (a:Artifact {id: $id})-[r:LINKS_TO|REFERENCES_TICKET|DESCRIBES]->() DELETE r`, { id: artifact.id });
+      }
+      await this.upsertLinks(links, tx);
+      return true;
+    });
+  }
   upsertArtifact(a: Artifact) {
     return this.upsert("Artifact", [a]);
   }
   getArtifact(id: string) {
     return this.getOne<Artifact>("Artifact", id);
+  }
+  async getArtifacts(ids: string[]) {
+    return ids.length ? this.getMany<Artifact>("Artifact", "n.id IN $ids", { ids }) : [];
   }
   async findArtifact(projectId: string, sourceId: string, externalId: string) {
     return (
@@ -314,8 +367,11 @@ export class Neo4jStore implements KnowledgeStore {
   }
   async patchSegments(ids: string[], patch: SegmentPatch) {
     if (ids.length === 0) return;
-    const segs = await this.getSegments(ids);
-    await this.upsertSegments(segs.map((s) => ({ ...s, ...patch })));
+    await this.write(async tx => {
+      const locked = await tx.run(`MATCH (n:Segment) WHERE n.id IN $ids SET n._lock = true REMOVE n._lock RETURN n.doc AS doc`, { ids });
+      const rows = locked.records.map(record => props("Segment", { ...parse<Segment>(record.get("doc")), ...patch }));
+      await tx.run(`UNWIND $rows AS row MATCH (n:Segment {id: row.id}) SET n += row`, { rows });
+    });
   }
   async countSegments(projectId: string) {
     const r = await this.read((tx) => tx.run("MATCH (n:Segment {projectId: $p}) RETURN count(n) AS c", { p: projectId }));
@@ -439,7 +495,8 @@ export class Neo4jStore implements KnowledgeStore {
 
   // --- links ----------------------------------------------------------------------------
 
-  async upsertLinks(links: Link[]) {
+  async upsertLinks(links: Link[], tx?: ManagedTransaction) {
+    const execute = (query: string, params: Record<string, unknown>) => tx ? tx.run(query, params) : this.run(query, params);
     const byType = new Map<LinkType, Link[]>();
     for (const l of links) {
       if (!LINK_TYPES.has(l.type)) throw new Error(`unknown link type ${l.type}`);
@@ -448,7 +505,7 @@ export class Neo4jStore implements KnowledgeStore {
     for (const [type, ls] of byType) {
       const rows = ls.map((l) => ({ id: l.id, from: l.from, to: l.to, doc: JSON.stringify(l), method: l.method, projectId: l.projectId }));
       for (let i = 0; i < rows.length; i += 500) {
-        await this.run(
+        await execute(
           `UNWIND $rows AS row
            MATCH (a:Item {id: row.from}) MATCH (b:Item {id: row.to})
            MERGE (a)-[r:${type} {id: row.id}]->(b)
@@ -555,6 +612,7 @@ export class Neo4jStore implements KnowledgeStore {
         const r = await tx.run(
           `MATCH (n:Job {state: 'queued'}) WHERE (n.notBefore IS NULL OR n.notBefore <= $at)
              AND ($heavy OR n.heavy = false) AND ($kinds IS NULL OR n.kind IN $kinds)
+             AND (n.afterJobId IS NULL OR NOT EXISTS { MATCH (prior:Job) WHERE prior.id = n.afterJobId AND prior.state IN ['queued', 'running'] })
            WITH n ORDER BY n.priority ASC, n.createdAt ASC LIMIT 1
            SET n._lock = true REMOVE n._lock
            WITH n, n.state = 'queued' AS free
@@ -575,6 +633,29 @@ export class Neo4jStore implements KnowledgeStore {
       if (claimed !== "lost") return claimed;
     }
     return undefined;
+  }
+  async siteCooldown(site: string, extendUntil?: Instant): Promise<Instant | undefined> {
+    if (!extendUntil) return this.read(async (tx) => {
+      const result = await tx.run("MATCH (n:SiteCooldown {site: $site}) RETURN n.until AS deadline", { site });
+      return result.records[0]?.get("deadline") as Instant | undefined;
+    });
+    return this.write(async (tx) => {
+      const result = await tx.run(`MERGE (n:SiteCooldown {site: $site}) SET n._lock = true REMOVE n._lock
+        SET n.until = CASE WHEN n.until > $until THEN n.until ELSE $until END RETURN n.until AS deadline`, { site, until: extendUntil });
+      return result.records[0]!.get("deadline") as Instant;
+    });
+  }
+  async deferJob(id: string, claimId: string, notBefore: Instant) {
+    return this.write(async (tx) => {
+      const result = await tx.run("MATCH (n:Job {id: $id}) SET n._lock = true REMOVE n._lock RETURN n.doc AS doc", { id });
+      if (!result.records[0]) return false;
+      const job = parse<Job>(result.records[0].get("doc"));
+      if (job.state !== "running" || job.claimId !== claimId) return false;
+      const { claimId: _claim, startedAt: _start, heartbeatAt: _beat, ...rest } = job;
+      const next: Job = { ...rest, state: "queued", notBefore, attempts: Math.max(0, job.attempts - 1) };
+      await tx.run("MATCH (n:Job {id: $id}) SET n += $row REMOVE n.claimId, n.heartbeatAt", { id, row: props("Job", next) });
+      return true;
+    });
   }
   async finishJob(id: string, state: "done" | "failed" | "cancelled", error?: string, claimId?: string) {
     return this.write(async (tx) => {

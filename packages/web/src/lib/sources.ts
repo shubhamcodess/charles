@@ -90,11 +90,14 @@ export interface FieldSpec {
   mono?: boolean;
 }
 
-export const ATLASSIAN_MCP_URL = "https://mcp.atlassian.com/v1/mcp";
+export const ATLASSIAN_MCP_URL = "https://mcp.atlassian.com/v2/mcp?tools=all";
 
 const CONFLUENCE_SCOPE: FieldSpec[] = [
+  { key: "scopeMode", label: "Scope", initial: "single", options: [
+    { value: "single", label: "Single page" }, { value: "tree", label: "Page tree" }, { value: "space", label: "Full space" },
+  ] },
   { key: "space", label: "Space key", placeholder: "ENG", mono: true, help: "Give a space, a page or a label (at least one)." },
-  { key: "pageId", label: "Page id", placeholder: "123456", mono: true, help: "Reads this page and every page under it." },
+  { key: "pageId", label: "Page id", placeholder: "123456", mono: true },
   { key: "label", label: "Label", placeholder: "architecture", mono: true },
   { key: "cql", label: "Extra CQL", placeholder: 'title ~ "design"', mono: true, help: "Narrows what the fields above find; it never widens it." },
 ];
@@ -132,6 +135,10 @@ export function fieldsFor(kind: SourceKind, route: AccessRoute): FieldSpec[] {
       return [
         { key: "baseUrl", label: "Site address", required: true, placeholder: "https://acme.atlassian.net/wiki", mono: true },
         ...CONFLUENCE_SCOPE,
+        { key: "inventoryIntervalMinutes", label: "Local space and tree inventory", initial: "", options: [
+          { value: "", label: "Every sync" }, { value: "60", label: "Hourly" },
+          { value: "360", label: "Every 6 hours" }, { value: "1440", label: "Daily" },
+        ], help: "Scheduled local syncs only. Moved or deleted pages may remain searchable until the next inventory." },
       ];
     case "jira":
       if (route === "export-upload") return [{ key: "baseUrl", label: "Site address", placeholder: "https://acme.atlassian.net", mono: true, help: "Lets citations open the issue on the site." }];
@@ -140,10 +147,13 @@ export function fieldsFor(kind: SourceKind, route: AccessRoute): FieldSpec[] {
           { key: "mcpUrl", label: "MCP server address", required: true, initial: ATLASSIAN_MCP_URL, mono: true },
           { key: "baseUrl", label: "Site address", placeholder: "https://acme.atlassian.net", mono: true, help: "Which site to read when the sign-in reaches several." },
           { key: "jql", label: "JQL", required: true, placeholder: "project = PAY", mono: true },
+          { key: "projectKey", label: "Project key", placeholder: "PAY", mono: true },
         ];
       return [
         { key: "baseUrl", label: "Site address", required: true, placeholder: "https://acme.atlassian.net", mono: true },
         { key: "jql", label: "JQL", required: true, placeholder: "project = PAY", mono: true },
+        { key: "projectKey", label: "Project key", placeholder: "PAY", mono: true },
+        { key: "boardId", label: "Board ID", placeholder: "42", mono: true },
         { key: "fields", label: "Extra fields", placeholder: "customfield_10010", mono: true, help: "Custom fields to read too, separated by commas." },
       ];
     case "folder":
@@ -201,7 +211,12 @@ export function buildSecret(choice: SecretChoice | undefined, input: SecretInput
 }
 
 /** The root to send: only the fields of this kind and route, trimmed, empty ones left out. */
+export function supportsInventoryInterval(values: Record<string, string>): boolean {
+  return (values.scopeMode === "space" || values.scopeMode === "tree") && !values.label?.trim() && !values.cql?.trim();
+}
+
 export function buildRoot(kind: SourceKind, route: AccessRoute, values: Record<string, string>, extra: Record<string, string> = {}): Record<string, string> {
+  if (values.inventoryIntervalMinutes && !supportsInventoryInterval(values)) values = { ...values, inventoryIntervalMinutes: "" };
   const out: Record<string, string> = {};
   for (const f of fieldsFor(kind, route)) {
     const v = (values[f.key] ?? "").trim();
@@ -215,7 +230,15 @@ export function buildRoot(kind: SourceKind, route: AccessRoute, values: Record<s
 export function missing(kind: SourceKind, route: AccessRoute, values: Record<string, string>, secret?: { choice?: SecretChoice; input: SecretInput }): string[] {
   const out: string[] = [];
   for (const f of fieldsFor(kind, route)) if (f.required && !(values[f.key] ?? "").trim()) out.push(f.label);
-  if (kind === "confluence" && route !== "export-upload" && !["space", "pageId", "label"].some((k) => (values[k] ?? "").trim())) out.push("a space key, page id or label");
+  if (kind === "confluence" && route !== "export-upload") {
+    if (values.scopeMode === "space") {
+      if (!values.space?.trim()) out.push("a space key");
+      if (values.pageId?.trim()) out.push("an empty page id for full space");
+    } else if (values.scopeMode === "single" || values.scopeMode === "tree") {
+      if (!/^[1-9]\d*$/.test(values.pageId?.trim() ?? "")) out.push("a numeric page id");
+      if (values.scopeMode === "single" && (values.label?.trim() || values.cql?.trim())) out.push("empty label and CQL for a single page");
+    } else if (!["space", "pageId", "label"].some((key) => (values[key] ?? "").trim())) out.push("a space key, page id or label");
+  }
   if (kind === "git" && route === "rest-token" && (values.url ?? "").trim() && !isRemoteGitUrl(values.url!)) out.push("a remote URL (https://, ssh:// or git@host:path)");
   if (kind === "git" && (values.maxCommits ?? "").trim() && !/^\d+$/.test(values.maxCommits!.trim())) out.push("a whole number of commits");
   if (secret?.choice && secretRequired(secret.choice)) {

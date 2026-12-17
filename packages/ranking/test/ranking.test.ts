@@ -83,6 +83,25 @@ describe("ranking primitives", () => {
 });
 
 describe("ask_context", () => {
+  it("keeps history, local-only and ambiguous scopes offline and preserves local correction on opt-out", async () => {
+    let calls = 0;
+    const reader = new Ranker({ store, embedder, reranker: new LexicalReranker(), readPage: async () => { calls++; return undefined; } });
+    const input = { question: "What does the queue do?", sourceIds: ["conf"], pageId: "999" };
+    await reader.ask("p1", { ...input, mode: "local_only" });
+    await reader.ask("p1", { ...input, mode: "live", history: true });
+    await reader.ask("p1", { ...input, mode: "live", asOf: ago(2) });
+    await reader.ask("p1", { ...input, mode: "live", sourceIds: ["conf", "jira"] });
+    expect(calls).toBe(0);
+    const result = await reader.ask("p1", input);
+    expect(calls).toBe(1);
+    expect(result.tried.filter((line) => line.startsWith("full-text"))).toHaveLength(2);
+    expect(result.items).toEqual([]);
+  });
+  it("never presents indexed material as live without a provider", async () => {
+    const question = "How does placeOrder reserve stock?";
+    expect(await ranker.ask("p1", { question, mode: "live" })).toMatchObject({ status: "insufficient", retrieval: "unavailable", items: [] });
+    expect(await ranker.ask("p1", { question, mode: "local_only" })).toMatchObject({ status: "ok", retrieval: "local" });
+  });
   it("returns cited, linked evidence for a question about code", async () => {
     const pack = await ranker.ask("p1", { question: "How does placeOrder reserve stock?", budgetTokens: 1500 });
     expect(pack.status).toBe("ok");
@@ -117,6 +136,18 @@ describe("ask_context", () => {
     expect(pack.items).toHaveLength(0);
     expect(pack.tried.length).toBeGreaterThan(2);
     expect(pack.suggestions.length).toBeGreaterThan(0);
+  });
+
+  it("does not exceed an explicit small budget even on the first result", async () => {
+    const pack = await ranker.ask("p1", { question: "How does placeOrder reserve stock?", budgetTokens: 20 });
+    expect(pack).toMatchObject({ status: "insufficient", truncated: true, items: [], usedTokens: 0, budgetTokens: 20 });
+  });
+
+  it("keeps kind and repository constraints on a thin retry", async () => {
+    const question = "How long does stock reservation hold items before payment capture?";
+    const pack = await ranker.ask("p1", { question, kinds: ["issue"], repos: ["missing-repository"] });
+    expect(pack.items).toEqual([]);
+    expect(pack.status).toBe("insufficient");
   });
 
   it("keeps the sources asked for when it widens a thin first pass", async () => {

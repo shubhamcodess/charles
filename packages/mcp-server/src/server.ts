@@ -72,7 +72,7 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
     "ingest_status",
     { title: "Ingest status", description: "Per-source cursor, last sync, errors, and queued or running jobs.", inputSchema: {}, annotations: ro },
     async () => timed("ingest_status", {}, async () => {
-      const s = await ingestStatus(store, projectId);
+      const s = await ingestStatus(store, projectId, ctx.viewer);
       return { out: text(JSON.stringify(s, null, 2), s), ids: [] };
     }),
   );
@@ -86,6 +86,9 @@ export function createKnowledgeServer(ctx: ToolContext): McpServer {
         "Returns status insufficient with what was searched rather than weak hits. Pass code-graph node ids or symbol keys as anchors when you have them.",
       inputSchema: {
         question: z.string().min(2).describe("The question, in plain words. Include class, method, service or ticket names you know."),
+        mode: z.enum(["auto", "local_only", "live"]).optional().describe("Live requires one opted-in personal Confluence source and pageId"),
+        sourceIds: z.array(z.string().min(1)).min(1).optional(),
+        pageId: z.string().regex(/^[1-9]\d*$/).optional(),
         anchors: z.array(z.string()).optional().describe("Code-graph node ids, symbol keys or ticket keys to anchor the search"),
         kinds: kindsSchema,
         repos: z.array(z.string()).optional(),

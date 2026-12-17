@@ -18,7 +18,7 @@ export class VisibilityCheck {
     if (!this.viewer) return true;
     if (!this.artifacts.has(id)) this.artifacts.set(id, await this.store.getArtifact(id));
     const a = this.artifacts.get(id);
-    return !!a && canSee(a.acl, this.viewer);
+    return !!a && canSee(a, this.viewer);
   }
 
   /** The segment ids among `ids` whose artifact the viewer may read. Ids that are not segments pass. */

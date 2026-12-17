@@ -199,6 +199,14 @@
                   "question": {
                     "type": "string"
                   },
+                  "mode": {
+                    "type": "string",
+                    "description": "auto, local_only or live"
+                  },
+                  "pageId": {
+                    "type": "string",
+                    "description": "positive Confluence page id"
+                  },
                   "anchors": {
                     "type": "array",
                     "items": {

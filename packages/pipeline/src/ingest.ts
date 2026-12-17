@@ -2,7 +2,9 @@ import {
   DEFAULT_AUTHORITY, FOREVER, now, partialAuthority, sha256, stableId,
   type Artifact, type CodeRef, type Entity, type Instant, type Link, type Segment, type Source,
 } from "@kg/core";
-import type { KnowledgeStore } from "@kg/store";
+import type { ArtifactRevision, KnowledgeStore } from "@kg/store";
+import type { Embedder } from "@kg/inference";
+import { prepareEmbeddings } from "./embed.js";
 import type { CanonicalDocument, ConnectorEvent } from "@kg/connectors";
 import { Lexicon, changeLinks, extractTicketKeys, lexiconLinks, loadLexicon, lexiconEntriesForEntity, parseUnifiedDiff, type DiffFile } from "@kg/linking";
 import { redactSecrets } from "./redact.js";
@@ -15,8 +17,8 @@ import { DEFAULT_SEGMENTER, segmentDocument, type SegmenterOptions } from "./seg
  */
 export function idScope(kind: Source["kind"], sourceId: string, root: Record<string, string> = {}): string {
   if (kind === "git" || kind === "github") return "code";
-  if (kind === "confluence" || kind === "jira") return kind;
-  if (kind === "upload" && (root.product === "confluence" || root.product === "jira")) return root.product;
+  const product = kind === "upload" ? root.product : kind;
+  if (product === "confluence" || product === "jira") return root.siteId ? `${product}:${root.siteId}` : product;
   return sourceId;
 }
 
@@ -24,8 +26,33 @@ export function artifactIdFor(projectId: string, scope: string, externalId: stri
   return stableId("art", projectId, scope, externalId);
 }
 
-export function entityIdFor(projectId: string, kind: Entity["kind"], key: string): string {
+export function entityIdFor(projectId: string, kind: Entity["kind"], key: string, siteId?: string): string {
+  if (kind === "ticket" && siteId) return stableId("ent", projectId, kind, siteId, key);
   return stableId("ent", projectId, kind, key);
+}
+
+export async function previewSiteBinding(store: KnowledgeStore, source: Source, siteId: string) {
+  if (!siteId.trim() || !["jira", "confluence"].includes(idScope(source.kind, source.id, { product: source.root.product ?? "" }))) {
+    throw new Error("Expected an Atlassian source and site id");
+  }
+  const scope = idScope(source.kind, source.id, { ...source.root, siteId });
+  const product = source.kind === "upload" ? source.root.product : source.kind;
+  const legacy = (await store.listSources(source.projectId)).filter((candidate) =>
+    !candidate.root.siteId && (candidate.kind === "upload" ? candidate.root.product : candidate.kind) === product);
+  const ambiguous = !source.root.siteId && legacy.length > 1;
+  const owners = new Set(ambiguous ? legacy.map((candidate) => candidate.id) : [source.id]);
+  const artifacts = (await store.listArtifacts(source.projectId)).filter((artifact) => owners.has(artifact.sourceId));
+  const mappings = [];
+  for (const artifact of artifacts) {
+    const target = artifactIdFor(source.projectId, scope, artifact.externalId);
+    const collision = target !== artifact.id && !!(await store.getArtifact(target));
+    mappings.push({ from: artifact.id, to: target, collision, ambiguous, sourceId: artifact.sourceId });
+  }
+  return mappings;
+}
+
+function scopedKey(siteId: string | undefined, key: string): string {
+  return siteId ? `${key}\0${siteId}` : key;
 }
 
 /** Per-run state: the lexicon, known tickets and cached code references. */
@@ -35,6 +62,9 @@ export class IngestRun {
   readonly newTicketKeys = new Set<string>();
   /** Segment ids added in this run, for later passes such as decision scanning. */
   readonly addedSegments: string[] = [];
+  staging?: { embedder?: Embedder; signal?: AbortSignal; dataDir?: string };
+  stagedEmbeddings = 0;
+  processingFingerprint?: string;
   readonly stats = { documents: 0, unchanged: 0, segmentsAdded: 0, segmentsKept: 0, segmentsRetracted: 0, tombstoned: 0, redactions: 0, links: 0 };
 
   constructor(
@@ -42,12 +72,15 @@ export class IngestRun {
     readonly projectId: string,
     public lexicon: Lexicon,
     readonly tickets: Map<string, string>,
+    readonly sites = new Map<string, string>(),
   ) {}
 
   static async open(store: KnowledgeStore, projectId: string): Promise<IngestRun> {
     const lexicon = await loadLexicon(store, projectId);
-    const tickets = new Map((await store.listEntities(projectId, ["ticket"])).map((e) => [e.key, e.id]));
-    return new IngestRun(store, projectId, lexicon, tickets);
+    const tickets = new Map((await store.listEntities(projectId, ["ticket"])).map((e) => [scopedKey(e.siteId, e.key), e.id]));
+    const sites = new Map<string, string>();
+    for (const source of await store.listSources(projectId)) if (source.root.siteId) sites.set(source.id, source.root.siteId);
+    return new IngestRun(store, projectId, lexicon, tickets, sites);
   }
 
   get projectKeys(): Set<string> {
@@ -68,7 +101,7 @@ export class IngestRun {
   }
 
   titles(): Promise<Map<string, string>> {
-    this.titleIndex ??= this.store.listArtifacts(this.projectId, { kinds: ["page"] }).then((as) => new Map(as.map((a) => [a.title.toLowerCase(), a.id])));
+    this.titleIndex ??= this.store.listArtifacts(this.projectId, { kinds: ["page"] }).then((as) => new Map(as.map((a) => [scopedKey(this.sites.get(a.sourceId), a.title.toLowerCase()), a.id])));
     return this.titleIndex;
   }
 }
@@ -104,7 +137,7 @@ export class Ingestor {
         await this.tombstoneMissing(run, source, new Set(event.externalIds));
         return;
       case "entities":
-        await this.upsertEntities(run, event.entities);
+        await this.upsertEntities(run, event.entities, source.root.siteId);
         return;
       case "cursor":
         await this.store.upsertSource({ ...((await this.store.getSource(source.id)) ?? source), cursor: event.cursor });
@@ -124,22 +157,36 @@ export class Ingestor {
     const artifactId = artifactIdFor(run.projectId, scope, doc.externalId);
     const contentHash = sha256(JSON.stringify({ t: doc.title, k: doc.kind, u: doc.url, b: doc.blocks.map((b) => [b.headingPath, b.text, b.locator ?? null]), r: doc.references ?? [], a: doc.acl ?? [], ...(doc.blob ? { m: doc.blob } : {}) }));
     const existing = await this.store.getArtifact(artifactId);
-    if (existing && existing.contentHash === contentHash && existing.status === "live") {
+    const staged = source.kind === "confluence" || source.kind === "jira";
+    const recovering = staged && existing?.metadata?.ingestPending === true;
+    const partial = [...new Set([...(doc.partialFields ?? []), ...(source.partialFields ?? [])])].sort();
+    const visibility = partial.includes("restrictions") ? "unknown" : doc.acl?.length ? "restricted" : undefined;
+    if (existing && !recovering && existing.contentHash === contentHash && existing.status === "live" && existing.visibility === visibility
+      && (!run.processingFingerprint || existing.sourceId !== source.id || existing.metadata?.processingFingerprint === run.processingFingerprint)
+      && JSON.stringify(existing.metadata?.partialFields ?? []) === JSON.stringify(partial)) {
       run.stats.unchanged++;
       return { artifactId, status: "unchanged", added: [], kept: [], retracted: [] };
     }
 
     const at = this.now();
-    const partial = [...new Set([...(doc.partialFields ?? []), ...(source.partialFields ?? [])])];
     const authority = partialAuthority(DEFAULT_AUTHORITY[doc.kind], partial);
     const artifact: Artifact = {
       id: artifactId, projectId: run.projectId, sourceId: source.id, kind: doc.kind, externalId: doc.externalId, title: doc.title, authors: doc.authors,
       version: (existing?.version ?? 0) + 1, contentHash, status: "live", authority, recordedAt: at,
+      ...(visibility ? { visibility } : {}),
       ...(doc.url ? { url: doc.url } : {}), ...(doc.createdAt ? { createdAt: doc.createdAt } : {}), ...(doc.updatedAt ? { updatedAt: doc.updatedAt } : {}),
       ...(doc.acl?.length ? { acl: doc.acl } : {}), ...(doc.repo ? { repo: doc.repo } : {}), ...(doc.blob ? { blob: doc.blob } : {}),
-      metadata: { ...(doc.metadata ?? {}), ...(partial.length ? { partialFields: partial } : {}), ...(doc.commit ? { commit: doc.commit } : {}) },
+      metadata: { ...(doc.metadata ?? {}), ...(run.processingFingerprint ? { processingFingerprint: run.processingFingerprint } : {}),
+        ...(partial.length ? { partialFields: partial } : {}), ...(doc.commit ? { commit: doc.commit } : {}) },
     };
-    await this.store.upsertArtifact(artifact);
+    let previous = staged && run.staging && existing?.status === "live" ? existing : undefined;
+    if (previous && (previous.visibility !== visibility || previous.sourceId !== source.id ||
+        JSON.stringify(previous.acl ?? []) !== JSON.stringify(artifact.acl ?? []))) {
+      const hidden: Artifact = { ...previous, sourceId: source.id, visibility: "unknown", metadata: { ...previous.metadata, ingestPending: true } };
+      if (!await this.store.publishRevision({ source, previous, artifact: hidden, segments: [], retired: [], links: [] })) throw new Error("Artifact changed before restriction");
+      previous = hidden;
+    }
+    if (!previous) await this.store.upsertArtifact(staged ? { ...artifact, visibility: "unknown", metadata: { ...artifact.metadata, ingestPending: true } } : artifact);
 
     // Segments: ids from content, so unchanged text keeps its id.
     const drafts = segmentDocument(doc, this.opts.segmenter ?? DEFAULT_SEGMENTER);
@@ -165,9 +212,11 @@ export class Ingestor {
     const added = next.filter((s) => !prevById.has(s.id));
     const kept = next.filter((s) => prevById.has(s.id));
     const retracted = prev.filter((s) => !nextIds.has(s.id));
-    await this.store.upsertSegments(next);
-    // Replaced text stops being true when the new version was written, and stops being current now.
-    for (const s of retracted) await this.store.patchSegments([s.id], { recordEnd: at, validTo: validFrom > s.validFrom && validFrom < at ? validFrom : at });
+    const retired = retracted.map(segment => ({ ...segment, recordEnd: at, validTo: validFrom > segment.validFrom && validFrom < at ? validFrom : at }));
+    if (!previous) {
+      await this.store.upsertSegments(next);
+      for (const segment of retired) await this.store.patchSegments([segment.id], { recordEnd: at, validTo: segment.validTo });
+    }
     run.stats.segmentsAdded += added.length;
     for (const a of added) run.addedSegments.push(a.id);
     run.stats.segmentsKept += kept.length;
@@ -184,28 +233,28 @@ export class Ingestor {
       if (old) link("PREVIOUS_VERSION", s.id, old.id, "structural", 1);
     }
     // Reading order.
-    await this.store.deleteLinksFrom(next.map((s) => s.id), ["NEXT"]);
+    if (!previous) await this.store.deleteLinksFrom(next.map((s) => s.id), ["NEXT"]);
     for (let i = 0; i + 1 < next.length; i++) link("NEXT", next[i]!.id, next[i + 1]!.id, "structural", 1);
     // Mentions and tickets for new segments (kept ones keep their links).
-    for (const s of added) links.push(...this.segmentLinks(run, s));
+    for (const s of recovering ? next : added) links.push(...this.segmentLinks(run, s));
     // Artifact-level references.
-    await this.store.deleteLinksFrom([artifactId], ["LINKS_TO", "REFERENCES_TICKET", "DESCRIBES"]);
+    if (!previous) await this.store.deleteLinksFrom([artifactId], ["LINKS_TO", "REFERENCES_TICKET", "DESCRIBES"]);
     const titles = doc.references?.some((r) => r.type === "artifact" && r.externalId.startsWith("title:")) ? await run.titles() : undefined;
     for (const r of doc.references ?? []) {
       if (r.type === "ticket") {
         for (const key of extractTicketKeys(r.key, run.projectKeys)) {
-          const to = run.tickets.get(key);
+          const to = run.tickets.get(scopedKey(source.root.siteId, key));
           if (to) link("REFERENCES_TICKET", artifactId, to, "source-link", 0.99, key);
         }
       } else if (r.type === "artifact") {
         const to = r.externalId.startsWith("title:")
-          ? titles?.get(r.externalId.slice(6).toLowerCase())
-          : artifactIdFor(run.projectId, r.sourceKind ? idScope(r.sourceKind as Source["kind"], source.id) : scope, r.externalId);
+          ? titles?.get(scopedKey(source.root.siteId, r.externalId.slice(6).toLowerCase()))
+          : artifactIdFor(run.projectId, r.sourceKind ? idScope(r.sourceKind as Source["kind"], source.id, source.root) : scope, r.externalId);
         if (to && to !== artifactId) link("LINKS_TO", artifactId, to, "source-link", 0.99, r.externalId);
       }
     }
     if (doc.kind === "issue" && typeof doc.metadata?.key === "string") {
-      const ticketId = entityIdFor(run.projectId, "ticket", doc.metadata.key);
+      const ticketId = entityIdFor(run.projectId, "ticket", doc.metadata.key, source.root.siteId);
       link("DESCRIBES", artifactId, ticketId, "source-link", 1, doc.metadata.key);
     }
     // Git chain: commit diffs → methods; review threads → the code they comment on.
@@ -223,7 +272,23 @@ export class Ingestor {
         links.push(...(out.length ? out : refs.filter((r) => r.kind === "file" && r.path === path).map((r) => ({ id: stableId("lnk", s.id, "REVIEWS", r.id, "git-chain"), projectId: run.projectId, type: "REVIEWS" as const, from: s.id, to: r.id, method: "git-chain" as const, confidence: 0.8, evidence: path, createdAt: at }))));
       }
     }
-    await this.store.upsertLinks(links);
+    if (previous && run.staging) {
+      const revision: ArtifactRevision = { source, previous, artifact, segments: next, retired, links };
+      const { embedder, signal } = run.staging;
+      const toEmbed = existing?.sourceId !== source.id || recovering ? next : added;
+      if (embedder && toEmbed.length) {
+        revision.embeddings = { model: embedder.model, dimensions: embedder.dimensions, records: [] };
+        for (let offset = 0; offset < toEmbed.length; offset += 64) {
+          revision.embeddings.records.push(...await prepareEmbeddings(embedder, toEmbed.slice(offset, offset + 64), run.staging));
+        }
+      }
+      signal?.throwIfAborted();
+      if (!await this.store.publishRevision(revision)) throw new Error("Artifact changed during staged publication");
+      run.stagedEmbeddings += revision.embeddings?.records.length ?? 0;
+    } else {
+      await this.store.upsertLinks(links);
+      if (staged) await this.store.upsertArtifact(artifact);
+    }
     run.stats.links += links.length;
     return { artifactId, status: existing ? "updated" : "created", added: added.map((s) => s.id), kept: kept.map((s) => s.id), retracted: retracted.map((s) => s.id) };
   }
@@ -232,7 +297,7 @@ export class Ingestor {
   segmentLinks(run: IngestRun, s: Segment): Link[] {
     const out = lexiconLinks(s, run.lexicon);
     for (const key of extractTicketKeys(s.text, run.projectKeys)) {
-      const to = run.tickets.get(key);
+      const to = run.tickets.get(scopedKey(run.sites.get(s.sourceId), key));
       if (to && !(s.kind === "issue" && s.text.startsWith(`${key}:`))) {
         out.push({ id: stableId("lnk", s.id, "REFERENCES_TICKET", to, "lexicon"), projectId: run.projectId, type: "REFERENCES_TICKET", from: s.id, to, method: "lexicon", confidence: 0.98, evidence: key, createdAt: now() });
       }
@@ -261,7 +326,16 @@ export class Ingestor {
     const a = await this.store.getArtifact(id);
     if (!a || a.status === "deleted") return;
     const at = this.now();
-    await this.store.upsertArtifact({ ...a, status: "deleted", recordedAt: at });
+    const artifact: Artifact = { ...a, status: "deleted", recordedAt: at };
+    if (run.staging) {
+      if (a.sourceId !== source.id) return;
+      const retired = (await this.store.listSegmentsByArtifact(id)).map(segment => ({ ...segment, validTo: at, status: "removed" as const }));
+      run.staging.signal?.throwIfAborted();
+      if (!await this.store.publishRevision({ source, previous: a, artifact, segments: [], retired, links: [] })) throw new Error("Artifact changed during deletion");
+      run.stats.tombstoned++;
+      return;
+    }
+    await this.store.upsertArtifact(artifact);
     const segs = await this.store.listSegmentsByArtifact(id);
     if (segs.length) await this.store.patchSegments(segs.map((s) => s.id), { validTo: at, status: "removed" });
     run.stats.tombstoned++;
@@ -279,12 +353,13 @@ export class Ingestor {
     }
   }
 
-  async upsertEntities(run: IngestRun, entities: Array<Omit<Entity, "id" | "projectId">>): Promise<void> {
-    const rows: Entity[] = entities.map((e) => ({ ...e, id: entityIdFor(run.projectId, e.kind, e.key), projectId: run.projectId }));
+  async upsertEntities(run: IngestRun, entities: Array<Omit<Entity, "id" | "projectId">>, siteId?: string): Promise<void> {
+    const rows: Entity[] = entities.map((e) => ({ ...e, ...(siteId && e.kind === "ticket" ? { siteId } : {}), id: entityIdFor(run.projectId, e.kind, e.key, siteId), projectId: run.projectId }));
     await this.store.upsertEntities(rows);
     for (const e of rows) {
-      if (e.kind === "ticket" && !run.tickets.has(e.key)) {
-        run.tickets.set(e.key, e.id);
+      const key = scopedKey(e.siteId, e.key);
+      if (e.kind === "ticket" && !run.tickets.has(key)) {
+        run.tickets.set(key, e.id);
         run.newTicketKeys.add(e.key);
       }
       if (e.kind !== "ticket") for (const entry of lexiconEntriesForEntity(e)) run.lexicon.add(entry);

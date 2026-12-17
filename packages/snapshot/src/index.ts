@@ -102,7 +102,7 @@ function sanitize(r: SnapshotRecord): SnapshotRecord {
     return { type: "project", data: rest };
   }
   if (r.type === "source") {
-    const { credentialId: _drop, ...rest } = r.data;
+    const { credentialId: _drop, encryptedBackfill: _checkpoint, lastInventoryAt: _inventory, ...rest } = r.data;
     return { type: "source", data: rest };
   }
   return r;

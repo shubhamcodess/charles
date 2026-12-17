@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { FOREVER, canSee, newId, now, parseSymbolKey, type Artifact, type ArtifactKind, type CodeRef, type Instant, type Link, type LinkType, type Segment, type Viewer } from "@kg/core";
 import type { DecisionModel, Embedder, Reranker } from "@kg/inference";
 import { codeRefId, loadLexicon, type Lexicon } from "@kg/linking";
@@ -7,6 +8,9 @@ import { combine, DEFAULT_WEIGHTS, freshness, statusPenalty, verifiedBoost, type
 import { understandQuery, type QueryAnchor, type UnderstoodQuery } from "./query.js";
 
 export interface RankerDeps {
+  directReadSignal?: AbortSignal;
+  readPage?: (projectId: string, input: AskInput, signal: AbortSignal) => Promise<EvidencePack | undefined>;
+  onStage?: (stage: "graph" | "recall" | "rerank" | "gate" | "pack", ms: number) => void;
   store: KnowledgeStore;
   embedder: Embedder;
   reranker: Reranker;
@@ -38,6 +42,7 @@ export interface RankChannels {
 }
 
 export interface RankFilters {
+  pageId?: string;
   kinds?: ArtifactKind[];
   repos?: string[];
   sourceIds?: string[];
@@ -48,6 +53,7 @@ export interface RankFilters {
 }
 
 export interface AskInput extends RankFilters {
+  mode?: "auto" | "local_only" | "live";
   question: string;
   /** Code-graph node ids, symbol keys, ticket keys or entity/code-ref ids to anchor on. */
   anchors?: string[];
@@ -93,6 +99,8 @@ export interface CodeMention {
 }
 
 export interface EvidencePack {
+  retrieval?: "local" | "live" | "unavailable";
+  coverage?: { partialFields: string[]; attempts: number };
   queryId: string;
   status: "ok" | "insufficient";
   items: EvidenceItem[];
@@ -140,6 +148,7 @@ const VERB: Partial<Record<LinkType, string>> = {
 export class Ranker {
   private readonly lexicons = new Map<string, { lexicon: Lexicon; at: number }>();
   private readonly w: RankWeights;
+  private readonly vectors = new Map<string, { expires: number; vector: Promise<number[]> }>();
   constructor(private readonly deps: RankerDeps) {
     this.w = deps.weights ?? DEFAULT_WEIGHTS;
   }
@@ -152,7 +161,27 @@ export class Ranker {
     return this.deps.clock?.() ?? Date.now();
   }
 
+  private queryVector(projectId: string, text: string): Promise<number[]> {
+    const { embedder } = this.deps;
+    const key = createHash("sha256").update(JSON.stringify([projectId, embedder.model, embedder.dimensions, text])).digest("hex");
+    const cached = this.vectors.get(key);
+    if (cached && cached.expires > this.now()) {
+      this.vectors.delete(key);
+      this.vectors.set(key, cached);
+      return cached.vector;
+    }
+    const vector = embedder.embed([{ text }], "query").then(([value]) => {
+      if (!value || value.length !== embedder.dimensions) throw new Error("Invalid query embedding size");
+      return value;
+    });
+    if (this.vectors.size >= 128) this.vectors.delete(this.vectors.keys().next().value!);
+    this.vectors.set(key, { expires: this.now() + 60_000, vector });
+    void vector.catch(() => { if (this.vectors.get(key)?.vector === vector) this.vectors.delete(key); });
+    return vector;
+  }
+
   invalidate(projectId?: string): void {
+    this.vectors.clear();
     if (projectId) {
       this.lexicons.delete(projectId);
       this.refCache.delete(projectId);
@@ -175,6 +204,8 @@ export class Ranker {
   // ---------------------------------------------------------------------------
 
   async ask(projectId: string, input: AskInput): Promise<EvidencePack> {
+    const deadline = input.pageId && input.mode !== "local_only" && this.deps.readPage ? AbortSignal.timeout(6000) : undefined;
+    this.deps.directReadSignal?.throwIfAborted();
     const budget = clampBudget(input.budgetTokens);
     const q = await understandQuery(input.question, await this.lexicon(projectId), this.deps.decisions);
     const explicit = await this.resolveAnchors(projectId, input.anchors ?? []);
@@ -182,16 +213,45 @@ export class Ranker {
     const history = input.history ?? q.history;
     const asOf = input.asOf ?? q.asOf;
     const tried: string[] = [];
-    const scope = { ...(input.viewer ? { viewer: input.viewer } : {}), ...(input.sourceIds?.length ? { sourceIds: input.sourceIds } : {}) };
+    const scope: RankFilters = { ...input, history, ...(asOf ? { asOf } : {}) };
+    const eligible = this.deps.readPage && !history && !q.history && !asOf && !input.viewer && input.sourceIds?.length === 1 &&
+      /^[1-9]\d*$/.test(input.pageId ?? "") && (!input.kinds?.length || input.kinds.includes("page")) && !input.repos?.length && !input.anchors?.length;
+    const read = async () => {
+      if (!eligible || !this.deps.readPage || !deadline || deadline.aborted) return undefined;
+      const signal = deadline;
+      try {
+        const response = await Promise.race([
+          this.deps.readPage(projectId, { ...input, budgetTokens: budget }, signal),
+          new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true })),
+        ]);
+        if (response) return { ...response, retrieval: "live" as const, tried: [...tried, "direct page read", ...response.tried] };
+      } catch {
+        tried.push("direct page read unavailable");
+        corrected = true;
+      }
+      return undefined;
+    };
+    let corrected = !!this.deps.directReadSignal;
+    if (input.mode === "live") {
+      return await read() ?? { queryId: newId("q"), status: "insufficient", retrieval: "unavailable", items: [], tried,
+        suggestions: ["Live evidence unavailable for this scope. Use local_only for indexed evidence."],
+        usedTokens: 0, budgetTokens: budget, truncated: false, query: { intent: q.intent, anchors: [], history, ...(asOf ? { asOf } : {}) } };
+    }
 
-    const first = await this.rank(projectId, input.question, anchors, { ...input, history, ...(asOf ? { asOf } : {}) }, tried);
+    this.deps.directReadSignal?.throwIfAborted();
+    const first = await this.rank(projectId, input.question, anchors, scope, tried);
+    this.deps.directReadSignal?.throwIfAborted();
     let passing = await this.gate(withAnchorTerms(input.question, explicit), first);
     let ranked = first;
-    if (passing.length < 2) {
-      // Retry once: widen with names from the graph and drop the kind and repo filters. The sources
-      // asked for stay, like the viewer: they say where to look, not what shape the answer has.
+    if (!passing.length && eligible && (input.mode ?? "auto") === "auto") {
+      const live = await read();
+      if (live) return live;
+      if (deadline?.aborted) corrected = true;
+    }
+    if (!corrected && passing.length < 2 && !(passing.length === 1 && input.pageId && passing[0]!.artifact.externalId === `page:${input.pageId}`)) {
+      corrected = true;
       const widened = widenQuery(input.question, anchors);
-      const second = await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...scope }, tried);
+      const second = await this.rank(projectId, widened, anchors, scope, tried);
       const passing2 = await this.gate(withAnchorTerms(input.question, explicit), second);
       if (passing2.length > passing.length) {
         passing = passing2;
@@ -203,9 +263,9 @@ export class Ranker {
       // Check and retry: when everything at the top has drifted from the code, look again wider and
       // prefer results that still hold. Drifted results stay in the pack, flagged, below them.
       const head = passing.slice(0, 3);
-      if (head.length && head.every((c) => c.segment.verification === "drifted")) {
+      if (!corrected && head.length && head.every((c) => c.segment.verification === "drifted")) {
         const widened = widenQuery(input.question, anchors);
-        const again = await this.gate(withAnchorTerms(input.question, explicit), await this.rank(projectId, widened, anchors, { history, ...(asOf ? { asOf } : {}), ...scope }, tried));
+        const again = await this.gate(withAnchorTerms(input.question, explicit), await this.rank(projectId, widened, anchors, scope, tried));
         const checked = await this.checkAgainstCode(projectId, again.filter((c) => !passing.some((p) => p.segment.id === c.segment.id)), !!history, tried);
         const holding = checked.filter((c) => c.segment.verification !== "drifted");
         tried.push(holding.length ? `retried because the top results had drifted from the code; ${holding.length} found that still hold` : "retried because the top results had drifted from the code; nothing newer found");
@@ -213,13 +273,16 @@ export class Ranker {
       }
     }
     const status: EvidencePack["status"] = passing.length === 0 ? "insufficient" : "ok";
-    const packed = await this.pack(projectId, passing, budget);
+    const packStart = this.deps.onStage && performance.now();
+    const packed = await this.pack(projectId, passing, budget, scope);
+    if (packStart !== undefined) this.deps.onStage?.("pack", performance.now() - packStart);
     const pack: EvidencePack = {
+      retrieval: "local",
       queryId: newId("q"),
-      status,
+      status: packed.items.length ? status : "insufficient",
       items: packed.items,
       tried,
-      suggestions: status === "insufficient" ? suggestions(q, anchors) : [],
+      suggestions: !packed.items.length && packed.truncated ? ["Increase the evidence budget."] : status === "insufficient" ? suggestions(q, anchors) : [],
       usedTokens: packed.used,
       budgetTokens: budget,
       truncated: packed.truncated,
@@ -260,7 +323,7 @@ export class Ranker {
     const anchors: QueryAnchor[] = refs.map((r) => ({ id: r.id, type: "coderef", kind: r.kind, term: displayName(r), repo: r.repo }));
     const text = [...new Set(refs.slice(0, 5).map((r) => displayName(r)))].join(" ");
     const ranked = (await this.rank(projectId, text, anchors, { ...opts, history: opts.history ?? false }, tried, { graphOnly: true })).filter((c) => c.proximity > 0);
-    const packed = await this.pack(projectId, ranked, budget);
+    const packed = await this.pack(projectId, ranked, budget, opts);
     const pack = {
       queryId: newId("q"),
       status: packed.items.length ? ("ok" as const) : ("insufficient" as const),
@@ -330,33 +393,43 @@ export class Ranker {
     const describe = [f.kinds?.length ? `kinds ${f.kinds.join(",")}` : "", f.repos?.length ? `repos ${f.repos.join(",")}` : "", f.asOf ? `as of ${f.asOf}` : "", f.history ? "with history" : ""].filter(Boolean).join(", ");
     const ch = { text: true, vector: true, graph: true, rerank: true, ...this.deps.channels };
     const none = Promise.resolve([] as ScoredId[]);
+    const recallStart = this.deps.onStage && performance.now();
     const graphP = ch.graph ? this.expand(projectId, anchors, filter) : Promise.resolve(new Map() as Awaited<ReturnType<Ranker["expand"]>>);
+    if (ch.graph && recallStart !== undefined) void graphP.then(() => this.deps.onStage?.("graph", performance.now() - recallStart), () => undefined);
     const textP = opts.graphOnly || !ch.text ? none : store.textSearch(projectId, text, 100, filter);
     const vecP = opts.graphOnly || !ch.vector
       ? none
-      : embedder.embed([{ text }], "query").then(([v]) => store.vectorSearch(projectId, embedder.model, embedder.dimensions, v!, 100, filter));
+      : this.queryVector(projectId, text).then((vector) => store.vectorSearch(projectId, embedder.model, embedder.dimensions, vector, 100, filter));
     const [graph, full, dense] = await Promise.all([graphP, textP, vecP]);
+    if (recallStart !== undefined) this.deps.onStage?.("recall", performance.now() - recallStart);
     const graphList = [...graph].sort((a, b) => b[1].proximity - a[1].proximity).slice(0, 100).map(([id, h]) => ({ id, score: h.proximity }));
     tried.push(`full-text "${text}" (${full.length} hits)${describe ? ` [${describe}]` : ""}`);
     if (!opts.graphOnly) tried.push(`semantic search (${dense.length} hits)`);
     if (anchors.length) tried.push(`graph links from ${anchors.slice(0, 6).map((a) => a.term).join(", ")} (${graphList.length} hits)`);
 
-    const fused = reciprocalRankFusion({ text: full, vector: dense, graph: graphList }, 60, { graph: anchors.length ? 1.2 : 1 }).slice(0, 80);
+    const fused = reciprocalRankFusion({ text: full, vector: dense, graph: graphList }, 60, { graph: anchors.length ? 1.2 : 1 });
     if (!fused.length) return [];
     const maxFusion = fused[0]!.score;
-    const segs = new Map((await store.getSegments(fused.map((x) => x.id))).map((s) => [s.id, s]));
+    const segs = new Map<string, Segment>();
     const artifacts = new Map<string, Artifact>();
     const cands: Candidate[] = [];
-    for (const x of fused) {
-      const s = segs.get(x.id);
-      if (!s || !segmentMatches(s, filter)) continue;
-      let a = artifacts.get(s.artifactId);
-      if (!a) {
-        a = await store.getArtifact(s.artifactId);
-        if (!a) continue;
-        artifacts.set(a.id, a);
+    for (const [index, x] of fused.entries()) {
+      if (cands.length >= 80) break;
+      if (index % 80 === 0) {
+        segs.clear();
+        const ids = new Set<string>();
+        for (const segment of await store.getSegments(fused.slice(index, index + 80).map((hit) => hit.id))) {
+          if (segment.projectId !== projectId || !segmentMatches(segment, filter)) continue;
+          segs.set(segment.id, segment);
+          if (!artifacts.has(segment.artifactId)) ids.add(segment.artifactId);
+        }
+        if (ids.size) for (const artifact of await store.getArtifacts([...ids])) artifacts.set(artifact.id, artifact);
       }
-      if (!canSee(a.acl, f.viewer)) continue;
+      const s = segs.get(x.id);
+      if (!s) continue;
+      const a = artifacts.get(s.artifactId);
+      if (!a || a.projectId !== projectId || !canSee(a, f.viewer)) continue;
+      if (f.pageId !== undefined && (a.kind !== "page" || a.externalId !== `page:${f.pageId}`)) continue;
       const why = [...(graph.get(s.id)?.why ?? [])];
       if (x.ranks["text"]) why.push("full-text match");
       if (x.ranks["vector"] && x.ranks["vector"] <= 10) why.push("close in meaning");
@@ -364,7 +437,10 @@ export class Ranker {
     }
     const unique = collapseDuplicates(cands).slice(0, 50);
     if (!unique.length) return [];
+    const rerankStart = this.deps.onStage && performance.now();
+    this.deps.directReadSignal?.throwIfAborted();
     const scores = ch.rerank ? await this.deps.reranker.rerank(withAnchorTerms(text, anchors), unique.map((c) => c.segment.embedText)) : unique.map((c) => c.fusion);
+    if (ch.rerank && rerankStart !== undefined) this.deps.onStage?.("rerank", performance.now() - rerankStart);
     const t = this.now();
     for (let i = 0; i < unique.length; i++) {
       const c = unique[i]!;
@@ -498,6 +574,7 @@ export class Ranker {
 
   /** Cheap relevance gate on the top results. Keeps only what passes; never pads with weak hits. */
   private async gate(question: string, ranked: Candidate[], top = 10): Promise<Candidate[]> {
+    const gateStart = this.deps.onStage && performance.now();
     const head = ranked.slice(0, top);
     if (!head.length) return [];
     let pass: boolean[];
@@ -513,11 +590,13 @@ export class Ranker {
     const kept = head.filter((_, i) => pass[i]);
     // Past the gated head, keep further results that score at least as well as the weakest passing one.
     const floor = kept.length ? Math.min(...kept.map((c) => c.score!)) : Infinity;
+    if (gateStart !== undefined) this.deps.onStage?.("gate", performance.now() - gateStart);
     return [...kept, ...ranked.slice(top).filter((c) => c.score! >= floor)];
   }
 
   /** Spread across artifacts (MMR), fit the budget, add a neighbour to very short segments. */
-  private async pack(projectId: string, ranked: Candidate[], budget: number): Promise<{ items: EvidenceItem[]; used: number; truncated: boolean }> {
+  private async pack(projectId: string, ranked: Candidate[], budget: number, scope: RankFilters): Promise<{ items: EvidenceItem[]; used: number; truncated: boolean }> {
+    const filter: SegmentFilter = { ...scope, ...(scope.history ? { includeHistory: true } : {}) };
     const chosen: Candidate[] = [];
     const pool = [...ranked];
     const sh = new Map(pool.map((c) => [c.segment.id, shingles(c.segment.text)]));
@@ -540,7 +619,7 @@ export class Ranker {
       const cost = c.segment.tokenCount + 30;
       if (used + cost > budget) {
         truncated = true;
-        if (chosen.length) continue;
+        continue;
       }
       chosen.push(c);
       used += cost;
@@ -552,10 +631,11 @@ export class Ranker {
     const items: EvidenceItem[] = [];
     for (const c of chosen) {
       const item = await this.item(projectId, c);
-      if (c.segment.tokenCount < 60 && used + 80 <= budget) {
+      if (c.segment.tokenCount < 60 && used < budget) {
         const next = (await this.deps.store.linksFrom([c.segment.id], ["NEXT"]))[0];
         const [n] = next ? await this.deps.store.getSegments([next.to]) : [];
-        if (n && !chosen.some((x) => x.segment.id === n.id)) {
+        if (n && !next?.rejected && n.projectId === projectId && n.artifactId === c.segment.artifactId && n.sourceId === c.segment.sourceId &&
+            segmentMatches(n, filter) && used + n.tokenCount <= budget && !chosen.some((x) => x.segment.id === n.id)) {
           item.context = { after: n.text };
           used += n.tokenCount;
         }
@@ -663,7 +743,7 @@ export class Ranker {
 }
 
 function clampBudget(b: number | undefined): number {
-  return Math.max(300, Math.min(b ?? 3000, 20_000));
+  return Math.max(0, Math.min(Math.floor(b ?? 3000), 20_000));
 }
 
 function dedupeAnchors(a: QueryAnchor[]): QueryAnchor[] {

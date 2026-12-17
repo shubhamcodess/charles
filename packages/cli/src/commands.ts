@@ -286,10 +286,14 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       return 0;
     }
     case "ask": {
-      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { budget: { type: "string" }, history: { type: "boolean" }, kind: { type: "string", multiple: true } } });
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest], allowPositionals: true, options: { budget: { type: "string" }, history: { type: "boolean" }, kind: { type: "string", multiple: true }, source: { type: "string", multiple: true }, page: { type: "string" }, mode: { type: "string" } } });
+      const mode = values.mode ?? "auto";
+      if (mode !== "auto" && mode !== "live" && mode !== "local_only") throw new Error("Invalid retrieval mode");
+      if (values.page !== undefined && !/^[1-9]\d*$/.test(values.page)) throw new Error("Expected a positive page id");
       const [projectId, ...q] = positionals.filter(Boolean);
       if (!projectId || !q.length) throw new Error('usage: kg ask <projectId> "<question>"');
       const p = await rt.ranker.ask(projectId, {
+        mode, ...(values.source ? { sourceIds: values.source } : {}), ...(values.page ? { pageId: values.page } : {}),
         question: q.join(" "),
         ...(values.budget ? { budgetTokens: Number(values.budget) } : {}),
         ...(values.history ? { history: true } : {}),
@@ -543,7 +547,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       await new Promise<void>((r) => http.listen(port, host, r));
       rt.jobs.startPolling();
       const schedule = async () => {
-        for (const s of await dueSources(store)) await rt.jobs.enqueueSync(s, s.lastSyncAt ? PRIORITY.scheduled : PRIORITY.backfill);
+        for (const s of await dueSources(store)) await rt.jobs.enqueueSync(s, s.lastSyncAt ? PRIORITY.scheduled : PRIORITY.backfill, false, true);
       };
       await schedule().catch((e) => io.err(`[schedule] ${String(e)}`));
       const timer = setInterval(() => void schedule().catch((e) => io.err(`[schedule] ${String(e)}`)), 60_000);

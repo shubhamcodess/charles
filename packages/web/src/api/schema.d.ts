@@ -1446,6 +1446,10 @@ export interface operations {
             content: {
                 "application/json": {
                     question: string;
+                    /** @description auto, local_only or live */
+                    mode?: string;
+                    /** @description positive Confluence page id */
+                    pageId?: string;
                     /** @description code-graph node ids or symbol keys */
                     anchors?: string[];
                     /** @description artifact kinds */

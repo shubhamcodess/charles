@@ -55,6 +55,11 @@ export interface Source {
   route: AccessRoute;
   /** Kind-specific starting point: repo URL, space key + page id, JQL, folder path... */
   root: Record<string, string>;
+  scopeGeneration?: number;
+  encryptedBackfill?: string;
+  processingFingerprint?: string;
+  lastInventoryAt?: Instant;
+  lastRun?: { documents: number; unchanged: number; requests: number; partialFields: string[]; scopeGeneration: number; completedAt: Instant };
   /** Opaque, connector-owned cursor that makes re-runs incremental. */
   cursor?: string;
   credentialId?: string;
@@ -108,6 +113,7 @@ export interface Artifact {
   authority: number;
   /** Who may read it in the source system (page restrictions, security level). */
   acl?: string[];
+  visibility?: "unknown" | "restricted" | "confirmed_project_visible";
   /** Repository this artifact belongs to, if any (commits, PRs, files in a repo). */
   repo?: string;
   /** Path to a blob under the data directory (images, recordings), addressed by hash. */
@@ -124,6 +130,7 @@ export type SegmentStatus = "live" | "superseded" | "contradicted" | "removed";
 
 /** Where in an artifact a segment sits. Every field is optional; use what the medium has. */
 export interface Locator {
+  imageFingerprint?: string;
   headingPath?: string[];
   page?: number;
   lineStart?: number;
@@ -194,6 +201,7 @@ export type EntityKind = (typeof ENTITY_KINDS)[number];
 export interface Entity {
   id: string;
   projectId: string;
+  siteId?: string;
   kind: EntityKind;
   /** Canonical key from the code graph or source system, never invented. */
   key: string;

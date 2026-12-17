@@ -2,7 +2,7 @@ import { toInstant } from "@kg/core";
 import { markdownSections } from "@kg/inference";
 import { blocksFromConverted } from "./files.js";
 import { connectMcp, StoredOAuthProvider, type ToolSession } from "./mcp-client.js";
-import { pageDocument, confluenceScopeCql, type ConfluencePage } from "./confluence.js";
+import { assertPageScope, pageDocument, confluenceScopeCql, singlePageId, type ConfluencePage } from "./confluence.js";
 import { issueDocument, type JiraIssue } from "./jira.js";
 import { queryDate } from "./atlassian-format.js";
 import type { CanonicalDocument, Connector, ConnectorContext, ConnectorEvent } from "./types.js";
@@ -14,7 +14,7 @@ import type { CanonicalDocument, Connector, ConnectorContext, ConnectorEvent } f
  */
 export interface AtlassianToolMap {
   name: string;
-  /** Optional tool that lists accessible sites; its first result's `id` fills {cloudId}. */
+  /** Optional tool that lists accessible sites for the configured binding. */
   resources?: { tool: string };
   confluenceSearch?: { tool: string; args: Record<string, string> };
   confluencePage?: { tool: string; args: Record<string, string> };
@@ -48,6 +48,34 @@ export function findRecords(v: unknown, depth = 0): Array<Record<string, unknown
     if (r.length) return r;
   }
   return [];
+}
+
+async function* searchPages(session: ToolSession, search: { tool: string; args: Record<string, string> },
+  values: Record<string, string | number | undefined>, limit: number, signal?: AbortSignal) {
+  const tokens = new Set<string>();
+  const parameters = Object.values(search.args);
+  let cursor: string | undefined;
+  let start = 0;
+  for (;;) {
+    signal?.throwIfAborted();
+    const raw = await session.call(search.tool, fillArgs(search.args, { ...values, start, limit, cursor, nextPageToken: cursor }));
+    const records = findRecords(raw);
+    const result = raw as { nextPageToken?: string; nextCursor?: string; _links?: { next?: string }; total?: number; isLast?: boolean } | null;
+    const link = result?._links?.next;
+    const token = result?.nextPageToken || result?.nextCursor || (link ? new URL(link, "https://local.invalid").searchParams.get("cursor") : undefined);
+    yield records;
+    start += records.length;
+    if (token) {
+      if (tokens.has(token) || !parameters.some((value) => value === "{cursor}" || value === "{nextPageToken}")) throw new Error("Unsupported or repeated MCP pagination token");
+      tokens.add(token);
+      cursor = token;
+      continue;
+    }
+    const total = typeof result?.total === "number" && Number.isSafeInteger(result.total) && result.total >= 0 ? result.total : undefined;
+    if (result?.isLast === true || (total !== undefined && start >= total)) return;
+    if (!link && result?.isLast !== false && total === undefined && (records.length < limit || cursor)) return;
+    if (!records.length || !parameters.includes("{start}")) throw new Error("MCP search cannot safely continue without pagination");
+  }
 }
 
 function normaliseComment(c: Record<string, unknown>): Parameters<typeof pageDocument>[1][number] {
@@ -92,37 +120,51 @@ export class AtlassianMcpConnector implements Connector {
   ) {}
 
   async *sync(ctx: ConnectorContext, cursor: string | undefined): AsyncIterable<ConnectorEvent> {
+    const single = this.kind === "confluence" ? singlePageId(ctx.source.root) : undefined;
+    if (single && !this.tools.confluencePage) throw new Error("Single page requires a page tool");
     const session = await this.connect(ctx);
     try {
       const values: Record<string, string | number | undefined> = { ...ctx.source.root };
       if (this.tools.resources) {
         const sites = findRecords(await session.call(this.tools.resources.tool, {}));
-        const site = sites.find((s) => !ctx.source.root.baseUrl || String(s.url ?? "").startsWith(ctx.source.root.baseUrl)) ?? sites[0];
-        values.cloudId = str(site?.id);
+        const { baseUrl, cloudId } = ctx.source.root;
+        const matches = sites.filter((site) => {
+          if (cloudId && cloudId !== str(site.id)) return false;
+          if (!baseUrl) return true;
+          return !!site.url && new URL(String(site.url)).origin === new URL(baseUrl).origin;
+        });
+        if (matches.length !== 1 || !str(matches[0]?.id)) throw new Error("Expected one matching Atlassian site");
+        values.cloudId = str(matches[0]!.id);
       }
-      const since = cursor ? (JSON.parse(cursor) as { since?: string }).since : undefined;
-      const { events, newest } = this.kind === "confluence" ? await this.confluence(ctx, session, values, since) : await this.jira(ctx, session, values, since);
-      yield* events;
-      yield { type: "cursor", cursor: JSON.stringify({ since: newest ?? since }) };
+      const since = !single && cursor ? (JSON.parse(cursor) as { since?: string }).since : undefined;
+      const newest = yield* (this.kind === "confluence" ? this.confluence(ctx, session, values, since) : this.jira(ctx, session, values, since));
+      if (!single) yield { type: "cursor", cursor: JSON.stringify({ since: newest ?? since }) };
     } finally {
       await session.close();
     }
   }
 
-  private async confluence(ctx: ConnectorContext, s: ToolSession, values: Record<string, string | number | undefined>, since?: string) {
+  private async *confluence(ctx: ConnectorContext, s: ToolSession, values: Record<string, string | number | undefined>, since?: string): AsyncGenerator<ConnectorEvent, string | undefined> {
     const t = this.tools;
-    if (!t.confluenceSearch) throw new Error(`pack ${t.name} has no confluenceSearch tool`);
-    const cql = `${confluenceScopeCql(ctx.source.root)}${since ? ` and lastmodified >= "${queryDate(since)}"` : ""} order by lastmodified desc`;
-    const events: ConnectorEvent[] = [];
+    const single = singlePageId(ctx.source.root);
+    if (!single && !t.confluenceSearch) throw new Error(`pack ${t.name} has no confluenceSearch tool`);
+    const cql = single ? undefined : `${confluenceScopeCql(ctx.source.root)}${since ? ` and lastmodified >= "${queryDate(since)}"` : ""} order by lastmodified desc`;
+    const seen = new Set<string>();
     let newest = since;
     const partial = ["restrictions", ...(t.confluenceComments ? [] : ["comments"])];
-    for (let start = 0; ; start += 25) {
-      const found = findRecords(await s.call(t.confluenceSearch.tool, fillArgs(t.confluenceSearch.args, { ...values, cql, limit: 25, start })));
+    const pages = single ? [[{ id: single } as Record<string, unknown>]] : searchPages(s, t.confluenceSearch!, { ...values, cql }, 25, ctx.signal);
+    for await (const found of pages) {
+      const before = seen.size;
       for (const hit of found) {
         const id = str(hit.id) ?? str((hit.content as Record<string, unknown> | undefined)?.id);
-        if (!id) continue;
+        ctx.signal?.throwIfAborted();
+        if (!id) throw new Error("Missing Confluence page id");
+        if (seen.has(id)) continue;
+        seen.add(id);
         const raw = t.confluencePage ? await s.call(t.confluencePage.tool, fillArgs(t.confluencePage.args, { ...values, pageId: id })) : hit;
+        if (single && (!raw || typeof raw !== "object" || (Array.isArray(raw) && raw.length !== 1))) throw new Error("Cannot verify single page response");
         const page = normalisePage(Array.isArray(raw) ? (raw[0] as Record<string, unknown>) : typeof raw === "string" ? { id, title: str(hit.title), body: raw } : (raw as Record<string, unknown>));
+        if (single) assertPageScope(ctx.source.root, page);
         page.id ||= id;
         page.title ||= str(hit.title) ?? id;
         let comments: Parameters<typeof pageDocument>[1] = [];
@@ -132,38 +174,47 @@ export class AtlassianMcpConnector implements Connector {
         }
         const doc = pageDocument(page, comments, ctx.source.root.baseUrl ?? "", partial);
         if (page.markdown) doc.blocks = [...blocksFromConverted(markdownSections(page.markdown)), ...doc.blocks.filter((b) => b.kind === "comment")];
-        events.push({ type: "document", doc });
+        yield { type: "document", doc };
         const when = toInstant(page.version?.when);
         if (when && (!newest || when > newest)) newest = when;
       }
-      if (found.length < 25) break;
+      if (found.length && before === seen.size) throw new Error("Received repeated Confluence page batch");
     }
-    return { events, newest };
+    return newest;
   }
 
-  private async jira(ctx: ConnectorContext, s: ToolSession, values: Record<string, string | number | undefined>, since?: string) {
+  private async *jira(ctx: ConnectorContext, s: ToolSession, values: Record<string, string | number | undefined>, since?: string): AsyncGenerator<ConnectorEvent, string | undefined> {
     const t = this.tools;
     if (!t.jiraSearch) throw new Error(`pack ${t.name} has no jiraSearch tool`);
-    const jql = `(${ctx.source.root.jql})${since ? ` AND updated >= "${queryDate(since)}"` : ""} ORDER BY updated DESC`;
-    const events: ConnectorEvent[] = [];
+    const { boardId, projectKey, jql: base } = ctx.source.root;
+    if (boardId !== undefined) throw new Error("Jira board scope requires REST");
+    if (!base?.trim() || (projectKey !== undefined && !/^[A-Z][A-Z0-9_]*$/.test(projectKey))) throw new Error("Invalid Jira scope");
+    const jql = `(${base})${projectKey ? ` AND project = ${projectKey}` : ""}${since ? ` AND updated >= "${queryDate(since)}"` : ""} ORDER BY updated DESC`;
+    const seen = new Set<string>();
     let newest = since;
-    for (let start = 0; ; start += 50) {
-      const found = findRecords(await s.call(t.jiraSearch.tool, fillArgs(t.jiraSearch.args, { ...values, jql, limit: 50, start })));
+    for await (const found of searchPages(s, t.jiraSearch, { ...values, jql }, 50, ctx.signal)) {
+      const before = seen.size;
       for (const hit of found) {
         const key = str(hit.key);
-        if (!key) continue;
+        ctx.signal?.throwIfAborted();
+        if (!key) throw new Error("Missing Jira issue key");
+        if (projectKey && !key.startsWith(`${projectKey}-`)) throw new Error("Issue outside configured Jira project");
+        if (seen.has(key)) continue;
+        seen.add(key);
         const raw = (t.jiraIssue ? await s.call(t.jiraIssue.tool, fillArgs(t.jiraIssue.args, { ...values, issueKey: key })) : hit) as Partial<JiraIssue>;
         const issue: JiraIssue = { key, fields: (raw.fields ?? (hit.fields as JiraIssue["fields"]) ?? { summary: str(hit.summary) ?? key }) as JiraIssue["fields"], changelog: raw.changelog };
         const comments = issue.fields.comment?.comments ?? [];
-        const partial = [...(issue.changelog ? [] : ["changelog"]), ...(issue.fields.comment ? [] : ["comments"])];
+        const partial = [...(issue.changelog ? [] : ["changelog"]), ...(issue.fields.comment && (issue.fields.comment.total ?? comments.length) <= comments.length ? [] : ["comments"])];
+        if (issue.fields.security === undefined) partial.push("restrictions");
         const doc: CanonicalDocument = issueDocument(issue, comments, ctx.source.root.baseUrl ?? "", partial);
-        events.push({ type: "document", doc }, { type: "entities", entities: [{ kind: "ticket", key, name: issue.fields.summary }] });
+        yield { type: "document", doc };
+        yield { type: "entities", entities: [{ kind: "ticket", key, name: issue.fields.summary }] };
         const u = toInstant(issue.fields.updated);
         if (u && (!newest || u > newest)) newest = u;
       }
-      if (found.length < 50) break;
+      if (found.length && before === seen.size) throw new Error("Received repeated Jira issue batch");
     }
-    return { events, newest };
+    return newest;
   }
 }
 
@@ -179,5 +230,5 @@ async function defaultConnect(ctx: ConnectorContext): Promise<ToolSession> {
   const url = mcpServerUrl(ctx.source.root);
   if (!url) throw new Error("MCP route needs root.mcpUrl, the Atlassian MCP server address");
   const provider = new StoredOAuthProvider(await ctx.secret(), async (json) => ctx.updateSecret?.(json), "http://127.0.0.1:8791/callback");
-  return connectMcp(url, { authProvider: provider });
+  return connectMcp(url, { authProvider: provider, fetch: ctx.fetch });
 }
