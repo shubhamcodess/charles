@@ -733,6 +733,13 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   inside a git checkout; and a leading `--` (passed through by `pnpm cli -- ...` in pnpm 10) is ignored. The
   step-by-step Mac guide, with backups, the master key, updates and a clean reset, is `docs/local-setup.md`.
 
+- **D-119 · 2026-12-17 · Poll changes during a paused REST import.**
+  `kg sync <sourceId> --delta` uses the original enumeration start or the last independent
+  watermark in a valid encrypted Jira Cloud or Confluence REST checkpoint. This does not
+  advance the backfill token, extend its expiry, reconcile deletions or mark a source ready.
+  Run ordinary sync to resume the import. Legacy tokens without a start time still resume.
+  Do not run simultaneous writers; the running-job check is not a distributed lease.
+
 - **D-118 · 2026-12-17 · Bind Atlassian sync progress to processing versions.**
   Bump the relevant parser, redaction or segmentation revision in `processingVersions` when
   processing semantics change. Unversioned or mismatched sources restart enumeration on next
@@ -879,6 +886,7 @@ Package dependencies only point "down": core ← config ← inference/store ← 
 - [x] Stage replacement documents and conditionally publish Atlassian tombstones (D-116).
 - [x] Separate scheduled local content refresh and inventory frequency (D-117).
 - [x] Version Atlassian processing and bind resumable syncs to the processing fingerprint (D-118).
+- [x] Poll independent deltas during paused cursor-based REST backfills (D-119).
 - [ ] Validate hosted tool discovery, per-caller central authorization, real Neo4j and real model behavior.
 - [ ] Complete resumable backfill, versioned reprocessing, rollback and durable scope coverage before rollout.
 - [x] Opt-in site identity, migration preview, scope generations and partial restriction handling.
@@ -1374,6 +1382,7 @@ must be run once on the MacBook Pro:
 - 2026-12-17 · Conditional document replacement and rollback on failed preparation (D-116).
 - 2026-12-17 · Opt-in scheduled Confluence inventory cadence and ordered manual follow-up (D-117).
 - 2026-12-17 · Versioned Atlassian reprocessing with stable vector reuse (D-118).
+- 2026-12-17 · Manual delta polling without consuming paused REST backfill progress (D-119).
 - 2026-12-17 · Direct Confluence pilot sources and bounded local evidence retrieval (D-110, D-111).
 - 2026-12-17 · Native Atlassian baselines, site identifiers, visibility and sync cooldowns (D-107 to D-109).
 

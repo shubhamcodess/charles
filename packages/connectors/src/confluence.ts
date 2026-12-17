@@ -82,8 +82,8 @@ export class ConfluenceRestConnector implements Connector {
     for await (const batch of this.batches<ConfluencePage>(api, path, { cql, expand: EXPAND, limit: 50 }, backfill)) {
       for (const page of batch.results) {
         yield await document(page);
-        const when = page.version?.when;
-        if (when && (!newest || when > newest)) newest = when;
+        const when = toInstant(page.version?.when);
+        if (when && (!newest || Date.parse(when) > Date.parse(newest))) newest = when;
       }
       if (batch.next) await backfill?.save(batch.next, newest, batch.processed, batch.total);
     }

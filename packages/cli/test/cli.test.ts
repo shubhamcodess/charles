@@ -40,6 +40,8 @@ describe("kg command line", () => {
     expect((await store.getCredential(cred))!.ciphertext).not.toContain("ghp_example");
 
     const src = (await sh("source", "add", project, "--kind", "folder", "--name", "runbooks", "--root", `path=${docs}`, "--schedule", "daily")).out;
+    await expect(sh("sync", src, "--full", "--delta")).rejects.toThrow("usage: kg sync");
+    await expect(sh("sync", src, "--delta")).rejects.toThrow("paused REST backfill");
     const synced = await sh("sync", src);
     expect(synced.out).toMatch(/documents 2 .*segments \+2/);
     expect(synced.out).not.toContain("decisions");

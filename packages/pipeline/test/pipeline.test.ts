@@ -231,6 +231,13 @@ describe("incremental sync", () => {
     expect(pending?.lastSyncAt).toBeUndefined();
     expect(JSON.stringify(pending)).not.toContain("next-opaque-page");
     expect(await embedPending(store, embedder, "p1")).toBe(0);
+    if (!expired) {
+      const box = new SecretBox(key);
+      const legacy = JSON.parse(box.decrypt(pending!.encryptedBackfill!));
+      delete legacy.startedAt;
+      await store.upsertSource({ ...pending!, encryptedBackfill: box.encrypt(JSON.stringify(legacy)) });
+      await expect(svc.syncSource("cloud", { backfillDelta: true })).rejects.toThrow("No valid paused backfill");
+    }
     const restarted = new SyncService({ store, fetch, embedder, checkpointBox: new SecretBox(key), packs: packsFrom([]),
       converters: [], mirrorsDir: await tmp(), secrets: { revealSecret: async () => "", updateSecret: async () => {} } });
     if (expired) {
@@ -243,6 +250,67 @@ describe("incremental sync", () => {
     const complete = await store.getSource("cloud");
     expect(complete?.encryptedBackfill).toBeUndefined();
     expect(JSON.parse(complete!.cursor!).updated).toBe("2026-01-02T00:00:00.000Z");
+  });
+  it.each(["jira", "confluence"] as const)("polls %s changes without advancing paused backfill or replaying stale content", async kind => {
+    const box = new SecretBox(SecretBox.generateKey());
+    const queries: string[] = [];
+    let interrupted = false;
+    let failDelta = false;
+    let inventories = 0;
+    const { store, svc } = await setup({ id: "paused", kind, name: "Paused", route: "rest-token",
+      root: { baseUrl: "https://example.atlassian.net", jql: "project = OPS", space: "OPS", scopeMode: "space" } }, {
+      checkpointBox: box, fetch: async input => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname.endsWith("/comment")) return Response.json({ results: [] });
+        if (kind === "confluence" && !url.searchParams.has("expand")) {
+          inventories++;
+          return Response.json({ results: [{ id: "1" }, { id: "2" }] });
+        }
+        const query = url.searchParams.get(kind === "jira" ? "jql" : "cql")!;
+        const token = url.searchParams.get(kind === "jira" ? "nextPageToken" : "cursor");
+        const delta = query.includes(">=");
+        if (delta) {
+          expect(token).toBeNull();
+          queries.push(query);
+          if (failDelta) return Response.json({}, { status: 400 });
+        } else if (token && !interrupted) {
+          interrupted = true;
+          return Response.json({}, { status: 400 });
+        }
+        const id = delta || token ? "1" : "2";
+        const title = delta ? "Fresh" : "Old";
+        const updated = delta ? "2026-01-03T10:00:00.000+10:00" : "2026-01-01T00:00:00.000Z";
+        const more = !delta && !token;
+        if (kind === "jira") return Response.json({ issues: [{ key: `OPS-${id}`, fields: { summary: title, updated, security: null } }],
+          ...(more ? { nextPageToken: "second" } : { isLast: true }) });
+        return Response.json({ results: [{ id, title, space: { key: "OPS" }, version: { number: 1, when: updated },
+          body: { storage: { value: `<p>${title}</p>` } } }], ...(more ? { _links: { next: "?cursor=second" } } : {}) });
+      },
+    });
+    const poll = () => svc.syncSource("paused", { backfillDelta: true });
+    await expect(poll()).rejects.toThrow("paused REST backfill");
+    await expect(svc.syncSource("paused")).rejects.toThrow();
+    const pending = (await store.getSource("paused"))!;
+    const saved = JSON.parse(box.decrypt(pending.encryptedBackfill!));
+    expect(Date.parse(saved.startedAt)).toBeLessThanOrEqual(Date.now());
+    saved.startedAt = "2026-01-02T00:00:00.000Z";
+    const before = { ...pending, encryptedBackfill: box.encrypt(JSON.stringify(saved)) };
+    await store.upsertSource(before);
+    expect((await poll()).documents).toBe(1);
+    const after = (await store.getSource("paused"))!;
+    expect({ ...after, encryptedBackfill: before.encryptedBackfill }).toEqual(before);
+    expect(JSON.parse(box.decrypt(after.encryptedBackfill!))).toMatchObject({ token: "second", newest: saved.newest,
+      startedAt: saved.startedAt, expires: saved.expires, deltaSince: "2026-01-03T00:00:00.000Z" });
+    expect(inventories).toBe(0);
+    failDelta = true;
+    await expect(poll()).rejects.toThrow();
+    expect(queries[1]).toContain("2026-01-02");
+    expect(await store.getSource("paused")).toEqual(after);
+    await svc.syncSource("paused");
+    expect((await store.getSource("paused"))?.encryptedBackfill).toBeUndefined();
+    expect((await store.listArtifacts("p1")).some(artifact => artifact.title.includes("Fresh"))).toBe(true);
+    if (kind === "jira") expect(await store.listEntities("p1", ["ticket"])).toContainEqual(expect.objectContaining({ key: "OPS-1", name: "Fresh" }));
+    expect(inventories).toBe(kind === "jira" ? 0 : 1);
   });
   it("reprocesses unchanged content on a transform upgrade and publishes the fingerprint only on success", async () => {
     const cursors: (string | undefined)[] = [];

@@ -158,11 +158,19 @@ export class SyncService {
     return () => connectorFetches;
   }
 
-  async syncSource(sourceId: string, opts: { full?: boolean; signal?: AbortSignal; localScheduled?: boolean } = {}): Promise<SyncReport> {
+  async syncSource(sourceId: string, opts: { full?: boolean; signal?: AbortSignal; localScheduled?: boolean; backfillDelta?: boolean } = {}): Promise<SyncReport> {
     const t0 = Date.now();
     const { store } = this.deps;
     const source = await store.getSource(sourceId);
     if (!source) throw new Error(`source not found: ${sourceId}`);
+    if (opts.backfillDelta) {
+      if (opts.full || source.route !== "rest-token" || !source.encryptedBackfill || !this.deps.checkpointBox ||
+          (source.kind !== "jira" && source.kind !== "confluence") || source.root.boardId || source.root.scopeMode === "single") {
+        throw new Error("Delta requires a paused REST backfill");
+      }
+      const running = await store.listJobs(source.projectId, ["running"]);
+      if (running.some(job => job.kind === "sync-source" && job.payload.sourceId === source.id)) throw new Error("Source sync already running");
+    }
     const connector = this.deps.connectorFor?.(source) ?? createConnector(source, this.deps.packs);
     const ctx = this.context(source, opts.signal);
     const attempts = this.trackRequests(ctx);
@@ -176,7 +184,8 @@ export class SyncService {
       const fingerprint = processingFingerprint(source);
       run.processingFingerprint = fingerprint;
       const rebuild = fingerprint !== undefined && fingerprint !== source.processingFingerprint;
-      const cursor = opts.full || rebuild ? undefined : source.cursor;
+      let cursor = opts.full || rebuild ? undefined : source.cursor;
+      let saveDelta: ((cursor: string) => Promise<void>) | undefined;
         const inventoryMinutes = Number(source.root.inventoryIntervalMinutes);
         const inventoryAge = t0 - Date.parse(source.lastInventoryAt ?? "");
         if (opts.localScheduled && cursor && source.kind === "confluence" && source.route === "rest-token" &&
@@ -203,12 +212,29 @@ export class SyncService {
       if (box && atlassian && !cursor && !opts.full && !source.root.boardId && source.root.scopeMode !== "single") {
         const binding = sha256(JSON.stringify([source.projectId, source.id, source.createdAt, source.scopeGeneration, source.route, source.credentialId, source.root, fingerprint]));
         let resume: NonNullable<ConnectorContext["atlassianBackfill"]>["resume"];
+        let startedAt: string | undefined = new Date(t0).toISOString();
+        let deltaSince: string | undefined;
         if (source.encryptedBackfill) {
           try {
             const saved = JSON.parse(box.decrypt(source.encryptedBackfill));
             if (saved.binding === binding && saved.expires > Date.now() && typeof saved.token === "string" && saved.token) {
               for (const field of saved.partialFields) partialFields.add(field);
+              startedAt = Number.isFinite(Date.parse(saved.startedAt)) ? saved.startedAt : undefined;
+              deltaSince = saved.deltaSince;
               resume = { token: saved.token, newest: saved.newest, processed: saved.processed, total: saved.total };
+              if (opts.backfillDelta && startedAt) {
+                const field = source.kind === "jira" ? "updated" : "lastModified";
+                const since = deltaSince ?? startedAt;
+                cursor = JSON.stringify({ [field]: since });
+                ctx.deltaOnly = true;
+                saveDelta = async value => {
+                  const observed = Date.parse(JSON.parse(value)[field]);
+                  if (!Number.isFinite(observed)) throw new Error("Invalid delta watermark");
+                  const next = new Date(Math.max(Date.parse(since), Math.min(observed, t0))).toISOString();
+                  const encryptedBackfill = box.encrypt(JSON.stringify({ ...saved, deltaSince: next, partialFields: [...partialFields] }));
+                  if (!await store.replaceSourceIfCurrent(source, { ...source, encryptedBackfill })) throw new Error("Source changed during delta");
+                };
+              }
             }
           } catch {
             resume = undefined;
@@ -216,17 +242,39 @@ export class SyncService {
         }
         ctx.atlassianBackfill = { resume, invalidate: () => { invalidBackfill = true; }, save: async (token, newest, processed, total) => {
           await finishPage();
-          const encryptedBackfill = box.encrypt(JSON.stringify({ binding, token, newest, processed, total, partialFields: [...partialFields], expires: Date.now() + 3_600_000 }));
+          const encryptedBackfill = box.encrypt(JSON.stringify({ binding, token, newest, processed, total, startedAt, deltaSince, partialFields: [...partialFields], expires: Date.now() + 3_600_000 }));
           const next = { ...expected, encryptedBackfill };
           if (!await store.replaceSourceIfCurrent(expected, next)) throw new Error("Source changed during backfill");
           expected = next;
         } };
       }
+      if (opts.backfillDelta) {
+        if (!saveDelta) throw new Error("No valid paused backfill checkpoint; resume normal sync first");
+        delete ctx.atlassianBackfill;
+      }
+      let staleIssue: string | undefined;
       for await (const event of connector.sync(ctx, cursor)) {
         if (opts.signal?.aborted) throw new Error("sync cancelled");
+        if (opts.backfillDelta && (event.type === "inventory" || event.type === "deleted")) throw new Error("Delta cannot reconcile inventory");
         if (atlassian) {
           const current = await store.getSource(sourceId);
-          if (!current || current.scopeGeneration !== source.scopeGeneration) throw new Error("Source scope changed during sync");
+          if (!current || current.scopeGeneration !== source.scopeGeneration || current.credentialId !== source.credentialId ||
+              current.encryptedBackfill !== expected.encryptedBackfill) throw new Error("Source scope changed during sync");
+          if (event.type === "entities" && staleIssue) {
+            event.entities = event.entities.filter(entity => entity.kind !== "ticket" || entity.key !== staleIssue);
+            staleIssue = undefined;
+            if (!event.entities.length) continue;
+          }
+          if (event.type === "document" && (opts.backfillDelta || ctx.atlassianBackfill?.resume)) {
+            staleIssue = undefined;
+            const doc = event.doc;
+            const id = artifactIdFor(source.projectId, idScope(source.kind, source.id, source.root), doc.externalId);
+            const existing = await store.getArtifact(id);
+            if (existing?.sourceId === source.id && existing.updatedAt && doc.updatedAt && Date.parse(existing.updatedAt) > Date.parse(doc.updatedAt)) {
+              if (doc.kind === "issue") staleIssue = doc.externalId.slice("issue:".length);
+              continue;
+            }
+          }
           if (event.type === "cursor") { checkpoint = event.cursor; continue; }
           if (event.type === "inventory" && source.kind === "confluence" && source.route === "rest-token") {
             if (ctx.deltaOnly) throw new Error("Unexpected inventory during delta sync");
@@ -255,11 +303,16 @@ export class SyncService {
       }
       // The cursor has moved past files whose media job failed, so only this step reads them again.
       // A full sync sends every file anyway.
-      if (!opts.full && this.deps.media && this.deps.deferMedia) {
+      if (!opts.full && !opts.backfillDelta && this.deps.media && this.deps.deferMedia) {
         const retried = await this.retryFailedMedia(source, mediaSeen);
         if (retried) media.retried = retried;
       }
       await finishPage(codeRefs?.changedTerms);
+      if (saveDelta) {
+        if (!checkpoint) throw new Error("Missing delta watermark");
+        await saveDelta(checkpoint);
+        return { sourceId, ...run.stats, relinked, embedded: embedded + run.stagedEmbeddings, connectorFetches: attempts(), ms: Date.now() - t0 };
+      }
       const latest = atlassian ? expected : await store.getSource(source.id);
       if (!latest || latest.scopeGeneration !== source.scopeGeneration) throw new Error("Source scope changed during sync");
       const { lastError: _e, encryptedBackfill: _backfill, ...rest } = latest;
@@ -272,7 +325,7 @@ export class SyncService {
           if (!await store.replaceSourceIfCurrent(latest, completed)) throw new Error("Source changed during sync");
       return { sourceId, ...run.stats, relinked, embedded: embedded + run.stagedEmbeddings, connectorFetches: attempts(), ...(media.queued + media.expanded + media.unchanged + (media.retried ?? 0) ? { media } : {}), ...(codeRefs ? { codeRefs: { added: codeRefs.added, removed: codeRefs.removed } } : {}), ms: Date.now() - t0 };
     } catch (e) {
-      if (e instanceof SourceCooldown) throw e;
+      if (e instanceof SourceCooldown || opts.backfillDelta) throw e;
       const latest = atlassian ? expected : await store.getSource(source.id);
       if (latest && latest.scopeGeneration === source.scopeGeneration) {
         const failed = { ...latest, lastError: String(e instanceof Error ? e.message : e).slice(0, 500) };

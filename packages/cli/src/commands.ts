@@ -42,7 +42,7 @@ Sources
   kg source list <projectId> | kg source remove <sourceId>
   kg source route <sourceId> <route> [--secret-env VAR | --secret-stdin]
   kg source signin <sourceId>                    browser sign-in for the mcp-oauth route
-  kg sync <sourceId> [--full]                    run one sync now
+  kg sync <sourceId> [--full | --delta]          sync now; --delta refreshes changes during a paused REST backfill
 
 Use
   kg ask <projectId> "<question>" [--budget 3000] [--history]
@@ -278,10 +278,11 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       break;
     }
     case "sync": {
-      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest].filter(Boolean), allowPositionals: true, options: { full: { type: "boolean" } } });
+      const { values, positionals } = parseArgs({ args: [sub ?? "", ...rest].filter(Boolean), allowPositionals: true, options: { full: { type: "boolean" }, delta: { type: "boolean" } } });
       const id = positionals[0];
-      if (!id) throw new Error("usage: kg sync <sourceId> [--full]");
-      const r = await rt.sync.syncSource(id, { ...(values.full ? { full: true } : {}) });
+      if (!id || (values.full && values.delta)) throw new Error("usage: kg sync <sourceId> [--full | --delta]");
+      const r = await rt.sync.syncSource(id, { ...(values.full ? { full: true } : {}), ...(values.delta ? { backfillDelta: true } : {}) });
+      if (values.delta) io.out("Delta applied; backfill remains incomplete.");
       io.out(`documents ${r.documents} (unchanged ${r.unchanged}), segments +${r.segmentsAdded} =${r.segmentsKept} -${r.segmentsRetracted}, tombstoned ${r.tombstoned}, links ${r.links}, relinked ${r.relinked}, embedded ${r.embedded}, redactions ${r.redactions}${r.codeRefs ? `, code symbols +${r.codeRefs.added} -${r.codeRefs.removed}` : ""} in ${(r.ms / 1000).toFixed(1)}s`);
       return 0;
     }
