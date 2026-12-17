@@ -136,7 +136,9 @@ export class SyncService {
     const transport = ctx.fetch;
     let connectorFetches = 0;
     const atlassian = source.kind === "jira" || source.kind === "confluence";
-    const site = atlassian ? sha256(source.root.baseUrl ? new URL(source.root.baseUrl).origin : source.root.siteId || source.id) : undefined;
+    // A malformed address must surface as the connector's own error inside the sync, not throw here.
+    const origin = (() => { try { return source.root.baseUrl ? new URL(source.root.baseUrl).origin : undefined; } catch { return undefined; } })();
+    const site = atlassian ? sha256(origin ?? (source.root.siteId || source.id)) : undefined;
     ctx.fetch = async (input, init) => {
       if (site) {
         const until = await store.siteCooldown(site);

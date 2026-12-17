@@ -1391,18 +1391,6 @@ must be run once on the MacBook Pro:
 
 ## 9. Change log
 
-- 2026-12-17 · Personal live page reads, streamed searches, Jira board scopes and run reporting (D-112, D-113).
-- 2026-12-17 · Encrypted Jira Cloud search checkpoints and conditional sync publication (D-114).
-- 2026-12-17 · Confluence cursor recovery, pagination checks and scoped gap repair (D-115).
-- 2026-12-17 · Conditional document replacement and rollback on failed preparation (D-116).
-- 2026-12-17 · Opt-in scheduled Confluence inventory cadence and ordered manual follow-up (D-117).
-- 2026-12-17 · Versioned Atlassian reprocessing with stable vector reuse (D-118).
-- 2026-12-17 · Manual delta polling without consuming paused REST backfill progress (D-119).
-- 2026-12-17 · Source run metrics and indexed passage preview (D-120).
-- 2026-12-17 · Scoped retrieval, explicit live comparison and simulated pilot round trip (D-121).
-- 2026-12-17 · Direct Confluence pilot sources and bounded local evidence retrieval (D-110, D-111).
-- 2026-12-17 · Native Atlassian baselines, site identifiers, visibility and sync cooldowns (D-107 to D-109).
-
 - 2026-12-11 · Repository created. Skeleton, core, config, inference and store packages; store contract green on memory and Neo4j 2025.10.
 - 2026-12-11 · Admin (orgs, projects, keys, credentials, pairing), linking (lexicon, git chain), connectors (git, GitHub, folder, Confluence and Jira by REST, MCP sign-in and export), source packs.
 - 2026-12-11 · Pipeline: segmenter, redaction, idempotent ingest, incremental sync with tombstones, embedding, job runner with a resource governor and schedules.
@@ -1440,3 +1428,15 @@ must be run once on the MacBook Pro:
 - 2026-12-15 · The UI shows the name Charles (from `brand.ts`), and the header's API and code-graph states are plain icon and text, with colour only when the API is down (D-104).
 - 2026-12-16 · The code graph's UI review fixes applied: one styled dropdown everywhere, aligned fields, one scrollbar inside the panel, tables that fit their card, item pages for verification and conventions, ranking tabs, short ids in addresses with `GET /resolve`, and names that open their pages (D-105).
 - 2026-12-16 · Mac setup guide (`docs/local-setup.md`); data folder outside the repository for Neo4j too, `kg` reads `.env`, data-in-checkout warning, Neo4j on loopback only (D-106).
+- 2026-12-17 · Native Atlassian baselines, site identifiers, visibility and sync cooldowns (D-107 to D-109).
+- 2026-12-17 · Direct Confluence pilot sources and bounded local evidence retrieval (D-110, D-111).
+- 2026-12-17 · Personal live page reads, streamed searches, Jira board scopes and run reporting (D-112, D-113).
+- 2026-12-17 · Encrypted Jira Cloud search checkpoints and conditional sync publication (D-114).
+- 2026-12-17 · Confluence cursor recovery, pagination checks and scoped gap repair (D-115).
+- 2026-12-17 · Conditional document replacement and rollback on failed preparation (D-116).
+- 2026-12-17 · Opt-in scheduled Confluence inventory cadence and ordered manual follow-up (D-117).
+- 2026-12-17 · Versioned Atlassian reprocessing with stable vector reuse (D-118).
+- 2026-12-17 · Manual delta polling without consuming paused REST backfill progress (D-119).
+- 2026-12-17 · Source run metrics and indexed passage preview (D-120).
+- 2026-12-17 · Scoped retrieval, explicit live comparison and simulated pilot round trip (D-121).
+- 2026-12-17 · Review fixes before merging the Atlassian work: contract tests for throttled job deferral and shared site cooldowns (run on real Neo4j too), and a malformed site address now lands in the source's last error instead of escaping before the sync.

@@ -206,6 +206,21 @@ export function storeContract(name: string, make: () => Promise<KnowledgeStore>,
       expect((await store.listJobs(projectId, ["failed"]))[0]?.error).toBe("boom");
     });
 
+    it("defers a throttled job only for its current claim, and keeps the longest site cooldown", async () => {
+      await store.enqueueJob({ id: "j-sync", projectId, kind: "sync-source", priority: 0, heavy: false, state: "queued", payload: {}, createdAt: T0, attempts: 0 });
+      const claimed = (await store.claimJob({ heavyAllowed: true, kinds: ["sync-source"] }))!;
+      expect(await store.deferJob(claimed.id, "someone-else", "2030-01-01T00:00:00.000Z")).toBe(false);
+      expect(await store.deferJob(claimed.id, claimed.claimId!, "2030-01-01T00:00:00.000Z")).toBe(true);
+      const deferred = (await store.listJobs(projectId, ["queued"])).find((j) => j.id === "j-sync")!;
+      expect(deferred.notBefore).toBe("2030-01-01T00:00:00.000Z");
+      expect(await store.claimJob({ heavyAllowed: true, kinds: ["sync-source"] })).toBeUndefined();
+      const site = `site-${newId("x")}`;
+      expect(await store.siteCooldown(site)).toBeUndefined();
+      expect(await store.siteCooldown(site, "2030-01-01T00:01:00.000Z")).toBe("2030-01-01T00:01:00.000Z");
+      expect(await store.siteCooldown(site, "2030-01-01T00:00:30.000Z")).toBe("2030-01-01T00:01:00.000Z");
+      expect(await store.siteCooldown(site)).toBe("2030-01-01T00:01:00.000Z");
+    });
+
     it("queues a finished job again when it is enqueued under the same id", async () => {
       await store.enqueueJob({ id: "j-media", projectId, kind: "media", priority: 100, heavy: true, state: "queued", payload: { n: 1 }, createdAt: T0, attempts: 0 });
       const claimed = (await store.claimJob({ heavyAllowed: true, kinds: ["media"] }))!;

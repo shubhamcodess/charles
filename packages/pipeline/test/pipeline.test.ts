@@ -458,6 +458,13 @@ describe("incremental sync", () => {
     expect(requests).toBe(1);
   });
 
+  it("records a malformed site address as the source's error instead of throwing before the sync", async () => {
+    const { store, svc } = await setup({ id: "bad", kind: "confluence", route: "rest-token", name: "Bad",
+      root: { baseUrl: "not a url", space: "OPS" } }, { fetch: async () => { throw new TypeError("Invalid URL"); } });
+    await expect(svc.syncSource("bad")).rejects.toThrow();
+    expect((await store.getSource("bad"))?.lastError).toBeTruthy();
+  });
+
   it("isolates identical issue keys by site and previews collisions without moving records", async () => {
     const { store } = await setup({ id: "east", kind: "jira", name: "East", route: "rest-token", root: { siteId: "east" } });
     const east = (await store.getSource("east"))!;
