@@ -75,6 +75,9 @@ export function SourceDetailPage() {
   const mediaOpen = (d?.media.queued ?? 0) + (d?.media.running ?? 0);
   const mediaFailed = d?.media.failed ?? 0;
   const syncing = d?.syncing;
+  const run = s?.lastRun;
+  const scope = s?.scopeMode === "single" ? "Single page" : s?.scopeMode === "space" ? "Full space" : s?.scopeMode === "tree" ? "Page tree" : undefined;
+  const gaps = run?.partialFields.filter(field => !s?.partialFields.includes(field)) ?? [];
 
   return (
     <div className="page">
@@ -121,6 +124,19 @@ export function SourceDetailPage() {
         <Stat k="Last sync" loading={st.isLoading} n={s?.lastSyncAt ? timeAgo(s.lastSyncAt) : "never"} d={s?.lastSyncAt ? absolute(s.lastSyncAt) : "sync it to read it"} to={d && d.syncs.done + d.syncs.failed ? () => go("jobs", { source: sourceId!, kind: "sync-source" }) : undefined} />
       </div>
 
+      {s?.hasCheckpoint && <p className="partialLine standalone"><History className="i" /> Backfill incomplete · checkpoint saved</p>}
+      {run && (
+        <section className="tile" aria-labelledby="run-heading">
+          <div className="listHead"><h2 id="run-heading">Last successful sync</h2><span className="note">{scope && `Scope: ${scope} · `}{absolute(run.completedAt)}</span></div>
+          <div className="statGrid">
+            <Stat k="Documents read" n={fmt(run.documents)} d="in this run" />
+            <Stat k="Unchanged" n={fmt(run.unchanged)} d="documents reused" />
+            <Stat k="Upstream requests" n={fmt(run.requests)} d="including retries" />
+            <Stat k="Last inventory" n={s.lastInventoryAt ? timeAgo(s.lastInventoryAt) : "–"} d={s.lastInventoryAt ? absolute(s.lastInventoryAt) : "not recorded"} />
+          </div>
+          {gaps.length > 0 && <p className="partialLine standalone"><AlertTriangle className="i" /> Incomplete in this run: {partialText(gaps)}</p>}
+        </section>
+      )}
       {d?.counts && (
         <div className="cols2">
           <section className="tile" aria-labelledby="k-h">

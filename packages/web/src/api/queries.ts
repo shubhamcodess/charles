@@ -158,7 +158,11 @@ export function useCan(projectId?: string) {
 
 export interface JobList extends Paged<Job> { counts: Record<JobState, number> }
 export interface SourceStatus {
-  source: { id: string; name: string; kind: SourceKind; route: AccessRoute; schedule: string; createdAt: string; lastSyncAt?: string; lastError?: string; partialFields: string[]; hasCredential: boolean };
+  source: {
+    id: string; name: string; kind: SourceKind; route: AccessRoute; schedule: string; createdAt: string; lastSyncAt?: string; lastError?: string; partialFields: string[]; hasCredential: boolean;
+    lastInventoryAt?: string; hasCheckpoint?: boolean; scopeMode?: string;
+    lastRun?: { documents: number; unchanged: number; requests: number; partialFields: string[]; completedAt: string };
+  };
   counts?: { artifacts: number; segments: number };
   kinds?: Record<string, number>;
   modalities?: Record<string, number>;
@@ -307,7 +311,6 @@ export const useReader = (projectId: string | undefined, id: string | undefined,
   useQuery({
     queryKey: ["reader", projectId, id, o],
     enabled: !!projectId && !!id,
-    placeholderData: (prev) => prev,
     queryFn: () =>
       unwrap<ReaderPage>(api.GET("/api/v1/artifacts/{id}", {
         params: { ...projectHeader(projectId!), path: { id: id! }, query: { ...(o.offset !== undefined ? { offset: o.offset } : {}), ...(o.history ? { history: true } : {}) } },

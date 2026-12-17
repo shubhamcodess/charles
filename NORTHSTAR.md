@@ -733,6 +733,12 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   inside a git checkout; and a leading `--` (passed through by `pnpm cli -- ...` in pnpm 10) is ignored. The
   step-by-step Mac guide, with backups, the master key, updates and a clean reset, is `docs/local-setup.md`.
 
+- **D-120 · 2026-12-17 · Separate run metrics from indexed evidence.**
+  Show local last-success counts, configured scope, inventory time and incomplete fields on
+  source detail. Report checkpoint presence, never its contents. Central status omits these
+  metrics. The reader's indexed preview uses current authorized passages only and reports
+  page-local token totals. History stays in reading view; no additional source calls.
+
 - **D-119 · 2026-12-17 · Poll changes during a paused REST import.**
   `kg sync <sourceId> --delta` uses the original enumeration start or the last independent
   watermark in a valid encrypted Jira Cloud or Confluence REST checkpoint. This does not
@@ -887,6 +893,7 @@ Package dependencies only point "down": core ← config ← inference/store ← 
 - [x] Separate scheduled local content refresh and inventory frequency (D-117).
 - [x] Version Atlassian processing and bind resumable syncs to the processing fingerprint (D-118).
 - [x] Poll independent deltas during paused cursor-based REST backfills (D-119).
+- [x] Show local sync metrics and current indexed passages in the existing web UI (D-120).
 - [ ] Validate hosted tool discovery, per-caller central authorization, real Neo4j and real model behavior.
 - [ ] Complete resumable backfill, versioned reprocessing, rollback and durable scope coverage before rollout.
 - [x] Opt-in site identity, migration preview, scope generations and partial restriction handling.
@@ -1383,6 +1390,7 @@ must be run once on the MacBook Pro:
 - 2026-12-17 · Opt-in scheduled Confluence inventory cadence and ordered manual follow-up (D-117).
 - 2026-12-17 · Versioned Atlassian reprocessing with stable vector reuse (D-118).
 - 2026-12-17 · Manual delta polling without consuming paused REST backfill progress (D-119).
+- 2026-12-17 · Source run metrics and indexed passage preview (D-120).
 - 2026-12-17 · Direct Confluence pilot sources and bounded local evidence retrieval (D-110, D-111).
 - 2026-12-17 · Native Atlassian baselines, site identifiers, visibility and sync cooldowns (D-107 to D-109).
 

@@ -1,10 +1,10 @@
 import { ApiError } from "../api/client";
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, FileText, History, Play } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, FileText, History, Layers, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaLink, useReader, type ReaderSegment } from "../api/queries";
-import { absolute, timeAgo } from "../lib/format";
-import { artifactKindLabel, safeHttpUrl } from "../lib/jobs";
+import { absolute, fmt, timeAgo } from "../lib/format";
+import { artifactKindLabel, modalityLabel, safeHttpUrl } from "../lib/jobs";
 import { boxStyle, citeWhere, clock, SEGMENT_STATUS, VERIFICATION, wordDiff } from "../lib/evidence";
 import { Empty, ErrorState, ExternalLink, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { NotFound } from "./NotFound";
@@ -22,8 +22,9 @@ export function ReaderPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const seg = useResolved("segment", projectId, params.get("seg"));
-  const history = params.get("history") === "1";
-  const offsetParam = params.get("offset");
+  const preview = params.get("view") === "index";
+  const history = !preview && params.get("history") === "1";
+  const offsetParam = preview && params.get("history") === "1" ? null : params.get("offset");
   const offset = offsetParam !== null ? Math.max(0, Math.floor(Number(offsetParam) || 0)) : undefined;
   // Opened from a citation, the page starts at the cited passage (one before it, for context).
   const readId = offset === undefined && params.get("seg") ? seg : artifactId;
@@ -32,7 +33,7 @@ export function ReaderPage() {
   const fromResults = (location.state as { from?: string } | null)?.from === "results";
   const set = (patch: Record<string, string | undefined>) => {
     const next: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ seg, history: history ? "1" : undefined, offset: offsetParam ?? undefined, ...patch })) if (v) next[k] = v;
+    for (const [k, v] of Object.entries({ seg, history: history ? "1" : undefined, view: preview ? "index" : undefined, offset: offsetParam ?? undefined, ...patch })) if (v) next[k] = v;
     setParams(next, { replace: true, state: location.state });
   };
 
@@ -46,7 +47,7 @@ export function ReaderPage() {
   useEffect(() => {
     if (!cited) return;
     document.getElementById(`seg-${cited.id}`)?.scrollIntoView({ block: "center" });
-  }, [cited?.id]);
+  }, [cited?.id, preview]);
 
   const url = safeHttpUrl(d?.artifact.url);
   const back = fromResults ? (
@@ -76,8 +77,11 @@ export function ReaderPage() {
         title={d.artifact.title}
         desc={[artifactKindLabel(d.artifact.kind), d.artifact.repo, `version ${d.artifact.version}`, d.artifact.updatedAt ? `updated ${timeAgo(d.artifact.updatedAt)}` : undefined, d.artifact.status !== "live" ? d.artifact.status : undefined].filter(Boolean).join(" · ")}
         actions={
-          <div className="row tight">
-            <button className="btn secondary sm" aria-pressed={history} onClick={() => set({ history: history ? undefined : "1" })}><History className="i" /> {history ? "Hide earlier versions" : "Show earlier versions"}</button>
+          <div className="row tight" style={{ flexWrap: "wrap" }}>
+            <button className="btn secondary sm" onClick={() => set({ view: preview ? undefined : "index", history: undefined, offset: history ? undefined : offsetParam ?? undefined })}>
+              {preview ? <FileText className="i" /> : <Layers className="i" />} {preview ? "Reading view" : "Indexed preview"}
+            </button>
+            {!preview && <button className="btn secondary sm" aria-pressed={history} onClick={() => set({ history: history ? undefined : "1", offset: undefined })}><History className="i" /> {history ? "Hide earlier versions" : "Show earlier versions"}</button>}
             {url && <ExternalLink href={url} variant="secondary" label={`Open ${d.artifact.title} where it lives`}>Open where it lives</ExternalLink>}
           </div>
         }
@@ -85,17 +89,34 @@ export function ReaderPage() {
       {mediaId ? (
         <MediaView projectId={projectId!} mediaId={mediaId} segs={segs} cited={cited} autoplay={params.get("play") === "1"} timed={timed} />
       ) : null}
-      {(!timed || !mediaId) && (
+      {(preview || !timed || !mediaId) && (
         <div className="tile">
+          {preview && segs.length > 0 && (
+            <div className="listHead"><h2>Indexed passages</h2><span className="note">{fmt(segs.reduce((total, segment) => total + segment.tokenCount, 0))} tokens on this page</span></div>
+          )}
           <div className="screen readText">
             {segs.length === 0 ? (
               <Empty icon={<FileText className="i" />} title="Nothing to read">This item holds no passages.</Empty>
+            ) : preview ? (
+              <div className="passages">
+                {segs.map((segment, index) => (
+                  <section key={segment.id} className="passageGroup">
+                    <div className="segMeta">
+                      <b>#{d.offset + index + 1}</b>
+                      <Pill tone="info">{modalityLabel(segment.modality)}</Pill>
+                      <small>{fmt(segment.tokenCount)} tokens</small>
+                    </div>
+                    {segment.locator.headingPath?.length ? <h3>{segment.locator.headingPath.join(" › ")}</h3> : null}
+                    <Passage s={segment} title={d.artifact.title} cited={segment.id === seg} />
+                  </section>
+                ))}
+              </div>
             ) : (
               <Passages segs={segs} title={d.artifact.title} citedId={seg} history={history} />
             )}
           </div>
           <div className="pager">
-            <span className="note">{history ? "Passages and earlier versions" : "Passages"} {first}–{Math.max(first, last)} of {d.total}</span>
+            <span className="note">{history ? "Passages and earlier versions" : "Passages"} {segs.length ? `${first}–${last} of ${d.total}` : `0 of ${d.total}`}</span>
             <div className="row tight">
               {d.offset > 0 && <button className="btn secondary sm" onClick={() => set({ offset: "0", seg: undefined })}>From the start</button>}
               <button className="btn secondary sm" disabled={d.offset === 0} onClick={() => set({ offset: String(Math.max(0, d.offset - Math.max(1, last - first + 1))) })}><ChevronLeft className="i" /> Earlier</button>

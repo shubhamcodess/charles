@@ -106,7 +106,8 @@ export function jobRoutes(deps: HttpApiDeps): Route[] {
         const held = viewer ? {} : { counts: (await store.countBySource(projectId))[s.id] ?? { artifacts: 0, segments: 0 }, ...(await store.sourceBreakdown(projectId, s.id)) };
         return {
           source: { id, name, kind, route: r, schedule, createdAt, lastSyncAt, lastError, partialFields: partialFields ?? [], hasCredential: !!s.credentialId,
-            ...(!viewer && s.lastRun ? { lastRun: s.lastRun } : {}) },
+            ...(!viewer && (kind === "jira" || kind === "confluence") ? { lastRun: s.lastRun, lastInventoryAt: s.lastInventoryAt,
+              hasCheckpoint: Boolean(s.encryptedBackfill), scopeMode: s.root.scopeMode } : {}) },
           ...held,
           syncs: tally("sync-source"),
           media: tally("media"),

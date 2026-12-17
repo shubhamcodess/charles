@@ -62,6 +62,8 @@ for (const [i, s] of sources.entries()) {
   await store.upsertSource({
     ...s,
     lastSyncAt: ago(4 + i * 37),
+    ...(s.kind === "confluence" ? { root: { ...s.root, scopeMode: "space" }, lastInventoryAt: ago(64),
+      lastRun: { documents: 12, unchanged: 9, requests: 15, partialFields: ["images"], completedAt: ago(4 + i * 37), scopeGeneration: 1 } } : {}),
     ...(s.kind === "jira" ? { route: "mcp-oauth" as const, root: { ...s.root, mcpUrl: "https://mcp.atlassian.com/v1/mcp" }, partialFields: ["changelog"], lastError: "Jira MCP sign-in expired; sign in again to resume syncing" } : {}),
     ...(s.kind === "confluence" || s.kind === "github" ? { route: "rest-token" as const } : {}),
   });

@@ -94,6 +94,17 @@ describe("jobs API", () => {
     expect(media.json.counts).toMatchObject({ cancelled: 1, queued: 0 });
   });
 
+  it("shows local run coverage without exposing the encrypted checkpoint", async () => {
+    const source = (await s.store.getSource(sourceId))!;
+    const completedAt = source.createdAt;
+    const lastRun = { completedAt, documents: 7, unchanged: 4, requests: 9, partialFields: ["images"], scopeGeneration: 1 };
+    await s.store.upsertSource({ ...source, id: "src_coverage", kind: "confluence", route: "rest-token", root: { scopeMode: "space" },
+      lastRun, lastInventoryAt: completedAt, encryptedBackfill: "fixture-checkpoint" });
+    const st = await call("GET", "/api/v1/sources/src_coverage/status", { key: readKey });
+    expect(st.json.source).toMatchObject({ hasCheckpoint: true, lastInventoryAt: completedAt, scopeMode: "space", lastRun });
+    expect(JSON.stringify(st.json)).not.toContain("fixture-checkpoint");
+  });
+
   it("tells one source's status: what it holds, its media work and the sync under way", async () => {
     await seedPage(s, projectId, "Payout cutoff", "Payouts close at 17:00 IST.");
     const st = await call("GET", `/api/v1/sources/${sourceId}/status`, { key: readKey });
@@ -149,8 +160,12 @@ describe("artifacts list", () => {
 
   it("gives a central-mode viewer a source's status without counts", async () => {
     const src = (await s.store.listSources(projectId))[0]!;
+    await s.store.upsertSource({ ...src, kind: "confluence", route: "rest-token", root: { scopeMode: "tree" },
+      lastInventoryAt: src.createdAt, encryptedBackfill: "fixture-checkpoint",
+      lastRun: { completedAt: src.createdAt, documents: 7, unchanged: 4, requests: 9, partialFields: ["images"], scopeGeneration: 1 } });
     const st = await call("GET", `/api/v1/sources/${src.id}/status`, { key: some });
     expect(st.json.source.id).toBe(src.id);
+    for (const field of ["lastRun", "lastInventoryAt", "hasCheckpoint", "encryptedBackfill", "scopeMode"]) expect(st.json.source).not.toHaveProperty(field);
     expect(st.json.counts).toBeUndefined();
     expect(st.json.kinds).toBeUndefined();
   });
