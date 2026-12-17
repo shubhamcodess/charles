@@ -35,6 +35,7 @@ type Dialogs =
   | { type: "signin"; source: SourceRecord }
   | { type: "upload"; source: SourceRecord }
   | { type: "route"; source: SourceRecord; tokenOnly?: boolean }
+  | { type: "edit"; source: SourceRecord }
   | { type: "remove"; source: SourceRecord };
 
 /** The project's sources: add each kind, pick the Atlassian route, sign in or upload, sync, switch and remove. */
@@ -137,6 +138,7 @@ export function SourcesPage() {
             }}
           />
           {open?.type === "signin" && <SignIn projectId={projectId} source={open.source} onClose={() => setOpen(undefined)} onSync={() => { sync.mutate({ source: open.source, full: false }); setOpen(undefined); }} />}
+          {open?.type === "edit" && <EditSource projectId={projectId} source={open.source} onClose={() => setOpen(undefined)} />}
           {open?.type === "upload" && <UploadExport projectId={projectId} source={open.source} onClose={() => setOpen(undefined)} />}
           {open?.type === "route" && (
             <SwitchRoute
@@ -164,7 +166,7 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen, base }: {
   can: { admin: boolean; write: boolean };
   syncing: boolean;
   onSync: (full: boolean) => void;
-  onOpen: (type: "signin" | "upload" | "route" | "remove" | "token") => void;
+  onOpen: (type: "signin" | "upload" | "route" | "remove" | "token" | "edit") => void;
 }) {
   const Icon = SOURCE_ICONS[s.kind] ?? DatabaseZap;
   const navigate = useNavigate();
@@ -221,6 +223,7 @@ function SourceRow({ s, state, can, syncing, onSync, onOpen, base }: {
             {can.write && s.kind !== "channel" && !step && <DropdownMenu.Item className="opt" disabled={busy} onSelect={() => onSync(true)}>Full resync<span className="sub">from the start</span></DropdownMenu.Item>}
             {can.write && s.route === "export-upload" && !step && <DropdownMenu.Item className="opt" onSelect={() => onOpen("upload")}>Upload {s.kind === "upload" && !s.root.product ? "more files" : "a new export"}</DropdownMenu.Item>}
             {can.admin && s.route === "mcp-oauth" && !step && <DropdownMenu.Item className="opt" onSelect={() => onOpen("signin")}>Sign in again</DropdownMenu.Item>}
+            {can.admin && s.kind !== "channel" && <DropdownMenu.Item className="opt" onSelect={() => onOpen("edit")}>Edit source<span className="sub">name, address, scope, schedule</span></DropdownMenu.Item>}
             {can.admin && s.route === "rest-token" && <DropdownMenu.Item className="opt" onSelect={() => onOpen("token")}>Replace token</DropdownMenu.Item>}
             {can.admin && routes.length > 1 && <DropdownMenu.Item className="opt" onSelect={() => onOpen("route")}>Switch route<span className="sub">keeps what it read</span></DropdownMenu.Item>}
             {can.admin && (
@@ -662,6 +665,93 @@ function UploadExport({ projectId, source, onClose }: { projectId: string; sourc
         </div>
       )}
       {error && <p className="formErr" role="alert">{error}</p>}
+    </Dialog>
+  );
+}
+
+function EditSource({ projectId, source, onClose }: { projectId: string; source: SourceRecord; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const fields = fieldsFor(source.kind, source.route);
+  const [name, setName] = useState(source.name);
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, source.root[f.key] ?? ""])));
+  const preset = SCHEDULE_PRESETS.some((p) => p.value === source.schedule);
+  const [schedule, setSchedule] = useState(preset ? source.schedule : "custom");
+  const [custom, setCustom] = useState(preset ? "" : source.schedule);
+  const effective = schedule === "custom" ? custom.trim() : schedule;
+  const gaps = missing(source.kind, source.route, values);
+  if (!name.trim()) gaps.unshift("a name");
+  if (schedule === "custom" && !isSchedule(effective)) gaps.push('a schedule like "every 30m", "every 2h" or "every 1d"');
+  const m = useMutation({
+    mutationFn: () => {
+      const root = buildRoot(source.kind, source.route, values);
+      // Fields that were set and are now empty are removed; fields this form does not show stay as they are.
+      const clear = fields.map((f) => f.key).filter((k) => source.root[k] && !root[k]);
+      return unwrap<SourceRecord>(
+        api.PATCH("/api/v1/sources/{id}", {
+          params: { ...projectHeader(projectId), path: { id: source.id } },
+          body: { name: name.trim(), ...(source.kind === "channel" ? {} : { schedule: effective }), root, clear },
+        } as never),
+      );
+    },
+    onSuccess: (s) => {
+      qc.invalidateQueries({ queryKey: ["sources", projectId] });
+      toast(`Saved ${s.name}. The next sync reads it with the new settings.`);
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={`Edit ${source.name}`}
+      wide
+      onSubmit={() => gaps.length === 0 && !m.isPending && m.mutate()}
+      actions={
+        <>
+          <button type="button" className="btn secondary" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={gaps.length > 0 || m.isPending} aria-busy={m.isPending}>
+            {m.isPending && <span className="spin" />} Save changes
+          </button>
+        </>
+      }
+    >
+      <p style={{ margin: 0 }}>What it already read stays. Changing an address or scope makes the next sync read the source again from the start; unchanged pages are not stored twice. The stored token is kept (use Replace token to change it).</p>
+      <div className="field">
+        <label htmlFor="edName">Name</label>
+        <input id="edName" className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus />
+      </div>
+      {fields.length > 0 && (
+        <div className="fieldGrid">
+          {fields.map((f) => (
+            <div key={f.key} className={`field${f.key === "cql" || f.key === "jql" || f.key === "url" || f.key === "mcpUrl" || f.key === "path" || f.options ? " span2" : ""}`}>
+              <label htmlFor={`ed-${f.key}`}>{f.label}{!f.required && !f.options && <span className="optional">optional</span>}</label>
+              {f.options ? (
+                <Select id={`ed-${f.key}`} value={values[f.key] ?? ""} onChange={(v) => setValues({ ...values, [f.key]: v })} options={f.options.map((o) => ({ value: o.value, label: o.label }))} />
+              ) : (
+                <input id={`ed-${f.key}`} className={f.mono ? "input mono" : "input"} value={values[f.key] ?? ""} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} placeholder={f.placeholder} spellCheck={false} autoComplete="off" />
+              )}
+              {f.help && <span className="help">{f.help}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+      {source.kind !== "channel" && (
+        <div className="fieldGrid">
+          <div className="field">
+            <label htmlFor="edSchedule">Sync</label>
+            <Select id="edSchedule" value={schedule} onChange={setSchedule} options={[...SCHEDULE_PRESETS.map((p) => ({ value: p.value, label: p.label })), { value: "custom", label: "Another interval…" }]} />
+          </div>
+          {schedule === "custom" && (
+            <div className="field">
+              <label htmlFor="edCustom">Interval</label>
+              <input id="edCustom" className="input mono" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="every 30m" />
+            </div>
+          )}
+        </div>
+      )}
+      {gaps.length > 0 && <p className="formErr" role="alert">Still needed: {gaps.join(", ")}.</p>}
+      {m.isError && <p className="formErr" role="alert">{(m.error as Error).message}</p>}
     </Dialog>
   );
 }

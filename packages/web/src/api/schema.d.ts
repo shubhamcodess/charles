@@ -305,7 +305,11 @@ export interface paths {
         delete: operations["deleteApiV1SourcesId"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit a source's name, schedule and root fields; the token and what it ingested stay
+         * @description A project key with admin scope, or the operator naming the project.
+         */
+        patch: operations["patchApiV1SourcesId"];
         trace?: never;
     };
     "/api/v1/sources/{id}/sync": {
@@ -2169,6 +2173,63 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No key, a wrong key, or too little scope */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found, or not visible to this caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patchApiV1SourcesId: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The project, when the operator token is used instead of a project key (or ?project=). */
+                "x-kg-project"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    schedule?: string;
+                    /** @description string values to set or change */
+                    root?: Record<string, never>;
+                    /** @description of root field names to remove */
+                    clear?: string;
+                };
+            };
+        };
         responses: {
             /** @description OK */
             200: {

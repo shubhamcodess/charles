@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@kg/store";
 import { SecretBox } from "@kg/config";
-import { ForbiddenError, ConfigError, ConflictError, NotFoundError } from "@kg/core";
+import { ForbiddenError, ConfigError, ConflictError, InputError, NotFoundError } from "@kg/core";
 import { Admin, hasScope, publicApiKey, publicProject } from "../src/index.js";
 
 async function setup() {
@@ -46,6 +46,28 @@ describe("admin", () => {
     expect(await store.getCredential(again.credentialId!)).toBeUndefined();
     expect(switched.root).toEqual({ baseUrl: "https://x.atlassian.net", jql: "project = PAY", mcpUrl: "https://mcp.example/v1/mcp" });
     expect((await admin.switchRoute(s.id, "export-upload")).route).toBe("export-upload");
+  });
+
+  it("edits a source's fields, keeps its token and restarts the cursor only when the root changes", async () => {
+    const { admin, project, store } = await setup();
+    const s = await admin.addSource({ projectId: project.id, kind: "confluence", name: "iris", root: { baseUrl: "https://c.example/spaces/TI/pages/1/Page", space: "Tax Invoicing" }, secret: { kind: "atlassian-pat", value: "pat" } });
+    await store.upsertSource({ ...s, cursor: "{\"lastModified\":\"2026-01-01\"}" });
+    const renamed = await admin.updateSource(s.id, { name: " IRIS ", schedule: "daily" });
+    expect(renamed).toMatchObject({ name: "IRIS", schedule: "daily", cursor: "{\"lastModified\":\"2026-01-01\"}", credentialId: s.credentialId });
+    const fixed = await admin.updateSource(s.id, { root: { baseUrl: "https://c.example", space: "TI", pageId: "1" } });
+    expect(fixed.root).toEqual({ baseUrl: "https://c.example", space: "TI", pageId: "1" });
+    expect(fixed.cursor).toBeUndefined();
+    expect(fixed.credentialId).toBe(s.credentialId);
+    expect((await admin.updateSource(s.id, { clear: ["space"] })).root).toEqual({ baseUrl: "https://c.example", pageId: "1" });
+    expect(fixed.scopeGeneration).toBe(2);
+    expect((await admin.updateSource(s.id, { name: "again" })).scopeGeneration).toBe(3);
+    await expect(admin.updateSource(s.id, { root: { siteId: "other" } })).rejects.toBeInstanceOf(ConfigError);
+    const pilot = await admin.addSource({ projectId: project.id, kind: "confluence", name: "pilot", root: { baseUrl: "https://c.example", scopeMode: "single", pageId: "7" } });
+    await expect(admin.updateSource(pilot.id, { root: { pageId: "8" } })).rejects.toBeInstanceOf(ConfigError);
+    expect((await admin.updateSource(pilot.id, { name: "pilot 2" })).root.pageId).toBe("7");
+    await expect(admin.updateSource(s.id, { name: " " })).rejects.toBeInstanceOf(InputError);
+    await expect(admin.updateSource(s.id, { schedule: "whenever" })).rejects.toBeInstanceOf(InputError);
+    await expect(admin.updateSource("src_none", { name: "x" })).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it("pairs a code graph with an encrypted key", async () => {

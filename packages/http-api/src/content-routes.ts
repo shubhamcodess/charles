@@ -253,6 +253,21 @@ export function contentRoutes(deps: HttpApiDeps): Route[] {
       if (local && !(operator && !deps.operator?.central)) throw new HttpError(403, `${local} names this server's own disk; only the operator of a local server may set it`);
       return publicSource(await admin.switchRoute(params.id!, str(b.route, "route") as AccessRoute, secret?.value ? { kind: secretKind(secret.kind), value: secret.value } : undefined, patch));
     }),
+    route("PATCH", "/api/v1/sources/:id", "admin", { tag: "Sources", summary: "Edit a source's name, schedule and root fields; the token and what it ingested stay", body: { name: "string", schedule: "string", root: "object, string values to set or change", clear: "array of root field names to remove" } }, async ({ projectId, params, body, operator }) => {
+      const s = await own(projectId, params.id!);
+      const b = await body();
+      const patch = rootOf(b.root);
+      const clear = b.clear === undefined ? [] : b.clear;
+      if (!Array.isArray(clear) || clear.some((k) => typeof k !== "string")) throw new HttpError(400, "clear must be a list of field names");
+      const local = localReference(s.kind, patch);
+      if (local && !(operator && !deps.operator?.central)) throw new HttpError(403, `${local} names this server's own disk; only the operator of a local server may set it`);
+      return publicSource(await admin.updateSource(params.id!, {
+        ...(b.name !== undefined ? { name: str(b.name, "name")! } : {}),
+        ...(b.schedule !== undefined ? { schedule: str(b.schedule, "schedule")! } : {}),
+        root: patch,
+        clear: clear as string[],
+      }));
+    }),
     route("DELETE", "/api/v1/sources/:id", "admin", { tag: "Sources", summary: "Remove a source and everything ingested from it" }, async ({ projectId, params }) => {
       await own(projectId, params.id!);
       return admin.removeSource(params.id!);

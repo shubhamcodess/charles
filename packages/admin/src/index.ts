@@ -210,6 +210,39 @@ export class Admin {
     return next;
   }
 
+  /**
+   * Edit what a source was given when it was added: its name, schedule and root fields. `root` values are
+   * set or changed, `clear` removes fields. A changed root can point at other content, so the cursor starts
+   * over (content hashes keep the re-read cheap); a rename or new schedule keeps it. The token is untouched.
+   */
+  async updateSource(sourceId: string, patch: { name?: string; schedule?: string; root?: Record<string, string>; clear?: string[] }): Promise<Source> {
+    const s = await this.store.getSource(sourceId);
+    if (!s) throw new NotFoundError("source", sourceId);
+    if (patch.name !== undefined && !patch.name.trim()) throw new InputError("a source needs a name");
+    if (patch.schedule !== undefined && !/^(manual|hourly|daily|every \d+[mhd])$/.test(patch.schedule.trim())) throw new InputError('schedule must be manual, hourly, daily or "every N" with m, h or d');
+    const root = { ...s.root, ...(patch.root ?? {}) };
+    for (const k of patch.clear ?? []) delete root[k];
+    const rootChanged = JSON.stringify(root) !== JSON.stringify(s.root);
+    const atlassian = s.kind === "jira" || s.kind === "confluence";
+    // The same guards as a route switch (D-108, D-110): the site id is part of every record id, and a
+    // single-page pilot is bound to its page, so both need a new source rather than an edit.
+    if (atlassian && root.siteId !== s.root.siteId) throw new ConfigError("Changing the site id requires an explicit migration");
+    if (s.kind === "confluence" && (s.root.scopeMode === "single" || root.scopeMode === "single") &&
+        ["scopeMode", "pageId", "space", "baseUrl", "cloudId"].some((field) => root[field] !== s.root[field])) {
+      throw new ConfigError("Use a separate source for a different single-page scope");
+    }
+    const { cursor: _c, partialFields: _p, encryptedBackfill: _b, lastRun: _r, lastInventoryAt: _i, lastError: _e, ...rest } = s;
+    const next: Source = {
+      ...(rootChanged ? rest : s),
+      ...(rootChanged && atlassian ? { scopeGeneration: (s.scopeGeneration ?? 0) + 1 } : {}),
+      name: patch.name?.trim() ?? s.name,
+      schedule: patch.schedule?.trim() ?? s.schedule,
+      root,
+    };
+    await this.store.upsertSource(next);
+    return next;
+  }
+
   async removeSource(sourceId: string): Promise<{ artifacts: number; segments: number }> {
     const s = await this.store.getSource(sourceId);
     if (!s) throw new NotFoundError("source", sourceId);

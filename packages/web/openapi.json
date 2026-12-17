@@ -1274,6 +1274,86 @@
       }
     },
     "/api/v1/sources/{id}": {
+      "patch": {
+        "operationId": "patchApiV1SourcesId",
+        "summary": "Edit a source's name, schedule and root fields; the token and what it ingested stay",
+        "description": "A project key with admin scope, or the operator naming the project.",
+        "tags": [
+          "Sources"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "operatorToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-kg-project",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The project, when the operator token is used instead of a project key (or ?project=)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad input"
+          },
+          "401": {
+            "description": "No key, a wrong key, or too little scope"
+          },
+          "404": {
+            "description": "Not found, or not visible to this caller"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "schedule": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "object",
+                    "description": "string values to set or change"
+                  },
+                  "clear": {
+                    "type": "string",
+                    "description": "of root field names to remove"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "operationId": "deleteApiV1SourcesId",
         "summary": "Remove a source and everything ingested from it",

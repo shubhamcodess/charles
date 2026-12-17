@@ -86,6 +86,10 @@ describe("HTTP API", () => {
       const ok = await call("POST", "/api/v1/sources", adminKey, { kind: "git", name: "remote", root: { url } });
       expect(ok.status, url).toBe(200);
       expect((await call("PUT", `/api/v1/sources/${ok.json.id}/route`, adminKey, { route: "local", root: { path: "/etc" } })).status).toBe(403);
+      expect((await call("PATCH", `/api/v1/sources/${ok.json.id}`, adminKey, { root: { path: "/etc" } })).status).toBe(403);
+      const edited = await call("PATCH", `/api/v1/sources/${ok.json.id}`, adminKey, { name: "renamed", root: { branch: "main" } });
+      expect(edited.status).toBe(200);
+      expect(edited.json).toMatchObject({ name: "renamed", root: { url, branch: "main" } });
       expect((await call("DELETE", `/api/v1/sources/${ok.json.id}`, adminKey)).status).toBe(200);
     }
   });

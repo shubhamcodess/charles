@@ -1440,3 +1440,4 @@ must be run once on the MacBook Pro:
 - 2026-12-17 · Source run metrics and indexed passage preview (D-120).
 - 2026-12-17 · Scoped retrieval, explicit live comparison and simulated pilot round trip (D-121).
 - 2026-12-17 · Review fixes before merging the Atlassian work: contract tests for throttled job deferral and shared site cooldowns (run on real Neo4j too), and a malformed site address now lands in the source's last error instead of escaping before the sync.
+- 2026-12-17 · Sources can be edited after they are added: name, schedule and every root field (site address, space, page id, JQL…) through `PATCH /api/v1/sources/:id` and an Edit source dialog; the token and what was read stay, a changed scope restarts the cursor.
