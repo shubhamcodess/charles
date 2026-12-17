@@ -1,13 +1,15 @@
 import { useMutation } from "@tanstack/react-query";
-import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon, Play, Search, ThumbsDown, ThumbsUp } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Cloud, Image as ImageIcon, Layers, Play, Search, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
-import { useAsk, useCan, useSearch, useSources, type EvidenceItem } from "../api/queries";
-import { absolute, timeAgo } from "../lib/format";
-import { ARTIFACT_KIND_LIST, artifactKindLabel } from "../lib/jobs";
+import { useAsk, useCan, useSearch, useSources, type EvidenceItem, type EvidencePack } from "../api/queries";
+import { absolute, fmt, timeAgo } from "../lib/format";
+import { ARTIFACT_KIND_LIST, artifactKindLabel, safeHttpUrl } from "../lib/jobs";
+import { askBody } from "../lib/evidence";
+import { partialText } from "../lib/sources";
 import { askFilterFrom, askFilterParams, citeWhere, clock, FEATURES, highlight, pct, SEARCH_PAGE, SEGMENT_STATUS, VERIFICATION, type AskFilter } from "../lib/evidence";
-import { Empty, ErrorState, ListSkeleton, PageHead, Pill } from "../ui/States";
+import { Empty, ErrorState, ExternalLink, ListSkeleton, PageHead, Pill } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { codeName } from "../lib/verify";
 import { AiMark } from "../ui/AiMark";
@@ -25,29 +27,37 @@ export function AskPage() {
   const navigate = useNavigate();
   const asked = askFilterFrom(params);
   const sourceKey = useResolved("source", projectId, asked.source);
-  const f = { ...asked, ...(asked.source ? { source: sourceKey } : {}) };
+  const f = { ...asked, ...(asked.source ? { source: sourceKey ?? asked.source } : {}) };
   const [typed, setTyped] = useState(f.q);
+  const [pageId, setPageId] = useState(f.pageId ?? "");
+  useEffect(() => setPageId(f.pageId ?? ""), [f.pageId, f.source]);
   useEffect(() => setTyped(f.q), [f.q]);
   const sources = useSources(projectId);
   const can = useCan(projectId);
-  const ask = useAsk(projectId, f);
-  const search = useSearch(projectId, f);
+  const selected = sources.data?.find(source => source.id === sourceKey || source.id === asked.source);
+  const unresolved = Boolean(asked.source && !selected);
+  const pilot = selected?.kind === "confluence" && selected.route === "rest-token" && selected.root.scopeMode === "single" ? selected.root.pageId : undefined;
+  const canCompare = selected?.counts && selected.hasCredential && selected.root.liveRead === "true" && pilot && pilot === f.pageId && !f.history && !f.asOf;
+  const ask = useAsk(unresolved ? undefined : projectId, f);
+  const search = useSearch(unresolved ? undefined : projectId, f);
   const res = f.mode === "ask" ? ask : search;
   const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const set = (patch: Partial<AskFilter>) => setParams(askFilterParams({ ...f, offset: 0, ...patch }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    set({ q: typed });
+    const nextPage = f.mode === "search" ? f.pageId : selected?.kind === "confluence" ? pageId || undefined : undefined;
+    if (typed.trim() === f.q && nextPage === f.pageId && !unresolved) void res.refetch();
+    else set({ q: typed, pageId: nextPage });
   };
-  const open = (it: EvidenceItem, play = false) =>
-    navigate(`${base}/artifacts/${urlId(it.artifactId)}?seg=${urlId(it.segmentId)}${play ? "&play=1" : ""}`, { state: { from: "results" } });
+  const open = (it: EvidenceItem, play = false, preview = false) =>
+    navigate(`${base}/artifacts/${urlId(it.artifactId)}?seg=${urlId(it.segmentId)}${play ? "&play=1" : ""}${preview ? "&view=index" : ""}`, { state: { from: "results" } });
 
   const items = (f.mode === "ask" ? ask.data?.items : search.data?.items) ?? [];
   const queryId = f.mode === "ask" ? ask.data?.queryId : search.data?.queryId;
 
   return (
     <div className="page">
-      <PageHead title="Ask and search" desc="Ask in your own words for ranked, cited evidence, or search passages with strict filters. Every result opens at the place it cites." />
+      <PageHead title="Ask and search" actions={selected && <button className="btn secondary" onClick={() => navigate(`${base}/sources/${urlId(selected.id)}`)}>Source status <ChevronRight className="i" /></button>} />
       <form className="tile askForm" onSubmit={submit} role="search">
         <div className="seg" role="group" aria-label="Mode">
           {(["ask", "search"] as const).map((m) => (
@@ -72,9 +82,19 @@ export function AskPage() {
           <button className="btn primary" type="submit" disabled={!typed.trim()}>{f.mode === "ask" ? "Ask" : "Search"}</button>
         </div>
         <div className="row tight askFilters">
-          <Select className="sm" label="Source" value={f.source ?? ""} onChange={(v) => set({ q: typed, source: v || undefined })}
+          <Select className="sm" label="Source" value={f.source ?? ""} onChange={(v) => {
+            const next = sources.data?.find(source => source.id === v);
+            set({ q: typed, source: v || undefined, pageId: next?.kind === "confluence" && next.root.scopeMode === "single" ? next.root.pageId : undefined });
+          }}
             search={(sources.data?.length ?? 0) > 8} searchPlaceholder="Find a source"
             options={[{ value: "", label: "Every source" }, ...(sources.data ?? []).map((s) => ({ value: s.id, label: s.name }))]} />
+          {f.mode === "ask" && <Select className="sm" label="Evidence budget" value={String(f.budgetTokens ?? "")} onChange={value => set({ budgetTokens: Number(value) || undefined })}
+            options={[{ value: "", label: "Default budget" }, ...[500, 1000, 2000, 4000].map(value => ({ value: String(value), label: `${fmt(value)} tokens` }))]} />}
+          {f.mode === "ask" && selected?.kind === "confluence" && (
+            <label className="dateField"><span>Page ID</span>
+              <input className="input sm" aria-label="Confluence page ID" inputMode="numeric" pattern="[1-9][0-9]*" maxLength={24} placeholder="All pages" value={pageId} onChange={event => setPageId(event.target.value)} />
+            </label>
+          )}
           {f.mode === "search" && (
             <Select className="sm" label="Kind" value={f.kinds[0] ?? ""} onChange={(v) => set({ q: typed, kinds: v ? [v] : [] })}
               options={[{ value: "", label: "Every kind" }, ...ARTIFACT_KIND_LIST.map((k) => ({ value: k, label: artifactKindLabel(k, true) }))]} />
@@ -90,7 +110,21 @@ export function AskPage() {
         </div>
       </form>
 
-      {!f.q ? (
+      {f.mode === "ask" && !unresolved && ask.data && !ask.isError && (
+        <div className="row tight askFilters" role="status">
+          <Pill tone="info">Indexed evidence</Pill>
+          <span className="note">{fmt(ask.data.usedTokens)} / {fmt(ask.data.budgetTokens)} tokens</span>
+          <span className="note">{ask.isFetching ? "Refreshing" : `${fmt(ask.data.elapsedMs)} ms request`}</span>
+          {f.pageId && <span className="note">Page {f.pageId}</span>}
+          {ask.data.truncated && <Pill tone="info">Budget reached</Pill>}
+        </div>
+      )}
+      {canCompare && f.mode === "ask" && ask.data && !ask.isError && !ask.isFetching && typed.trim() === f.q && pageId === f.pageId && (
+        <LiveComparison key={`${projectId}:${ask.data.queryId}`} projectId={projectId!} filter={f} />
+      )}
+      {unresolved ? (
+        <div className="tile">{sources.isLoading ? <ListSkeleton rows={2} /> : <Empty icon={<AlertTriangle className="i" />} title="Source unavailable">Select an available source.</Empty>}</div>
+      ) : !f.q ? (
         <div className="tile">
           <Empty icon={<AiMark />} title="Ask what the project knows">
             Ask in a sentence and you get the passages that answer it, each with where it sits and why it ranks. Search finds passages by their words, with the kind and source you pick.
@@ -115,7 +149,7 @@ export function AskPage() {
           </p>
           <ol className="evList">
             {items.map((it, i) => (
-              <EvidenceCard key={it.segmentId} n={f.offset + i + 1} item={it} q={f.q} onOpen={open} projectId={projectId!} queryId={queryId} canMark={can.write} />
+              <EvidenceCard key={`${queryId}:${it.segmentId}`} n={f.offset + i + 1} item={it} q={f.q} onOpen={open} onPreview={f.history || f.asOf ? undefined : () => open(it, false, true)} projectId={projectId!} queryId={queryId} canMark={can.write} />
             ))}
           </ol>
           {f.mode === "ask" && ask.data && ask.data.tried.length > 0 && <Tried tried={ask.data.tried} />}
@@ -131,6 +165,40 @@ export function AskPage() {
         </>
       )}
     </div>
+  );
+}
+
+function LiveComparison({ projectId, filter }: { projectId: string; filter: AskFilter }) {
+  const live = useMutation({
+    gcTime: 0, retry: false,
+    mutationFn: () => unwrap<EvidencePack>(api.POST("/api/v1/ask", { params: projectHeader(projectId), body: { ...askBody(filter), mode: "live" } } as never)),
+  });
+  const result = live.data;
+  return (
+    <section aria-label="Live comparison">
+      <div className="row tight askFilters">
+        <button className="btn secondary sm" disabled={live.isPending} onClick={() => live.mutate()}>
+          <Cloud className="i" /> {live.isPending ? "Reading page" : "Compare live page"}
+        </button>
+        {(result || live.isError) && <button className="btn quiet sm" onClick={() => live.reset()}>Dismiss</button>}
+      </div>
+      {live.isError && <ErrorState error={live.error} what="Live comparison" onRetry={() => live.mutate()} />}
+      {result && result.retrieval !== "live" && <p role="status" className="note">Live page unavailable. Indexed results are unchanged.</p>}
+      {result?.retrieval === "live" && <>
+        <div className="row tight askFilters" role="status"><Pill tone="info">Live page body</Pill>
+          <span className="note">{fmt(result.usedTokens)} tokens · {result.coverage?.attempts ?? 0} upstream requests</span>
+          {!!result.coverage?.partialFields.length && <span className="note">Not included: {partialText(result.coverage.partialFields)}</span>}
+        </div>
+        {result.items.length === 0 && <p className="note">No matching evidence in the live page body.</p>}
+        {result.items.map(item => {
+          const href = safeHttpUrl(item.url);
+          return <article className="tile evCard" key={item.segmentId}>
+            <div className="evHead"><b>{item.title}</b>{href && <ExternalLink href={href} variant="secondary" label="Open live page">Open source</ExternalLink>}</div>
+            <small className="evWhere">{citeWhere(item.locator, item.title)}</small><p className="evText">{item.text}</p>
+          </article>;
+        })}
+      </>}
+    </section>
   );
 }
 
@@ -163,7 +231,7 @@ function Tried({ tried, open }: { tried: string[]; open?: boolean }) {
   );
 }
 
-export function EvidenceCard({ n, item, q, onOpen, projectId, queryId, canMark }: { n: number; item: EvidenceItem; q: string; onOpen: (it: EvidenceItem, play?: boolean) => void; projectId: string; queryId?: string; canMark: boolean }) {
+export function EvidenceCard({ n, item, q, onOpen, onPreview, projectId, queryId, canMark }: { n: number; item: EvidenceItem; q: string; onOpen: (it: EvidenceItem, play?: boolean) => void; onPreview?: () => void; projectId: string; queryId?: string; canMark: boolean }) {
   const [why, setWhy] = useState(false);
   const [full, setFull] = useState(false);
   const [mark, setMark] = useState<Mark>();
@@ -208,6 +276,7 @@ export function EvidenceCard({ n, item, q, onOpen, projectId, queryId, canMark }
       {item.code?.length ? <CodeLinks code={item.code} /> : null}
       <div className="evFoot">
         <div className="row tight">
+          {onPreview && <button className="btn quiet sm" onClick={onPreview}><Layers className="i" /> Indexed preview</button>}
           {timed && <button className="btn secondary sm" onClick={() => onOpen(item, true)}><Play className="i" /> Play from {clock(item.locator.timeStart!)}</button>}
           {item.locator.box && <button className="btn secondary sm" onClick={() => onOpen(item)}><ImageIcon className="i" /> Show on the picture</button>}
           <button className="btn quiet sm" aria-expanded={why} onClick={() => setWhy(!why)}><ChevronDown className={`i turn${why ? " on" : ""}`} /> Why it ranks</button>

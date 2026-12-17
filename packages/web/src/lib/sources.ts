@@ -135,6 +135,9 @@ export function fieldsFor(kind: SourceKind, route: AccessRoute): FieldSpec[] {
       return [
         { key: "baseUrl", label: "Site address", required: true, placeholder: "https://acme.atlassian.net/wiki", mono: true },
         ...CONFLUENCE_SCOPE,
+        { key: "liveRead", label: "Personal page retrieval", initial: "", options: [
+          { value: "", label: "Indexed only" }, { value: "true", label: "Allow live page reads" },
+        ], help: "Local mode only. Live reads fetch the page body without updating the index." },
         { key: "inventoryIntervalMinutes", label: "Local space and tree inventory", initial: "", options: [
           { value: "", label: "Every sync" }, { value: "60", label: "Hourly" },
           { value: "360", label: "Every 6 hours" }, { value: "1440", label: "Daily" },
@@ -219,6 +222,7 @@ export function buildRoot(kind: SourceKind, route: AccessRoute, values: Record<s
   if (values.inventoryIntervalMinutes && !supportsInventoryInterval(values)) values = { ...values, inventoryIntervalMinutes: "" };
   const out: Record<string, string> = {};
   for (const f of fieldsFor(kind, route)) {
+    if (f.key === "liveRead" && (values.scopeMode !== "single" || values.liveRead !== "true")) continue;
     const v = (values[f.key] ?? "").trim();
     if (v) out[f.key] = f.key === "repos" ? v.split(/[\s,]+/).filter(Boolean).join(",") : v;
   }

@@ -249,6 +249,9 @@ export interface EvidenceItem {
 }
 
 export interface EvidencePack {
+  retrieval?: "local" | "live" | "unavailable";
+  coverage?: { partialFields: string[]; attempts: number };
+  elapsedMs?: number;
   queryId: string;
   status: "ok" | "insufficient";
   items: EvidenceItem[];
@@ -293,16 +296,20 @@ export const useAsk = (projectId: string | undefined, f: AskFilter) =>
     enabled: !!projectId && f.mode === "ask" && !!f.q.trim(),
     staleTime: 60_000,
     retry: false,
-    queryFn: () => unwrap<EvidencePack>(api.POST("/api/v1/ask", { params: projectHeader(projectId!), body: askBody(f) } as never)),
+    queryFn: async () => {
+      const start = performance.now();
+      const result = await unwrap<EvidencePack>(api.POST("/api/v1/ask", { params: projectHeader(projectId!), body: askBody(f) } as never));
+      return { ...result, elapsedMs: Math.round(performance.now() - start) };
+    },
   });
 
 export const useSearch = (projectId: string | undefined, f: AskFilter) =>
   useQuery({
-    queryKey: ["search", projectId, askBody(f)],
+    queryKey: ["search", projectId, JSON.stringify(askBody({ ...f, offset: 0 })), f.offset],
     enabled: !!projectId && f.mode === "search" && !!f.q.trim(),
+    placeholderData: (prior, previous) => previous && previous.queryKey[1] === projectId && previous.queryKey[2] === JSON.stringify(askBody({ ...f, offset: 0 })) ? prior : undefined,
     staleTime: 60_000,
     retry: false,
-    placeholderData: (prev) => prev,
     queryFn: () => unwrap<SearchPage>(api.POST("/api/v1/search", { params: projectHeader(projectId!), body: askBody(f) } as never)),
   });
 

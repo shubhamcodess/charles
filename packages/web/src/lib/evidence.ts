@@ -8,6 +8,8 @@ export interface AskFilter {
   mode: AskMode;
   kinds: string[];
   source?: string;
+  pageId?: string;
+  budgetTokens?: number;
   /** YYYY-MM-DD: what was true then. */
   asOf?: string;
   history: boolean;
@@ -35,11 +37,15 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export function askFilterFrom(p: URLSearchParams): AskFilter {
   const asOf = p.get("asOf") ?? "";
   const offset = Math.max(0, Math.floor(Number(p.get("offset")) || 0));
+  const pageId = p.get("page") ?? "";
+  const budget = Number(p.get("budget"));
   return {
     q: (p.get("q") ?? "").slice(0, 2000),
     mode: p.get("mode") === "search" ? "search" : "ask",
     kinds: (p.get("kind") ?? "").split(",").map((k) => k.trim()).filter((k) => KIND_NAME.test(k)),
     ...(p.get("source") ? { source: p.get("source")! } : {}),
+    ...(p.get("source") && /^[1-9]\d*$/.test(pageId) ? { pageId } : {}),
+    ...([500, 1000, 2000, 4000].includes(budget) ? { budgetTokens: budget } : {}),
     ...(DAY.test(asOf) && !Number.isNaN(Date.parse(asOf)) ? { asOf } : {}),
     history: p.get("history") === "1",
     offset,
@@ -52,6 +58,8 @@ export function askFilterParams(f: AskFilter): Record<string, string> {
   if (f.mode === "search") out.mode = "search";
   if (f.mode === "search" && f.kinds.length) out.kind = f.kinds.join(",");
   if (f.source) out.source = f.source;
+  if (f.source && f.pageId) out.page = f.pageId;
+  if (f.budgetTokens) out.budget = String(f.budgetTokens);
   if (f.asOf) out.asOf = f.asOf;
   if (f.history) out.history = "1";
   if (f.mode === "search" && f.offset) out.offset = String(f.offset);
@@ -68,7 +76,9 @@ export function askBody(f: AskFilter): Record<string, unknown> {
     ...(f.asOf ? { asOf: `${f.asOf}T23:59:59.999Z` } : {}),
     ...(f.history ? { history: true } : {}),
   };
-  if (f.mode === "ask") return { question: f.q.trim(), ...common };
+  if (f.mode === "ask") return { question: f.q.trim(), ...common,
+    ...(f.pageId && f.source ? { pageId: f.pageId, mode: "local_only" } : {}),
+    ...(f.budgetTokens ? { budgetTokens: f.budgetTokens } : {}) };
   return { query: f.q.trim(), ...common, ...(f.kinds.length ? { kinds: f.kinds } : {}), limit: SEARCH_PAGE, offset: f.offset };
 }
 

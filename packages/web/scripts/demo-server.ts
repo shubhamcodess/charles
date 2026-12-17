@@ -15,7 +15,7 @@ import { loadPacks } from "@kg/connectors";
 import { createHttpApi } from "@kg/http-api";
 import { HashingEmbedder, HeuristicDecisionModel, LexicalReranker, NativeConverter } from "@kg/inference";
 import { Channel, Ledger, mineConventions, reviewConvention } from "@kg/ledger";
-import { JobRunner } from "@kg/pipeline";
+import { JobRunner, SyncService } from "@kg/pipeline";
 import { Ranker } from "@kg/ranking";
 import { MemoryStore } from "@kg/store";
 import { seedDemoConventions } from "./demo-conventions.js";
@@ -33,7 +33,37 @@ const admin = new Admin(store, new SecretBox(SecretBox.generateKey()), { enforce
 const embedder = new HashingEmbedder(64);
 const decisions = new HeuristicDecisionModel();
 const weights = new MemoryWeights();
-const ranker = new Ranker({ store, embedder, reranker: new LexicalReranker(), decisions, weightsFor: (p) => weights.weights(p) });
+const dataDir = await mkdtemp(join(tmpdir(), "kg-demo-"));
+const packs = await loadPacks(join(here, "../../../packs"));
+const pilotId = "src_11111111111111111111111111111111";
+let revision = 1;
+const pilot = new SyncService({
+  store, embedder, packs, converters: [new NativeConverter()], mirrorsDir: dataDir,
+  codeGraphFor: async () => undefined,
+  secrets: { revealSecret: async () => "", updateSecret: async () => {} },
+  fetch: async input => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== "https://pilot.example.test") throw new Error("Unknown demo source");
+    if (url.pathname === "/rest/api/content/42/child/comment") return Response.json({ results: [] });
+    if (url.pathname !== "/rest/api/content/42") return new Response(null, { status: 404 });
+    return Response.json({ id: "42", type: "page", title: "Warehouse reservation policy", space: { key: "OPS" },
+      version: { number: revision, when: new Date(Date.now() - (revision === 1 ? 86_400_000 : 60_000)).toISOString() },
+      restrictions: { read: { restrictions: { user: { results: [] }, group: { results: [] } } } },
+      body: { storage: { value: `<h2>Pickup window</h2><p>The warehouse reservation expires after ${revision === 1 ? 15 : 30} minutes. Unclaimed inventory returns to the available stock pool.</p>` } },
+    });
+  },
+});
+const reranker = new LexicalReranker();
+const ranker = new Ranker({ store, embedder, reranker, decisions, weightsFor: (p) => weights.weights(p),
+  readPage: async (projectId, input, signal) => {
+    if (input.sourceIds?.[0] !== pilotId || input.pageId !== "42") return;
+    const result = await pilot.readPilot(projectId, pilotId, "42", signal, input.mode !== "live");
+    if (!result) return;
+    const reader = new Ranker({ store: result.store, embedder, reranker, decisions, directReadSignal: signal });
+    const pack = await reader.ask(projectId, { ...input, mode: "local_only" });
+    return { ...pack, coverage: { partialFields: result.partialFields, attempts: result.attempts } };
+  },
+});
 
 // The shop estate, in a project of the "Acme" organization.
 const { estate, golden } = await loadCorpus(join(here, "../../../eval/corpora/synthetic"));
@@ -88,10 +118,19 @@ await admin.createProject(other.id, "Data pipeline");
 await admin.createProject("eval-org", "Mobile app", "iOS and Android clients.");
 const key = await admin.createApiKey("prj_shop", "demo-reader", ["read"]);
 
-// No connectors run in the demo either: a sync takes a few seconds and marks its source synced, so a
-// sync can be started from the UI and followed to its end. An MCP source nobody signed in to fails.
+await store.upsertSource({ id: pilotId, projectId: "prj_shop", name: "Warehouse pilot (simulated)", kind: "confluence", route: "rest-token",
+  schedule: "manual", createdAt: ago(90), credentialId: "demo-only", scopeGeneration: 1,
+  root: { baseUrl: "https://pilot.example.test", siteId: "warehouse-demo", scopeMode: "single", pageId: "42", liveRead: "true" } });
+await pilot.syncSource(pilotId);
+revision = 2;
+ranker.invalidate("prj_shop");
 const runner = new JobRunner(store);
-runner.on("sync-source", async (j) => {
+runner.on("sync-source", async (j, signal) => {
+  if (j.payload["sourceId"] === pilotId) {
+    await pilot.syncSource(pilotId, { signal });
+    ranker.invalidate(j.projectId);
+    return;
+  }
   await new Promise((r) => setTimeout(r, 6_000));
   const s = await store.getSource(String(j.payload["sourceId"]));
   if (!s) return;
@@ -104,12 +143,10 @@ runner.on("sync-source", async (j) => {
 });
 runner.startPolling();
 
-const dataDir = await mkdtemp(join(tmpdir(), "kg-demo-"));
 // A recording and a picture in the meeting notes, so their citations can be played and shown.
 const notes = sources.find((s) => s.kind === "folder");
 if (notes) await seedDemoMedia(store, embedder, dataDir, notes);
 // Decisions recorded by people and confirmed in the channel, one replacing another.
-const packs = await loadPacks(join(here, "../../../packs"));
 const ledger = new Ledger(store, embedder, { hints: packs.decisionHints() });
 const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
 const retries = await ledger.record("prj_shop", { statement: "The outbox relay retries a failed send three times, one minute apart.", rationale: "Most broker errors clear within a minute.", scope: ["OutboxRelay", "notifications"], decidedAt: daysAgo(95), deciders: ["Priya", "Raj"], author: "priya", origin: "human" });

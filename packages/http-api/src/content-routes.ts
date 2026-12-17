@@ -20,8 +20,8 @@ const RESOLVE_KINDS: Record<string, { label: "Source" | "Artifact" | "Segment" |
   job: { label: "Job", prefix: "job" },
 };
 
-export function publicSource<T extends { cursor?: unknown; credentialId?: string }>(s: T): Omit<T, "cursor" | "credentialId"> & { hasCredential: boolean } {
-  const { cursor: _c, credentialId, ...rest } = s;
+export function publicSource<T extends { cursor?: unknown; credentialId?: string; encryptedBackfill?: string; processingFingerprint?: string; lastRun?: unknown; lastInventoryAt?: string }>(s: T) {
+  const { cursor: _c, credentialId, encryptedBackfill: _checkpoint, processingFingerprint: _version, lastRun: _run, lastInventoryAt: _inventory, ...rest } = s;
   return { ...rest, hasCredential: !!credentialId };
 }
 

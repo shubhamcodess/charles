@@ -733,6 +733,13 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   inside a git checkout; and a leading `--` (passed through by `pnpm cli -- ...` in pnpm 10) is ignored. The
   step-by-step Mac guide, with backups, the master key, updates and a clean reset, is `docs/local-setup.md`.
 
+- **D-121 · 2026-12-17 · Compare a personal pilot without changing the index.**
+  Source-scoped Ask links carry page and token budget, never an instruction to fetch live.
+  A separate explicit action reads the opted-in page body transiently. Live passages have
+  no indexed-reader or feedback actions. The demo serves a synthetic warehouse policy
+  (15 minutes indexed, 30 minutes upstream). Sync its source to publish the new revision;
+  restart the in-memory demo to repeat. Other demo sources remain simulated.
+
 - **D-120 · 2026-12-17 · Separate run metrics from indexed evidence.**
   Show local last-success counts, configured scope, inventory time and incomplete fields on
   source detail. Report checkpoint presence, never its contents. Central status omits these
@@ -894,6 +901,7 @@ Package dependencies only point "down": core ← config ← inference/store ← 
 - [x] Version Atlassian processing and bind resumable syncs to the processing fingerprint (D-118).
 - [x] Poll independent deltas during paused cursor-based REST backfills (D-119).
 - [x] Show local sync metrics and current indexed passages in the existing web UI (D-120).
+- [x] Connect source-scoped Ask, indexed preview and explicit live comparison in the demo (D-121).
 - [ ] Validate hosted tool discovery, per-caller central authorization, real Neo4j and real model behavior.
 - [ ] Complete resumable backfill, versioned reprocessing, rollback and durable scope coverage before rollout.
 - [x] Opt-in site identity, migration preview, scope generations and partial restriction handling.
@@ -1391,6 +1399,7 @@ must be run once on the MacBook Pro:
 - 2026-12-17 · Versioned Atlassian reprocessing with stable vector reuse (D-118).
 - 2026-12-17 · Manual delta polling without consuming paused REST backfill progress (D-119).
 - 2026-12-17 · Source run metrics and indexed passage preview (D-120).
+- 2026-12-17 · Scoped retrieval, explicit live comparison and simulated pilot round trip (D-121).
 - 2026-12-17 · Direct Confluence pilot sources and bounded local evidence retrieval (D-110, D-111).
 - 2026-12-17 · Native Atlassian baselines, site identifiers, visibility and sync cooldowns (D-107 to D-109).
 

@@ -103,6 +103,9 @@ describe("jobs API", () => {
     const st = await call("GET", "/api/v1/sources/src_coverage/status", { key: readKey });
     expect(st.json.source).toMatchObject({ hasCheckpoint: true, lastInventoryAt: completedAt, scopeMode: "space", lastRun });
     expect(JSON.stringify(st.json)).not.toContain("fixture-checkpoint");
+    const list = await call("GET", "/api/v1/sources", { key: readKey });
+    expect(list.status).toBe(200);
+    expect(JSON.stringify(list.json)).not.toContain("fixture-checkpoint");
   });
 
   it("tells one source's status: what it holds, its media work and the sync under way", async () => {
@@ -166,6 +169,9 @@ describe("artifacts list", () => {
     const st = await call("GET", `/api/v1/sources/${src.id}/status`, { key: some });
     expect(st.json.source.id).toBe(src.id);
     for (const field of ["lastRun", "lastInventoryAt", "hasCheckpoint", "encryptedBackfill", "scopeMode"]) expect(st.json.source).not.toHaveProperty(field);
+    const listed = (await call("GET", "/api/v1/sources", { key: some })).json.find((item: { id: string }) => item.id === src.id);
+    expect(listed.id).toBe(src.id);
+    for (const field of ["lastRun", "lastInventoryAt", "encryptedBackfill"]) expect(listed).not.toHaveProperty(field);
     expect(st.json.counts).toBeUndefined();
     expect(st.json.kinds).toBeUndefined();
   });

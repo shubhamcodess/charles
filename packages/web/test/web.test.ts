@@ -115,7 +115,9 @@ describe("source forms (6e)", () => {
     expect(keys("git", "rest-token")).toEqual(["url", "branch", "repo", "maxCommits"]);
     expect(keys("git", "local")).toEqual(["path", "branch", "repo"]);
     expect(keys("github", "rest-token")).toEqual(["owner", "repos", "apiUrl"]);
-    expect(keys("confluence", "rest-token")).toEqual(["baseUrl", "scopeMode", "space", "pageId", "label", "cql", "inventoryIntervalMinutes"]);
+    expect(keys("confluence", "rest-token")).toEqual(["baseUrl", "scopeMode", "space", "pageId", "label", "cql", "liveRead", "inventoryIntervalMinutes"]);
+    expect(buildRoot("confluence", "rest-token", { scopeMode: "single", liveRead: "true" }).liveRead).toBe("true");
+    expect(buildRoot("confluence", "rest-token", { scopeMode: "space", liveRead: "true" }).liveRead).toBeUndefined();
     expect(keys("confluence", "mcp-oauth")).toEqual(["mcpUrl", "baseUrl", "scopeMode", "space", "pageId", "label", "cql"]);
     expect(missing("confluence", "rest-token", { baseUrl: "https://wiki.test", scopeMode: "single", space: "OPS" })).toContain("a numeric page id");
     expect(keys("jira", "rest-token")).toEqual(["baseUrl", "jql", "projectKey", "boardId", "fields"]);
@@ -224,6 +226,14 @@ describe("ask, search and the reader (6g)", () => {
     expect(askFilterParams(f)).toEqual({ q: "outbox", mode: "search", kind: "page,issue", source: "src_1", asOf: "2026-11-30", history: "1", offset: "20" });
     expect(askFilterFrom(new URLSearchParams("asOf=next tuesday&offset=-4")).asOf).toBeUndefined();
     // Ask is the default mode, and kinds and paging belong to search only.
+    const scoped = askFilterFrom(new URLSearchParams("q=why&source=wiki&page=42&budget=1000&retrieval=live"));
+    expect(askFilterParams(scoped)).toEqual({ q: "why", source: "wiki", page: "42", budget: "1000" });
+    expect(askBody(scoped)).toEqual({ question: "why", sourceIds: ["wiki"], pageId: "42", budgetTokens: 1000, mode: "local_only" });
+    expect(askBody({ ...scoped, mode: "search" })).not.toHaveProperty("pageId");
+    const searchMode = askFilterFrom(new URLSearchParams(askFilterParams({ ...scoped, mode: "search" })));
+    expect(askBody({ ...searchMode, mode: "ask" })).toEqual(askBody(scoped));
+    expect(askBody(searchMode)).not.toHaveProperty("budgetTokens");
+    expect(askBody(askFilterFrom(new URLSearchParams("q=why&page=42&budget=-1")))).toEqual({ question: "why" });
     const a = askFilterFrom(new URLSearchParams("q=why&kind=page&offset=10"));
     expect(askFilterParams(a)).toEqual({ q: "why" });
   });

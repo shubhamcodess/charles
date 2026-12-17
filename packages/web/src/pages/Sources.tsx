@@ -400,7 +400,8 @@ function AddSource({ projectId, open, onClose, onAdded }: { projectId: string; o
     );
 
   const routes = routeChoices(kind, localPaths);
-  const fields = fieldsFor(kind, route).filter(field => field.key !== "inventoryIntervalMinutes" || supportsInventoryInterval(values));
+  const fields = fieldsFor(kind, route).filter(field => field.key === "liveRead" ? values.scopeMode === "single" :
+    field.key !== "inventoryIntervalMinutes" || supportsInventoryInterval(values));
   const choices = secretChoices(kind, route);
   const label = KINDS.find((k) => k.kind === kind)?.label ?? kind;
   // GitHub, and a git repository read over https, can be chosen from what the token reaches.

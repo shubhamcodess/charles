@@ -1,7 +1,7 @@
 import { ErrorText } from "../ui/ErrorText";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, ArrowRight, ChevronRight, DatabaseZap, Film, History, RefreshCw, RotateCcw } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, projectHeader, unwrap } from "../api/client";
 import { useCan, useJobList, useSourceHistory, useSourceStatus, useSources } from "../api/queries";
@@ -39,6 +39,15 @@ export function SourceDetailPage() {
   const can = useCan(projectId);
   const actions = useJobActions(projectId);
   const qc = useQueryClient();
+  const lastSeen = useRef<{ source: string; at?: string } | null>(null);
+  useEffect(() => {
+    const source = st.data?.source;
+    if (!source) return;
+    if (source.lastSyncAt && lastSeen.current?.source === source.id && lastSeen.current.at !== source.lastSyncAt) {
+      for (const key of ["ask", "search", "reader", "sources", "artifacts"]) qc.invalidateQueries({ queryKey: [key, projectId] });
+    }
+    lastSeen.current = { source: source.id, at: source.lastSyncAt };
+  }, [st.data?.source, projectId, qc]);
   const toast = useToast();
   const base = orgId && projectId ? `/o/${urlId(orgId)}/p/${urlId(projectId)}` : "";
   const sourceName = (id: string) => sources.data?.find((s) => s.id === id)?.name;
@@ -68,6 +77,8 @@ export function SourceDetailPage() {
   }
   const d = st.data;
   const s = d?.source;
+  const configured = sources.data?.find(source => source.id === s?.id);
+  const pilotPage = configured?.kind === "confluence" && configured.root.scopeMode === "single" ? configured.root.pageId : undefined;
   const Icon = s ? SOURCE_ICONS[s.kind] ?? DatabaseZap : DatabaseZap;
   const kinds = bars(d?.kinds);
   const modalities = bars(d?.modalities);
@@ -86,11 +97,14 @@ export function SourceDetailPage() {
         title={s?.name ?? "Source"}
         desc={s ? <span className="srcSub"><span className="srcKind" aria-hidden><Icon /></span>{KINDS.find((k) => k.kind === s.kind)?.label ?? s.kind} · {routeLabel(s.kind, s.route)} · {scheduleLabel(s.schedule)} · added {timeAgo(s.createdAt)}</span> : undefined}
         actions={
-          s && can.write && s.kind !== "channel" && (
+          <div className="row tight" style={{ flexWrap: "wrap" }}>
+          {s && <button className="btn secondary" onClick={() => go("ask", { source: s.id, ...(pilotPage ? { page: pilotPage } : {}) })}>Ask this source <ArrowRight className="i" /></button>}
+          {s && can.write && s.kind !== "channel" && (
             <button className="btn primary" disabled={!!syncing || sync.isPending} aria-busy={!!syncing || sync.isPending} onClick={() => sync.mutate()}>
               {syncing || sync.isPending ? <span className="spin" /> : <RefreshCw className="i" />} {syncing ? (syncing.state === "running" ? "Syncing" : "Sync queued") : "Sync now"}
             </button>
-          )
+          )}
+          </div>
         }
       />
 
