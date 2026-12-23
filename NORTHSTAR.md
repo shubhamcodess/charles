@@ -733,6 +733,16 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   inside a git checkout; and a leading `--` (passed through by `pnpm cli -- ...` in pnpm 10) is ignored. The
   step-by-step Mac guide, with backups, the master key, updates and a clean reset, is `docs/local-setup.md`.
 
+- **D-122 · 2026-12-23 · Ship the server as an image; models stay native.**
+  `docker/server/Dockerfile` builds `ghcr.io/shubhamcodess/knowledge-layer` (the CLI and its production
+  dependencies, packs, skills, git) and `deploy/docker-compose.yml` runs it beside Neo4j with the same container
+  names, ports and data folder as the source setup. The worker and Ollama stay native (no Metal GPU in Docker on
+  macOS) and are reached at `host.docker.internal`. The data folder is mounted at the same path inside the
+  container because the server hands file paths to the worker. A local server may listen on `0.0.0.0` only with
+  `KG_HTTP_PUBLISHED_ON_LOOPBACK=true`, a promise that the host publishes the port on its loopback address
+  (Compose: `127.0.0.1:8790:8790`); with it, requests from the Mac are still the operator's. Images are built and
+  pushed from the Mac with `scripts/publish-image.sh` (arm64 and amd64), not from Actions. Guide: `docs/docker.md`.
+
 - **D-121 · 2026-12-17 · Compare a personal pilot without changing the index.**
   Source-scoped Ask links carry page and token budget, never an instruction to fetch live.
   A separate explicit action reads the opted-in page body transiently. Live passages have
@@ -1442,3 +1452,4 @@ must be run once on the MacBook Pro:
 - 2026-12-17 · Review fixes before merging the Atlassian work: contract tests for throttled job deferral and shared site cooldowns (run on real Neo4j too), and a malformed site address now lands in the source's last error instead of escaping before the sync.
 - 2026-12-17 · Sources can be edited after they are added: name, schedule and every root field (site address, space, page id, JQL…) through `PATCH /api/v1/sources/:id` and an Edit source dialog; the token and what was read stay, a changed scope restarts the cursor.
 - 2026-12-23 · `pnpm lint` works: ESLint 9 with typescript-eslint and react-hooks (`eslint.config.js`, correctness rules only; formatting stays with Prettier). Fixed what it found (an unused import, needless regex escapes, an empty catch, a literal BOM). Web UI: `react-router-dom` 7.6.2 → 7.18.8 for its security advisories.
+- 2026-12-23 · Server image and Compose file for running from GitHub's container registry; `KG_HTTP_PUBLISHED_ON_LOOPBACK` for a container that listens on every interface behind a loopback-only port (D-122).

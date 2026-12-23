@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "@kg/store";
 import { run, openRuntime } from "../src/index.js";
-import { isLoopback } from "../src/commands.js";
+import { isLoopback, localOnly } from "../src/commands.js";
 import { WeightsFiles } from "../src/weights.js";
+import { loadSettings } from "@kg/config";
 import { DEFAULT_WEIGHTS } from "@kg/ranking";
 
 describe("kg command line", () => {
@@ -122,5 +123,15 @@ describe("kg command line", () => {
     const env = { KG_DATA_DIR: await mkdtemp(join(tmpdir(), "kg-cli-srv-")), KG_INFERENCE_MODE: "fake", KG_EMBED_DIMENSIONS: "32", KG_AUDIT: "false", KG_HTTP_HOST: "0.0.0.0", KG_HTTP_PORT: "0" };
     const store = new MemoryStore();
     await expect(run(["serve"], { out: () => {}, err: () => {}, env, runtime: (s) => openRuntime(s, { store }) })).rejects.toThrow(/KG_MODE=central/);
+  });
+
+  it("lets a container listen on every interface only when its port is published on the host's loopback", () => {
+    expect(localOnly({ host: "0.0.0.0", publishedOnLoopback: true })).toBe(true);
+    expect(localOnly({ host: "::", publishedOnLoopback: true })).toBe(true);
+    expect(localOnly({ host: "0.0.0.0", publishedOnLoopback: false })).toBe(false);
+    // A promise about the published port says nothing about a specific outside address.
+    expect(localOnly({ host: "192.168.1.4", publishedOnLoopback: true })).toBe(false);
+    expect(loadSettings({ KG_HTTP_PUBLISHED_ON_LOOPBACK: "true" }).http.publishedOnLoopback).toBe(true);
+    expect(loadSettings({}).http.publishedOnLoopback).toBe(false);
   });
 });

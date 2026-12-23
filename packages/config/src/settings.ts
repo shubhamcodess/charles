@@ -35,6 +35,13 @@ export interface Settings {
     adminToken?: string;
     /** KG_PUBLIC_URL: the address people open the server at, for sign-in redirects behind a proxy. */
     publicUrl?: string;
+    /**
+     * KG_HTTP_PUBLISHED_ON_LOOPBACK=true: the server runs in a container and listens on every container
+     * interface, but the host publishes its port on the host's loopback address only (Compose:
+     * `127.0.0.1:8790:8790`). A local server may then bind 0.0.0.0 and still count as "this machine only".
+     * The setting is a promise about how the container is started; nothing here can check it (D-122).
+     */
+    publishedOnLoopback: boolean;
   };
   /**
    * "local": one person on their own machine; source permissions are not applied and the server only
@@ -118,6 +125,7 @@ export function loadSettings(env: Env = process.env): Settings {
       port: num(env, "KG_HTTP_PORT", 8790),
       ...(env.KG_ADMIN_TOKEN ? { adminToken: adminToken(env.KG_ADMIN_TOKEN) } : {}),
       ...(env.KG_PUBLIC_URL ? { publicUrl: publicUrl(env.KG_PUBLIC_URL) } : {}),
+      publishedOnLoopback: env.KG_HTTP_PUBLISHED_ON_LOOPBACK === "true",
     },
     mode: serverMode(env.KG_MODE),
     vectors: vectorBackend(env),

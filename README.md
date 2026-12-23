@@ -36,6 +36,12 @@ pnpm cli init                     # data folder and master key
 pnpm cli serve                    # http://127.0.0.1:8790/ (start the worker and Ollama first)
 ```
 
+### From the published image
+
+**[docs/docker.md](docs/docker.md)** runs the server from `ghcr.io/shubhamcodess/knowledge-layer` with
+`deploy/docker-compose.yml`: no checkout or build, the same data folder, the models still native.
+`scripts/publish-image.sh` builds and pushes a new image from the Mac.
+
 ## Running models on a Mac
 
 Docker on macOS has no Metal GPU, so models run natively:
