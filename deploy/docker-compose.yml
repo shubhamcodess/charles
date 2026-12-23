@@ -39,7 +39,7 @@ services:
     restart: unless-stopped
 
   server:
-    image: ghcr.io/shubhamcodess/knowledge-layer:${KG_VERSION:-latest}
+    image: ${KG_IMAGE:-ghcr.io/shubhamcodess/charles}:${KG_VERSION:-latest}
     container_name: kg-server
     depends_on:
       neo4j:

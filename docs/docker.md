@@ -8,7 +8,7 @@ because Docker on macOS has no Metal GPU: the perception worker and Ollama, exac
 | Part | Where it runs | Port (this machine only) |
 |---|---|---|
 | Neo4j | Docker, container `kg-neo4j` | Bolt `7688`, Browser `7475` |
-| Server and web app | Docker, container `kg-server`, image `ghcr.io/shubhamcodess/knowledge-layer` | `8790` |
+| Server and web app | Docker, container `kg-server`, image `ghcr.io/shubhamcodess/charles` (`KG_IMAGE` to use another name) | `8790` |
 | Perception worker | natively, Python | `8765` |
 | Ollama | natively | `11434` |
 

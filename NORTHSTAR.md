@@ -734,7 +734,7 @@ Format: **ID · date · decision** — reason. Superseded entries stay, marked ~
   step-by-step Mac guide, with backups, the master key, updates and a clean reset, is `docs/local-setup.md`.
 
 - **D-122 · 2026-12-23 · Ship the server as an image; models stay native.**
-  `docker/server/Dockerfile` builds `ghcr.io/shubhamcodess/knowledge-layer` (the CLI and its production
+  `docker/server/Dockerfile` builds `ghcr.io/shubhamcodess/charles` (renamed 2026-12-24 from `knowledge-layer`; `KG_IMAGE` overrides it) (the CLI and its production
   dependencies, packs, skills, git) and `deploy/docker-compose.yml` runs it beside Neo4j with the same container
   names, ports and data folder as the source setup. The worker and Ollama stay native (no Metal GPU in Docker on
   macOS) and are reached at `host.docker.internal`. The data folder is mounted at the same path inside the
@@ -1453,3 +1453,4 @@ must be run once on the MacBook Pro:
 - 2026-12-17 · Sources can be edited after they are added: name, schedule and every root field (site address, space, page id, JQL…) through `PATCH /api/v1/sources/:id` and an Edit source dialog; the token and what was read stay, a changed scope restarts the cursor.
 - 2026-12-23 · `pnpm lint` works: ESLint 9 with typescript-eslint and react-hooks (`eslint.config.js`, correctness rules only; formatting stays with Prettier). Fixed what it found (an unused import, needless regex escapes, an empty catch, a literal BOM). Web UI: `react-router-dom` 7.6.2 → 7.18.8 for its security advisories.
 - 2026-12-23 · Server image and Compose file for running from GitHub's container registry; `KG_HTTP_PUBLISHED_ON_LOOPBACK` for a container that listens on every interface behind a loopback-only port (D-122).
+- 2026-12-24 · Server image renamed `ghcr.io/shubhamcodess/knowledge-layer` → `ghcr.io/shubhamcodess/charles`; the name is set once in `scripts/publish-image.sh` and `deploy/docker-compose.yml`, overridable with `KG_IMAGE`. README logo and architecture diagram redrawn.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the server image for Apple silicon and Intel and push it to GitHub's container registry.
 #
-#   scripts/publish-image.sh           build both CPUs and push  ghcr.io/shubhamcodess/knowledge-layer:{VERSION, sha-COMMIT, latest}
+#   scripts/publish-image.sh           build both CPUs and push  ghcr.io/shubhamcodess/charles:{VERSION, sha-COMMIT, latest}
 #   scripts/publish-image.sh --local   build for this machine only and load it into Docker (no push), to try it first
 #
 # Once, before the first push (the token needs the write:packages scope):
@@ -11,7 +11,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-IMAGE=ghcr.io/shubhamcodess/knowledge-layer
+# Image name; KG_IMAGE overrides it. deploy/docker-compose.yml uses the same default.
+IMAGE=${KG_IMAGE:-ghcr.io/shubhamcodess/charles}
 VERSION=$(node -p 'require("./package.json").version')
 SHA=$(git rev-parse --short HEAD)
 LABELS=(--label "org.opencontainers.image.source=https://github.com/shubhamcodess/charles"
