@@ -97,7 +97,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return 0;
   }
   // One person's laptop keeps everything on loopback; a shared server must apply source permissions.
-  if (cmd === "serve" && settings.mode === "local" && !isLoopback(settings.http.host)) {
+  if (cmd === "serve" && settings.mode === "local" && !localOnly(settings.http)) {
     throw new Error(`KG_HTTP_HOST=${settings.http.host} is reachable from other machines; set KG_MODE=central so every key sees only what its principals may read, and put TLS in front.`);
   }
   const rt = await (io.runtime ?? openRuntime)(settings);
@@ -532,7 +532,7 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
         store, ranker: rt.ranker, admin, jobs: rt.jobs, mineConventions: rt.mineConventions, ledger: rt.ledger, channel: rt.channel, verifier: rt.verifier, uploadsDir: rt.paths.uploads,
         ...(rt.audit ? { audit: rt.audit } : {}),
         // Without a token, only a local server on a loopback address lets this machine act as the operator.
-        operator: { ...(adminToken ? { token: adminToken } : {}), open: !adminToken && !central && isLoopback(host), central },
+        operator: { ...(adminToken ? { token: adminToken } : {}), open: !adminToken && !central && localOnly(rt.settings.http), central },
         dataDir: rt.settings.dataDir,
         ...(publicUrl ? { publicUrl } : {}),
         weights: rt.weights,
@@ -553,7 +553,9 @@ async function dispatch(rt: Runtime, cmd: string, sub: string | undefined, rest:
       await schedule().catch((e) => io.err(`[schedule] ${String(e)}`));
       const timer = setInterval(() => void schedule().catch((e) => io.err(`[schedule] ${String(e)}`)), 60_000);
       io.out(`Listening on http://${host}:${port} (MCP at /mcp, REST at /api/v1). Mode: ${rt.settings.mode}. Data: ${rt.settings.dataDir}. Models: ${rt.settings.inference.mode}.`);
-      const base = publicUrl ?? `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+      // In a container that listens on every interface, people open it at the host's loopback address.
+      const shown = rt.settings.http.publishedOnLoopback && !isLoopback(host) ? "localhost" : host.includes(":") ? `[${host}]` : host;
+      const base = publicUrl ?? `http://${shown}:${port}`;
       io.out(ui && existsSync(join(ui, "index.html")) ? `Web UI: ${base}/` : "Web UI not built yet: run pnpm build to serve it here.");
       io.out(`API docs: ${base}/api/v1/docs`);
       io.out(adminToken ? "Operator routes need KG_ADMIN_TOKEN." : central ? "No KG_ADMIN_TOKEN: the operator routes are off on this central server." : "No KG_ADMIN_TOKEN: requests from this machine act as the operator.");
@@ -601,4 +603,12 @@ export function readSecretLine(prompt = "Secret: "): Promise<string> {
 
 export function isLoopback(host: string): boolean {
   return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/**
+ * Whether only this machine can reach the server: a loopback address, or every interface of a container
+ * whose port the host publishes on its loopback address only (KG_HTTP_PUBLISHED_ON_LOOPBACK, D-122).
+ */
+export function localOnly(http: { host: string; publishedOnLoopback?: boolean }): boolean {
+  return isLoopback(http.host) || (!!http.publishedOnLoopback && (http.host === "0.0.0.0" || http.host === "::"));
 }

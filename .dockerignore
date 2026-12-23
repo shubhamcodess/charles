@@ -1,0 +1,11 @@
+# Only sources go into the build; dependencies are installed and built inside the image.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.env
+.env.*
+data
+eval/corpora
+workers
+coverage

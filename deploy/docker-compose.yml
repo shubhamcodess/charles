@@ -1,0 +1,67 @@
+# The knowledge layer from the published image: Neo4j and the server (REST API, MCP, jobs, web app).
+# The models stay native on the Mac: start the perception worker and Ollama as in docs/local-setup.md §5;
+# the server reaches them at host.docker.internal. Full guide: docs/docker.md.
+#
+#   docker compose up -d
+#   open http://localhost:8790
+#   docker compose exec server kg help        # the CLI, inside the container
+#
+# Settings come from your shell or a .env file next to this one (same names as the checkout's .env):
+#   KG_NEO4J_PASSWORD  Neo4j's password (taken only the first time Neo4j starts with an empty folder)
+#   KG_DATA_DIR        Data folder, a full path (default ~/.knowledge-layer). It is mounted at the SAME path
+#                      inside the container, because the server hands file paths to the native worker.
+#   KG_MASTER_KEY      Optional; empty means <data folder>/master.key, which `kg init` makes once.
+#   KG_VERSION         Image tag (default latest).
+# The container names and data folder match the checkout's docker-compose.yml, so switching from running the
+# source to running the image keeps the same graph. Stop the other one first (docker compose down there).
+# Every port listens on this machine only.
+
+services:
+  neo4j:
+    image: neo4j:2025.10-community
+    container_name: kg-neo4j
+    ports:
+      - "127.0.0.1:7688:7687"
+      - "127.0.0.1:7475:7474"
+    environment:
+      NEO4J_AUTH: neo4j/${KG_NEO4J_PASSWORD:-change-me-please}
+      NEO4J_server_memory_heap_max__size: ${KG_NEO4J_HEAP:-4G}
+      NEO4J_server_memory_pagecache_size: ${KG_NEO4J_PAGECACHE:-3G}
+      NEO4J_dbms_usage__report_enabled: "false"
+    volumes:
+      - ${KG_DATA_DIR:-${HOME}/.knowledge-layer}/neo4j:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    restart: unless-stopped
+
+  server:
+    image: ghcr.io/shubhamcodess/knowledge-layer:${KG_VERSION:-latest}
+    container_name: kg-server
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    # Published on the host's loopback only: the image's KG_HTTP_PUBLISHED_ON_LOOPBACK=true relies on it.
+    ports:
+      - "127.0.0.1:${KG_HTTP_PORT:-8790}:8790"
+    environment:
+      KG_DATA_DIR: ${KG_DATA_DIR:-${HOME}/.knowledge-layer}
+      KG_NEO4J_URI: bolt://neo4j:7687
+      KG_NEO4J_PASSWORD: ${KG_NEO4J_PASSWORD:-change-me-please}
+      KG_MASTER_KEY: ${KG_MASTER_KEY:-}
+      KG_ADMIN_TOKEN: ${KG_ADMIN_TOKEN:-}
+      KG_INFERENCE_MODE: ${KG_INFERENCE_MODE:-real}
+      KG_EMBED_MODEL: ${KG_EMBED_MODEL:-google/embeddinggemma-2}
+      KG_EMBED_DIMENSIONS: ${KG_EMBED_DIMENSIONS:-768}
+      KG_VISION_MODEL: ${KG_VISION_MODEL:-gemma4:e4b}
+      KG_RERANK_URL: ${KG_RERANK_URL:-}
+      KG_MEDIA: ${KG_MEDIA:-on}
+      KG_TRANSCRIBE_LANGUAGE: ${KG_TRANSCRIBE_LANGUAGE:-}
+    volumes:
+      - ${KG_DATA_DIR:-${HOME}/.knowledge-layer}:${KG_DATA_DIR:-${HOME}/.knowledge-layer}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Docker Desktop has it already; Linux needs this line
+    restart: unless-stopped
