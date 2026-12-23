@@ -1,32 +1,95 @@
-# Charles
+<div align="center">
 
-*Working name.* A local-first knowledge layer for large software estates.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/charles-logo-dark.svg">
+  <img src="docs/assets/charles-logo.svg" alt="Charles logo" width="120">
+</picture>
 
-Charles ingests everything a project knows outside its code (Confluence, Jira, pull requests and
-review threads, commits, documents, diagrams, recordings, notes and decisions) and turns it into one
-time-aware knowledge graph in its own Neo4j, with vectors and full-text. Coding agents query it over a
-per-project MCP server and get **ranked, cited evidence**, never LLM summaries. It pairs with a code
-graph (such as Cerebro) through MCP, so an agent can go from a method to the PR, ticket, design page
-and decision behind it.
+<h1>Charles</h1>
 
-- Runs entirely on your machine. Models run locally (EmbeddingGemma 2, Qwen3-Reranker, an NLI
-  cross-encoder for fact checks, Whisper, Docling, a small vision model through Ollama).
-- What was decided is left to the agent: it gets a dated timeline of every version of what the
-  project wrote, plus decisions people recorded, and judges what holds.
-- First ingestion once, then only differences. A finished ingestion can be shared as a snapshot.
-- Organization → Project → Source → Artifact → Segment; one API key per project.
+<p><b>What your project knows, cited, for your coding agents.</b></p>
 
-Status, decisions and the full plan: [`NORTHSTAR.md`](NORTHSTAR.md). Working on the code:
-[`CLAUDE.md`](CLAUDE.md).
+<p>Charles reads everything a software project knows outside its code (wiki pages, tickets, pull requests,<br>
+commits, documents, diagrams and recordings) and gives agents ranked, cited evidence over MCP. Never summaries.</p>
 
-## Run it on your Mac
+<p>
+<a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-4a6a8f?style=flat-square"></a>
+<img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-4a6a8f?style=flat-square&logo=typescript&logoColor=white">
+<img alt="Node 22" src="https://img.shields.io/badge/Node-22-4a6a8f?style=flat-square&logo=nodedotjs&logoColor=white">
+<img alt="Neo4j" src="https://img.shields.io/badge/Neo4j-2025.10-4a6a8f?style=flat-square&logo=neo4j&logoColor=white">
+<img alt="MCP: Streamable HTTP" src="https://img.shields.io/badge/MCP-Streamable%20HTTP-4a6a8f?style=flat-square&logo=modelcontextprotocol&logoColor=white">
+<img alt="Models run locally" src="https://img.shields.io/badge/models-run%20locally-4a6a8f?style=flat-square&logo=ollama&logoColor=white">
+<img alt="UI: React 19 and Vite" src="https://img.shields.io/badge/UI-React%2019%20%2B%20Vite-4a6a8f?style=flat-square&logo=react&logoColor=white">
+<img alt="Runs in Docker" src="https://img.shields.io/badge/Docker-ready-4a6a8f?style=flat-square&logo=docker&logoColor=white">
+</p>
 
-**[docs/local-setup.md](docs/local-setup.md)** goes step by step from a fresh Mac to a running server
-with your first Jira, Confluence and Git sources, and covers backups, the master key, updating after a
-`git pull`, running beside the code graph and troubleshooting. Your data lives in `~/.knowledge-layer`,
-outside the repository, so no amount of work in the repository touches it.
+<p>
+<a href="#quick-start">Quick start</a> ·
+<a href="#what-it-does">Features</a> ·
+<a href="#connect-an-agent">MCP</a> ·
+<a href="#documentation">Docs</a> ·
+<a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-The short version:
+<sub><i>Charles is a working name.</i></sub>
+
+</div>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/ask-dark.png">
+  <img src="docs/assets/screenshots/ask-light.png" alt="Ask and search: a question answered with four cited passages from a commit, a wiki page and a meeting">
+</picture>
+
+## Why Charles
+
+The answer to "why does the code do this?" is rarely in the code. It sits in a design page, a ticket, a
+review thread or a meeting that an agent never sees. Charles ingests all of it into one time-aware
+knowledge graph in its own Neo4j, with vectors and full-text, and serves it to agents per project. Every
+answer is a ranked list of passages with where each came from and why it ranks, so the agent, not a
+model, decides what holds. Paired with a code graph such as [Cerebro](https://github.com/shubhamcodess/cerebro),
+an agent can go from a method to the pull request, ticket, page and decision behind it.
+
+## What it does
+
+- **Reads every source a project has.** Confluence, Jira, Git and GitHub pull requests with their reviews, local folders, documents, diagrams, images, recordings and videos.
+- **Answers with evidence.** Hybrid recall (full-text, vectors and the graph), a reranker and freshness priors produce ranked passages with citations, never generated summaries.
+- **Knows time.** Every version is kept with when it held. The decision timeline shows what was written, in order, and any question can be asked as of a past date.
+- **Checks pages against the code.** Claims in documents are compared with the latest code scan, and out-of-date passages are flagged with the evidence.
+- **Reads pictures and meetings.** Diagrams are parsed, images described by a local vision model, and speech transcribed, with answers cited to the moment in the recording.
+- **Runs locally.** Models run on your machine (embeddings, reranker, an NLI checker, Whisper, Docling, a small vision model through Ollama). Nothing calls a hosted API.
+- **Grows with a team.** A central mode applies source permissions per API key, and a finished ingestion can be shared as a snapshot.
+
+## See it
+
+<table>
+  <tr>
+    <td width="50%"><b>Overview</b><br><sub>Sources, items, decisions and open questions</sub><br>
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/overview-dark.png"><img src="docs/assets/screenshots/overview-light.png" alt="Project overview"></picture></td>
+    <td width="50%"><b>Decisions</b><br><sub>Every version of a decision, dated and in order</sub><br>
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/decisions-dark.png"><img src="docs/assets/screenshots/decisions-light.png" alt="Decisions timeline"></picture></td>
+  </tr>
+  <tr>
+    <td><b>Code view</b><br><sub>What the project knows about one class, with its history</sub><br>
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/code-dark.png"><img src="docs/assets/screenshots/code-light.png" alt="Code view of a class"></picture></td>
+    <td><b>Verification</b><br><sub>Pages whose claims no longer match the code</sub><br>
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/verification-dark.png"><img src="docs/assets/screenshots/verification-light.png" alt="Verification list"></picture></td>
+  </tr>
+  <tr>
+    <td><b>Sources</b><br><sub>Where knowledge comes from, synced on a schedule</sub><br>
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/sources-dark.png"><img src="docs/assets/screenshots/sources-light.png" alt="Sources list"></picture></td>
+    <td><b>Agent setup</b><br><sub>Ready-to-copy MCP config, with the code graph alongside</sub><br>
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/agent-dark.png"><img src="docs/assets/screenshots/agent-light.png" alt="Agent setup page"></picture></td>
+  </tr>
+</table>
+
+<sub>The screenshots show the built-in sample data (<code>pnpm --filter @kg/web demo</code>).</sub>
+
+## Quick start
+
+You need Node 22.12 or later with pnpm, and Docker for Neo4j. Models run natively on the Mac; see
+[Operating Charles](docs/operations.md#running-models-on-a-mac).
 
 ```bash
 pnpm install && pnpm build
@@ -36,57 +99,73 @@ pnpm cli init                     # data folder and master key
 pnpm cli serve                    # http://127.0.0.1:8790/ (start the worker and Ollama first)
 ```
 
-### From the published image
+To look around without data or models, run the sample: `pnpm --filter @kg/web demo`.
+The full guide, from a fresh Mac to your first Jira, Confluence and Git sources, is
+**[Local setup](docs/local-setup.md)**. To run the published image instead, see **[Docker](docs/docker.md)**.
 
-**[docs/docker.md](docs/docker.md)** runs the server from `ghcr.io/shubhamcodess/knowledge-layer` with
-`deploy/docker-compose.yml`: no checkout or build, the same data folder, the models still native.
-`scripts/publish-image.sh` builds and pushes a new image from the Mac.
+## Connect an agent
 
-## Running models on a Mac
-
-Docker on macOS has no Metal GPU, so models run natively:
-
-- **Ollama** for the vision model (`ollama pull gemma4:e4b`).
-- **Perception worker** (`workers/perception`, Python) for embeddings, reranking, the NLI verifier,
-  Docling and Whisper, using MLX and Apple's MPS backend.
-- Optionally **llama.cpp** `llama-server --rerank` for a GGUF reranker.
-
-## Sharing with a team
-
-By default (`KG_MODE=local`) the server listens only on this machine. For a shared server, set
-`KG_MODE=central`, put TLS in front, and give each API key the principals it may see
-(`kg key create … --principal user:<id> --principal group:<name>`); content restricted at the source
-is then shown only to keys that hold a matching principal. For very large projects, vectors can move
-to Qdrant: `docker compose --profile qdrant up -d qdrant` and `KG_VECTOR_BACKEND=qdrant`.
-
-## Admin API and the docs page
-
-`kg serve` serves the REST API, the MCP endpoint and a plain docs page at
-`http://127.0.0.1:8790/api/v1/docs` (the OpenAPI document is at `/api/v1/openapi.json`). The admin routes
-(`/api/v1/admin/...`: organizations, projects, keys, the code-graph pairing, credentials, snapshots) take
-the operator token, `KG_ADMIN_TOKEN` (at least 24 characters, e.g. `openssl rand -hex 24`). Without it, a
-local server on a loopback address lets requests from this machine act as the operator; a central server
-needs it. The operator can call any project route by naming the project with the `x-kg-project` header.
-Behind a proxy, set `KG_PUBLIC_URL` so MCP sign-ins come back to the right address.
-
-## Web app
-
-`pnpm build` also builds the web app (`packages/web`), and `kg serve` then serves it at
-`http://127.0.0.1:8790/` on the same port as the API. Sign in with the operator token, or with a project key to
-work in one project; a local server with no `KG_ADMIN_TOKEN` opens straight away for this machine. To look at
-it without any data or models, run it on sample data:
+Create a key for the project, then open **Agent setup**: it fills in the config for Claude Code and other
+clients, adds the paired code graph, and checks the connection. For Claude Code:
 
 ```bash
-pnpm install
-pnpm build
-pnpm --filter @kg/web demo        # http://127.0.0.1:8790/, sample organizations, sources and jobs
+claude mcp add --transport http knowledge http://127.0.0.1:8790/mcp --header "Authorization: Bearer $KG_API_KEY"
 ```
 
-For work on the app itself, run the demo (or `kg serve`) and `pnpm --filter @kg/web dev` side by side; Vite
-serves on `http://localhost:5173/` and passes API calls to port 8790. After changing a route, run
-`pnpm --filter @kg/web gen:api` to refresh the app's API types. The look comes from `design/`, the same design
-system as the code graph's UI.
+Give the agent the combined skill in [`skills/code-and-knowledge/SKILL.md`](skills/code-and-knowledge/SKILL.md),
+which says which server to ask for what and which to trust when they disagree.
 
-## Licence
+<details>
+<summary><b>The 13 MCP tools</b></summary>
+<br>
 
-Apache 2.0. See [`LICENSE`](LICENSE).
+| Area | Tools |
+|---|---|
+| Orient | `knowledge_overview`, `ingest_status` |
+| Ask | `ask_context`, `search_knowledge`, `context_for_code`, `read_artifact` |
+| Time | `decisions`, `history`, `changes` |
+| Rules | `conventions`, `verify` |
+| Write back | `record`, `feedback` |
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart LR
+  S["Sources<br/>wiki · tickets · PRs · git · files · media"] --> P["Pipeline<br/>segment · link · embed"]
+  P --> G[("Neo4j<br/>graph · vectors · full-text")]
+  W["Local models<br/>embed · rerank · NLI · Whisper · vision"] --- P
+  G --> R["Ranking<br/>hybrid recall · rerank · freshness"]
+  C["Code graph<br/>over MCP"] --- R
+  R --> M["MCP tools"]
+  R --> U["Web UI"]
+  R --> A["REST API"]
+```
+
+Each source is read on its schedule, split into passages, linked to people, tickets and code, and embedded
+by the local models. After the first ingestion, only differences are read. A question runs full-text,
+vector and graph recall together, reranks the candidates, and returns passages with citations and the
+reasons they rank. The plan of record, with every decision, is [NORTHSTAR.md](NORTHSTAR.md).
+
+## Documentation
+
+| Read | For |
+|---|---|
+| [Local setup](docs/local-setup.md) | A fresh Mac to a running server: sources, backups, the master key, updates, troubleshooting |
+| [Docker](docs/docker.md) | Running the published image with Compose, and publishing a new one |
+| [Operating Charles](docs/operations.md) | Models on a Mac, sharing with a team, the admin API, the web app |
+| [Testing](docs/testing.md) | The test suite, Neo4j contract tests, the Python worker and the UI |
+| [Evals](docs/evals.md) | The evaluation harness and the measured results with real models |
+| [Design system](design/DESIGN.md) | Tokens and rules for the UI, shared with the code graph |
+| [NORTHSTAR.md](NORTHSTAR.md) | The plan of record: status, decisions, measurements, open questions |
+| [CLAUDE.md](CLAUDE.md) | The rules and layout for anyone, person or agent, changing the code |
+
+## Contributing
+
+Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and follow the
+[Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## License
+
+Charles is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Shubham Prakash.
