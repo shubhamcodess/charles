@@ -11,7 +11,7 @@ export interface SourceFile {
 const BRACE_LANGS = new Set(["java", "kt", "kts", "ts", "tsx", "js", "jsx", "scala", "cs", "go"]);
 const CLASS_RE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|abstract|final|sealed|open|data|static|export|default|enum|annotation|inner)\s+)*(class|interface|enum|object|record|trait)\s+([A-Z]\w*)/;
 const JAVA_METHOD_RE =
-  /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|static|final|abstract|synchronized|native|default|override|suspend|open|internal|async)\s+)*(?:fun\s+(?:<[^>]+>\s+)?|[\w<>\[\],.? ]+\s+)?([a-z_]\w*)\s*\(([^)]*)\)\s*(?::\s*[\w<>?, .]+)?\s*(?:throws [\w., ]+)?\s*[{=]/;
+  /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|static|final|abstract|synchronized|native|default|override|suspend|open|internal|async)\s+)*(?:fun\s+(?:<[^>]+>\s+)?|[\w<>[\],.? ]+\s+)?([a-z_]\w*)\s*\(([^)]*)\)\s*(?::\s*[\w<>?, .]+)?\s*(?:throws [\w., ]+)?\s*[{=]/;
 const NOT_METHODS = new Set(["if", "for", "while", "switch", "catch", "return", "new", "else", "synchronized", "try", "do"]);
 const PACKAGE_RE = /^\s*package\s+([\w.]+)/m;
 const PY_CLASS_RE = /^class\s+([A-Z]\w*)/;

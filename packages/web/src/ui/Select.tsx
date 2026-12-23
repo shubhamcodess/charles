@@ -61,7 +61,6 @@ export function Select({
   const needle = q.trim().toLowerCase();
   const matches = useMemo(
     () => (needle ? options.filter((o) => textOf(o).toLowerCase().includes(needle)) : options),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [options, needle],
   );
   const shown = matches.slice(0, maxShown);

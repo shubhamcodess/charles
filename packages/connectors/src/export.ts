@@ -4,7 +4,7 @@ import { unzipSync } from "fflate";
 import { sha256, toInstant } from "@kg/core";
 import { htmlToMarkdown, markdownSections } from "@kg/inference";
 import { blocksFromConverted, extensionOf, walk } from "./files.js";
-import { storageToBlocks, wikiToMarkdown } from "./atlassian-format.js";
+import { storageToBlocks } from "./atlassian-format.js";
 import { issueDocument, type JiraComment, type JiraIssue } from "./jira.js";
 import type { CanonicalDocument, Connector, ConnectorContext, ConnectorEvent } from "./types.js";
 
@@ -136,7 +136,7 @@ export function parseCsv(text: string): string[][] {
 
 /** Jira's CSV export: one row per issue; repeated "Comment" columns hold "date;author;body". */
 function jiraCsv(text: string, baseUrl: string): CanonicalDocument[] {
-  const [head, ...rows] = parseCsv(text.replace(/^﻿/, ""));
+  const [head, ...rows] = parseCsv(text.replace(/^\uFEFF/, ""));
   if (!head) return [];
   const col = (name: string) => head.findIndex((h) => h.trim().toLowerCase() === name.toLowerCase());
   const commentCols = head.map((h, i) => (h.trim() === "Comment" ? i : -1)).filter((i) => i >= 0);

@@ -39,6 +39,7 @@ pnpm install                 # once
 pnpm test                    # all unit tests (memory store, fake models); must stay green
 KG_TEST_NEO4J_URI=bolt://localhost:7687 KG_TEST_NEO4J_PASSWORD=testpassword pnpm test   # + Neo4j contract
 pnpm build                   # tsc -b over every package (also the typecheck)
+pnpm lint                    # ESLint (correctness rules; Prettier owns formatting)
 pnpm cli -- <args>           # run the kg CLI from source (tsx, no build needed)
 pnpm eval                    # evaluation harness (golden questions, baselines, ablations)
 pnpm bench                   # laptop benchmark (see NORTHSTAR §5 Phase 0)

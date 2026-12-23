@@ -64,7 +64,7 @@ export function simpleName(fqn: string): string {
 const MEMBER_RE = /\b([A-Z][A-Za-z0-9]+)(?:\.|#|::)([a-z][A-Za-z0-9_]*)(?:\(\))?/g;
 /** CamelCase words that look like class names. */
 const CLASS_RE = /\b([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+)\b/g;
-const ROUTE_RE = /\b(GET|POST|PUT|PATCH|DELETE)\s+(\/[\w/{}:.\-]*)/g;
+const ROUTE_RE = /\b(GET|POST|PUT|PATCH|DELETE)\s+(\/[\w/{}:.-]*)/g;
 /** Dotted lower-case keys (`orders.retry.max-attempts`), in backticks or after a config word. */
 const CONFIG_RE = /(?:`([a-z][\w-]*(?:\.[\w-]+)+)`|\b(?:config(?:uration)?|property|setting|flag|key)\s+([a-z][\w-]*(?:\.[\w-]+)+))/g;
 /** A topic: `name` next to the word topic/queue/stream, either side. */
@@ -88,7 +88,7 @@ export interface Mention {
 }
 
 export function normalizeRoute(method: string, path: string): string {
-  const p = path.replace(/[.:\-]+$/, "").replace(/\{[^}]*\}|:[A-Za-z_]\w*/g, "{}").replace(/\/+$/, "") || "/";
+  const p = path.replace(/[.:-]+$/, "").replace(/\{[^}]*\}|:[A-Za-z_]\w*/g, "{}").replace(/\/+$/, "") || "/";
   return `${method.toUpperCase()} ${p}`;
 }
 

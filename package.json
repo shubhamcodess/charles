@@ -25,10 +25,15 @@
     "import:kafka": "tsx --conditions=kg-source eval/src/import-kafka.ts"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.8",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "prettier": "^3.10.2",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",
+    "typescript-eslint": "^8.77.0",
     "vitest": "^3.2.7"
   }
 }
