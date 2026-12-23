@@ -131,17 +131,10 @@ which says which server to ask for what and which to trust when they disagree.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  S["Sources<br/>wiki · tickets · PRs · git · files · media"] --> P["Pipeline<br/>segment · link · embed"]
-  P --> G[("Neo4j<br/>graph · vectors · full-text")]
-  W["Local models<br/>embed · rerank · NLI · Whisper · vision"] --- P
-  G --> R["Ranking<br/>hybrid recall · rerank · freshness"]
-  C["Code graph<br/>over MCP"] --- R
-  R --> M["MCP tools"]
-  R --> U["Web UI"]
-  R --> A["REST API"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/charles-architecture-dark.svg">
+  <img src="docs/assets/charles-architecture-light.svg" alt="How Charles works: sources go through the ingest pipeline with local models into a Neo4j knowledge graph; ranking, paired with the code graph, serves cited evidence to MCP tools, the web UI and the REST API">
+</picture>
 
 Each source is read on its schedule, split into passages, linked to people, tickets and code, and embedded
 by the local models. After the first ingestion, only differences are read. A question runs full-text,
