@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 450" width="1040" height="450" role="img" aria-label="How Charles works"><title>How Charles works</title>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#b5b5b0"/></marker></defs>
+<rect x="0.5" y="0.5" width="1039" height="449" rx="18" fill="#141415" stroke="#2a2a2c"/><text x="32" y="44" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="18" font-weight="600" fill="#efefeb" text-anchor="start">How Charles works</text>
+<text x="32" y="66" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#9a9a95" text-anchor="start">Everything a project knows outside its code, kept as versioned evidence and served to agents with citations.</text>
+<text x="32" y="112" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="10" font-weight="600" fill="#9a9a95" text-anchor="start">SOURCES</text>
+<rect x="32" y="124" width="170" height="30" rx="8" fill="#222224" stroke="#34343a" stroke-width="1"/>
+<text x="44" y="144" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="500" fill="#efefeb" text-anchor="start">Confluence</text>
+<rect x="32" y="164" width="170" height="30" rx="8" fill="#222224" stroke="#34343a" stroke-width="1"/>
+<text x="44" y="184" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="500" fill="#efefeb" text-anchor="start">Jira</text>
+<rect x="32" y="204" width="170" height="30" rx="8" fill="#222224" stroke="#34343a" stroke-width="1"/>
+<text x="44" y="224" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="500" fill="#efefeb" text-anchor="start">Git and pull requests</text>
+<rect x="32" y="244" width="170" height="30" rx="8" fill="#222224" stroke="#34343a" stroke-width="1"/>
+<text x="44" y="264" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="500" fill="#efefeb" text-anchor="start">Folders and documents</text>
+<rect x="32" y="284" width="170" height="30" rx="8" fill="#222224" stroke="#34343a" stroke-width="1"/>
+<text x="44" y="304" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="500" fill="#efefeb" text-anchor="start">Diagrams and recordings</text>
+<path d="M208 210 L240 210" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="244" y="100" width="210" height="196" rx="12" fill="#1c1c1e" stroke="#34343a" stroke-width="1.2"/>
+<text x="260" y="122" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="10" font-weight="600" fill="#9a9a95" text-anchor="start">INGEST</text>
+<text x="260" y="142" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefeb" text-anchor="start">Pipeline</text>
+<text x="260" y="163" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Split into passages</text>
+<text x="260" y="182" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Link people, tickets, code</text>
+<text x="260" y="201" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Embed with local models</text>
+<text x="260" y="220" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Keep every version, dated</text>
+<text x="260" y="239" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Only differences after run one</text>
+<rect x="244" y="322" width="210" height="96" rx="12" fill="#1c1c1e" stroke="#34343a" stroke-width="1.2"/>
+<text x="260" y="344" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="10" font-weight="600" fill="#9a9a95" text-anchor="start">ON THIS MACHINE</text>
+<text x="260" y="364" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefeb" text-anchor="start">Local models</text>
+<text x="260" y="385" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">embed · rerank · NLI check</text>
+<text x="260" y="404" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Whisper · Docling · vision</text>
+<path d="M349 322 L349 300" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M454 200 L494 200" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M498 134 L498 276 A85.0 14 0 0 0 668 276 L668 134" fill="#222224" stroke="#efefeb" stroke-width="1.6"/>
+<ellipse cx="583.0" cy="134" rx="85.0" ry="14" fill="#1c1c1e" stroke="#efefeb" stroke-width="1.6"/>
+<text x="583.0" y="174" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefeb" text-anchor="middle">Knowledge graph</text>
+<text x="583.0" y="195" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#9a9a95" text-anchor="middle">Neo4j</text>
+<text x="583.0" y="213" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#9a9a95" text-anchor="middle">graph · vectors · full-text</text>
+<text x="583.0" y="231" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#9a9a95" text-anchor="middle">decisions · claims · versions</text>
+<path d="M668 205 L706 205" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="710" y="120" width="160" height="170" rx="12" fill="#1c1c1e" stroke="#34343a" stroke-width="1.2"/>
+<text x="726" y="142" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="10" font-weight="600" fill="#9a9a95" text-anchor="start">ASK</text>
+<text x="726" y="162" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefeb" text-anchor="start">Ranking</text>
+<text x="726" y="183" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Full-text recall</text>
+<text x="726" y="202" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Vector recall</text>
+<text x="726" y="221" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Graph walk</text>
+<text x="726" y="240" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Rerank</text>
+<text x="726" y="259" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Freshness check</text>
+<rect x="710" y="322" width="160" height="96" rx="12" fill="#1c1c1e" stroke="#34343a" stroke-width="1.2"/>
+<text x="726" y="344" font-family="'SF Mono',Menlo,Consolas,monospace" font-size="10" font-weight="600" fill="#9a9a95" text-anchor="start">PAIRED</text>
+<text x="726" y="364" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefeb" text-anchor="start">Code graph</text>
+<text x="726" y="385" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">Cerebro, over MCP</text>
+<text x="726" y="404" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">names, code checks</text>
+<path d="M790 322 L790 294" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="902" y="116" width="116" height="60" rx="12" fill="#efefeb" stroke="#efefeb" stroke-width="1.2"/>
+<text x="918" y="144" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#141415" text-anchor="start">MCP tools</text>
+<text x="918" y="165" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#141415" text-anchor="start">cited evidence</text>
+<path d="M870 205 L886 205 L886 146 L898 146" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="902" y="192" width="116" height="60" rx="12" fill="#1c1c1e" stroke="#34343a" stroke-width="1.2"/>
+<text x="918" y="220" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefeb" text-anchor="start">Web UI</text>
+<text x="918" y="241" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">for people</text>
+<path d="M870 205 L886 205 L886 222 L898 222" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="902" y="268" width="116" height="60" rx="12" fill="#1c1c1e" stroke="#34343a" stroke-width="1.2"/>
+<text x="918" y="296" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" fill="#efefeb" text-anchor="start">REST API</text>
+<text x="918" y="317" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#9a9a95" text-anchor="start">for scripts</text>
+<path d="M870 205 L886 205 L886 298 L898 298" fill="none" stroke="#b5b5b0" stroke-width="1.6" marker-end="url(#ah)"/></svg>
