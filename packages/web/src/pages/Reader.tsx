@@ -47,6 +47,8 @@ export function ReaderPage() {
   useEffect(() => {
     if (!cited) return;
     document.getElementById(`seg-${cited.id}`)?.scrollIntoView({ block: "center" });
+    // Scroll when the cited passage or the preview changes, not each time the page data is refetched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cited?.id, preview]);
 
   const url = safeHttpUrl(d?.artifact.url);
